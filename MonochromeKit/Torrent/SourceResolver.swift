@@ -25,7 +25,10 @@ public actor SourceResolver {
     public var preferences = ReleaseMatching.Preferences()
     public let providerDeadline: TimeInterval
 
-    public init(providers: [MusicTorrentProvider] = [ApibayProvider()],
+    /// Every built-in provider, searched concurrently.
+    public static let defaultProviders: [MusicTorrentProvider] = [ApibayProvider(), KnabenProvider(), TorrentsCSVProvider()]
+
+    public init(providers: [MusicTorrentProvider] = SourceResolver.defaultProviders,
                 catalog: CatalogClient = .shared,
                 providerDeadline: TimeInterval = 3) {
         self.providers = providers
@@ -50,12 +53,7 @@ public actor SourceResolver {
     /// Ranked torrents for a release; empty when nothing usable was found.
     public func candidates(for release: Release) async -> [ReleaseMatching.Ranked] {
         if let cached = rankings[release.id] { return cached }
-        let artist = release.artists.first?.name ?? ""
-        let title = TextNormalizer.strippingEditionNoise(release.title)
-        var queries = ["\(artist) \(title)"]
-        if release.kind == .single || release.kind == .ep {
-            queries.append("\(artist) discography") // singles mostly live in packs
-        }
+        let queries = Self.queries(for: release)
 
         let found = await withTaskGroup(of: [TorrentCandidate].self) { group -> [TorrentCandidate] in
             for provider in providers {
@@ -69,9 +67,74 @@ public actor SourceResolver {
             for await list in group { all += list }
             return all
         }
-        let ranked = ReleaseMatching.rank(found, for: release, preferences: preferences)
-        rankings[release.id] = ranked
+        let ranked = ReleaseMatching.rank(Self.merge(found), for: release, preferences: preferences)
+        if !ranked.isEmpty { rankings[release.id] = ranked } // nothing found: search again next time
         return ranked
+    }
+
+    /// The provider searches made for a release, most specific first.
+    ///
+    /// Search engines AND every word, so a query is kept short: credited
+    /// artist plus the first words of the title without edition noise,
+    /// brackets, a "Composer:" prefix or catalog numbers. Also searched: the
+    /// performer of a classical release (second credit), the accent-free
+    /// spelling (apibay and Knaben match accents literally) and the artist
+    /// alone (packs and differently titled releases; ranking sorts them out).
+    static func queries(for release: Release) -> [String] {
+        let names = release.artists.map(\.name).filter { !$0.isEmpty }
+        let title = searchTitle(release.title, artists: names)
+        var out: [String] = []
+        func add(_ q: String) {
+            let q = q.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+            guard !q.isEmpty, !out.contains(where: { $0.caseInsensitiveCompare(q) == .orderedSame }) else { return }
+            out.append(q)
+            let folded = q.folding(options: [.diacriticInsensitive, .widthInsensitive], locale: Locale(identifier: "en"))
+            if folded != q, !out.contains(folded) { out.append(folded) }
+        }
+        let isVarious = names.first.map { TextNormalizer.normalize($0).contains("various") } ?? true
+        for artist in names.prefix(2) where !TextNormalizer.normalize(artist).contains("various") {
+            add("\(artist) \(title)")
+        }
+        if isVarious { add(title) }
+        if let artist = names.first, !isVarious {
+            if release.kind == .single || release.kind == .ep {
+                add("\(artist) discography") // singles mostly live in packs
+            }
+            add(artist)
+        }
+        return out
+    }
+
+    /// The title as searched: `TextNormalizer.matchingTitle` without
+    /// brackets, at most five words.
+    static func searchTitle(_ title: String, artists: [String]) -> String {
+        let t = TextNormalizer.matchingTitle(title, artists: artists)
+            .replacingOccurrences(of: #"\s*[\(\[][^\)\]]*[\)\]]"#, with: " ", options: .regularExpression)
+        let words = t.split(whereSeparator: { $0.isWhitespace || $0 == "," || $0 == ";" || $0 == "/" })
+            .map(String.init)
+            .filter { $0 != "-" && $0 != "&" }
+        return words.prefix(5).joined(separator: " ")
+    }
+
+    /// One candidate per info-hash: the most seeders seen, the longest name
+    /// (apibay and Knaben cut long names).
+    static func merge(_ found: [TorrentCandidate]) -> [TorrentCandidate] {
+        var order: [String] = []
+        var byHash: [String: TorrentCandidate] = [:]
+        for c in found {
+            guard let prev = byHash[c.infoHash] else {
+                byHash[c.infoHash] = c
+                order.append(c.infoHash)
+                continue
+            }
+            let name = c.name.count > prev.name.count ? c.name : prev.name
+            let best = c.seeders > prev.seeders ? c : prev
+            byHash[c.infoHash] = TorrentCandidate(
+                name: name, infoHash: best.infoHash, size: max(c.size, prev.size),
+                seeders: best.seeders, leechers: max(c.leechers, prev.leechers),
+                fileCount: prev.fileCount ?? c.fileCount, provider: best.provider)
+        }
+        return order.compactMap { byHash[$0] }
     }
 
     /// Forgets a torrent that turned out not to hold the release (or is dead).

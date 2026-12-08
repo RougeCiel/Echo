@@ -190,7 +190,7 @@ final class PlayerController {
             let wanted = TrackFileMatcher.Wanted(release.tracks.first { $0.id == track.id } ?? track)
             let matcher = TrackFileMatcher(wanted: wanted, discCount: release.discCount ?? 1)
             var lastError: Error = SourceError.noTorrent(release.title)
-            for candidate in candidates.prefix(4) {
+            for candidate in candidates.prefix(6) {
                 try Task.checkCancellation()
                 phase = .connecting(peers: 0)
                 sourceName = candidate.name

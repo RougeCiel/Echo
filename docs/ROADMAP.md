@@ -48,7 +48,10 @@ Décisions prises :
 - [ ] Remettre `project.yml` sur l'URL GitHub une fois la branche fusionnée et poussée.
 
 ## Phase 3 — Sources
-- [ ] Ajouter Knaben et d'autres fournisseurs, avec des miroirs en concurrence.
+- [x] **Fournisseurs Knaben et torrents-csv** en parallèle d'apibay, fusionnés par info-hash. Requêtes courtes (titre nettoyé, deux premiers artistes, sans accents, artiste seul, « discography » pour les singles). Correspondance d'artiste et de titre par mots entiers, noms HTML décodés. Sur 90 sorties tirées au hasard, 64 ont un torrent accepté au lieu de 33. Le lecteur essaie 6 torrents au lieu de 4.
+- [x] Catalogue : la recherche ajoute `/search/releases`, et la page artiste complète sa discographie (l'API la limite à 10 albums et 10 singles).
+- [ ] Singles récents et sorties de niche sans torrent public. Comparer les durées des pistes pour écarter un autre enregistrement (live, réédition).
+- [ ] Interface : pagination de la recherche, tri et regroupement des longues discographies.
 - [ ] Résoudre la file d'attente à l'avance (2 ou 3 pistes) et récupérer leurs métadonnées en avance.
 - [ ] Packs de discographie pour les singles et EP, avec vérification par correspondance des fichiers.
 - [ ] Qualité selon le débit mesuré (FLAC 16 bits, 24 bits ou MP3), réglages utilisateur.

@@ -1,0 +1,787 @@
+{
+ "releases": [
+  {
+   "id": "155102851176075264",
+   "releaseId": "155102851176075264",
+   "title": "Discovery",
+   "artistIds": [
+    "153542153123926016"
+   ],
+   "artistNames": [
+    "Daft Punk"
+   ],
+   "releaseDate": "2001-03-12T00:00:00.000Z",
+   "releaseType": "ALBUM",
+   "label": "Daft Life Ltd./ADA France",
+   "artwork": "https://tracks.monochrome.st/proxy/mi/155102851176075264-1A01.jpg",
+   "explicit": false,
+   "searchPriority": 0
+  },
+  {
+   "id": "155142458219433984",
+   "releaseId": "155142458219433984",
+   "title": "Random Access Memories",
+   "artistIds": [
+    "153542153123926016"
+   ],
+   "artistNames": [
+    "Daft Punk"
+   ],
+   "releaseDate": "2013-05-20T00:00:00.000Z",
+   "releaseType": "ALBUM",
+   "label": "Columbia",
+   "artwork": "https://tracks.monochrome.st/proxy/mi/155142458219433984-1A01.jpg",
+   "explicit": false,
+   "searchPriority": 0
+  },
+  {
+   "id": "165730774878896128",
+   "releaseId": "165730774878896128",
+   "title": "TRON: Legacy - The Complete Edition (Original Motion Picture Soundtrack)",
+   "artistIds": [
+    "153542153123926016"
+   ],
+   "artistNames": [
+    "Daft Punk"
+   ],
+   "releaseDate": "2010-12-03T00:00:00.000Z",
+   "releaseType": "ALBUM",
+   "label": "Walt Disney Records",
+   "artwork": "https://tracks.monochrome.st/proxy/mi/165730774878896128-1A01.jpg",
+   "explicit": false,
+   "searchPriority": 0
+  },
+  {
+   "id": "155102920692469760",
+   "releaseId": "155102920692469760",
+   "title": "Alive 2007",
+   "artistIds": [
+    "153542153123926016"
+   ],
+   "artistNames": [
+    "Daft Punk"
+   ],
+   "releaseDate": "2007-11-19T00:00:00.000Z",
+   "releaseType": "ALBUM",
+   "label": "Daft Life Ltd./ADA France",
+   "artwork": "https://tracks.monochrome.st/proxy/mi/155102920692469760-1A01.jpg",
+   "explicit": false,
+   "searchPriority": 0
+  },
+  {
+   "id": "155143793526444032",
+   "releaseId": "155143793526444032",
+   "title": "Homework",
+   "artistIds": [
+    "153542153123926016"
+   ],
+   "artistNames": [
+    "Daft Punk"
+   ],
+   "releaseDate": "1997-01-17T00:00:00.000Z",
+   "releaseType": "ALBUM",
+   "label": "Daft Life Ltd./ADA France",
+   "artwork": "https://tracks.monochrome.st/proxy/mi/155143793526444032-1A01.jpg",
+   "explicit": false,
+   "searchPriority": 0
+  },
+  {
+   "id": "165730834890960896",
+   "releaseId": "165730834890960896",
+   "title": "One More Time",
+   "artistIds": [
+    "153542153123926016"
+   ],
+   "artistNames": [
+    "Daft Punk"
+   ],
+   "releaseDate": "2000-11-13T00:00:00.000Z",
+   "releaseType": "SINGLE",
+   "label": "Daft Life Ltd./ADA France",
+   "artwork": "https://tracks.monochrome.st/proxy/mi/165730834890960896-1A01.jpg",
+   "explicit": false,
+   "searchPriority": 0
+  },
+  {
+   "id": "165730794717917184",
+   "releaseId": "165730794717917184",
+   "title": "Human After All",
+   "artistIds": [
+    "153542153123926016"
+   ],
+   "artistNames": [
+    "Daft Punk"
+   ],
+   "releaseDate": "2005-03-14T00:00:00.000Z",
+   "releaseType": "ALBUM",
+   "label": "Daft Life Ltd./ADA France",
+   "artwork": "https://tracks.monochrome.st/proxy/mi/165730794717917184-1A01.jpg",
+   "explicit": false,
+   "searchPriority": 0
+  },
+  {
+   "id": "165749088007663616",
+   "releaseId": "165749088007663616",
+   "title": "Harder, Better, Faster, Stronger",
+   "artistIds": [
+    "153542153123926016"
+   ],
+   "artistNames": [
+    "Daft Punk"
+   ],
+   "releaseDate": "2001-10-13T00:00:00.000Z",
+   "releaseType": "SINGLE",
+   "label": "Daft Life Ltd./ADA France",
+   "artwork": "https://tracks.monochrome.st/proxy/mi/165749088007663616-1A01.jpg",
+   "explicit": false,
+   "searchPriority": 0
+  },
+  {
+   "id": "165730856328159232",
+   "releaseId": "165730856328159232",
+   "title": "Around the World",
+   "artistIds": [
+    "153542153123926016"
+   ],
+   "artistNames": [
+    "Daft Punk"
+   ],
+   "releaseDate": "1997-04-11T00:00:00.000Z",
+   "releaseType": "SINGLE",
+   "label": "Daft Life Ltd./ADA France",
+   "artwork": "https://tracks.monochrome.st/proxy/mi/165730856328159232-1A01.jpg",
+   "explicit": false,
+   "searchPriority": 0
+  },
+  {
+   "id": "165730797746274304",
+   "releaseId": "165730797746274304",
+   "title": "Alive 1997",
+   "artistIds": [
+    "153542153123926016"
+   ],
+   "artistNames": [
+    "Daft Punk"
+   ],
+   "releaseDate": "2001-10-01T00:00:00.000Z",
+   "releaseType": "ALBUM",
+   "label": "Daft Life Ltd./ADA France",
+   "artwork": "https://tracks.monochrome.st/proxy/mi/165730797746274304-1A01.jpg",
+   "explicit": false,
+   "searchPriority": 0
+  },
+  {
+   "id": "157107696386232320",
+   "releaseId": "157107696386232320",
+   "title": "Random Access Memories (10th Anniversary Edition)",
+   "artistIds": [
+    "153542153123926016"
+   ],
+   "artistNames": [
+    "Daft Punk"
+   ],
+   "releaseDate": "2023-05-12T00:00:00.000Z",
+   "releaseType": "ALBUM",
+   "label": "Columbia/Legacy",
+   "artwork": "https://tracks.monochrome.st/proxy/mi/157107696386232320-1A01.jpg",
+   "explicit": false,
+   "searchPriority": 0
+  },
+  {
+   "id": "157107702384812032",
+   "releaseId": "157107702384812032",
+   "title": "Random Access Memories (Drumless Edition)",
+   "artistIds": [
+    "153542153123926016"
+   ],
+   "artistNames": [
+    "Daft Punk"
+   ],
+   "releaseDate": "2023-11-17T00:00:00.000Z",
+   "releaseType": "ALBUM",
+   "label": "Legacy Recordings",
+   "artwork": "https://tracks.monochrome.st/proxy/mi/157107702384812032-1A01.jpg",
+   "explicit": false,
+   "searchPriority": 0
+  },
+  {
+   "id": "155200373110345728",
+   "releaseId": "155200373110345728",
+   "title": "Musique, Vol. 1",
+   "artistIds": [
+    "153542153123926016"
+   ],
+   "artistNames": [
+    "Daft Punk"
+   ],
+   "releaseDate": "2006-03-29T00:00:00.000Z",
+   "releaseType": "COMPILATION",
+   "label": "Daft Life Ltd./ADA France",
+   "artwork": "https://tracks.monochrome.st/proxy/mi/155200373110345728-1A01.jpg",
+   "explicit": false,
+   "searchPriority": 0
+  },
+  {
+   "id": "155806102326349824",
+   "releaseId": "155806102326349824",
+   "title": "Daft Club",
+   "artistIds": [
+    "153542153123926016"
+   ],
+   "artistNames": [
+    "Daft Punk"
+   ],
+   "releaseDate": "2003-12-01T00:00:00.000Z",
+   "releaseType": "ALBUM",
+   "label": "Daft Life Ltd./ADA France",
+   "artwork": "https://tracks.monochrome.st/proxy/mi/155806102326349824-1A01.jpg",
+   "explicit": false,
+   "searchPriority": 0
+  },
+  {
+   "id": "165730781522591744",
+   "releaseId": "165730781522591744",
+   "title": "TRON: Legacy",
+   "artistIds": [
+    "153542153123926016"
+   ],
+   "artistNames": [
+    "Daft Punk"
+   ],
+   "releaseDate": "2010-12-03T00:00:00.000Z",
+   "releaseType": "ALBUM",
+   "label": "Walt Disney Records",
+   "artwork": "https://tracks.monochrome.st/proxy/mi/165730781522591744-1A01.jpg",
+   "explicit": false,
+   "searchPriority": 0
+  },
+  {
+   "id": "165730831304941568",
+   "releaseId": "165730831304941568",
+   "title": "Digital Love",
+   "artistIds": [
+    "153542153123926016"
+   ],
+   "artistNames": [
+    "Daft Punk"
+   ],
+   "releaseDate": "2001-06-08T00:00:00.000Z",
+   "releaseType": "SINGLE",
+   "label": "Daft Life Ltd./ADA France",
+   "artwork": "https://tracks.monochrome.st/proxy/mi/165730831304941568-1A01.jpg",
+   "explicit": false,
+   "searchPriority": 0
+  },
+  {
+   "id": "165730838045130752",
+   "releaseId": "165730838045130752",
+   "title": "Veridis Quo (Edit)",
+   "artistIds": [
+    "153542153123926016"
+   ],
+   "artistNames": [
+    "Daft Punk"
+   ],
+   "releaseDate": "2001-03-12T00:00:00.000Z",
+   "releaseType": "SINGLE",
+   "label": "Daft Life Ltd.",
+   "artwork": "https://tracks.monochrome.st/proxy/mi/165730838045130752-1A01.jpg",
+   "explicit": false,
+   "searchPriority": 0
+  },
+  {
+   "id": "165730799826604032",
+   "releaseId": "165730799826604032",
+   "title": "Homework (25th Anniversary Edition)",
+   "artistIds": [
+    "153542153123926016"
+   ],
+   "artistNames": [
+    "Daft Punk"
+   ],
+   "releaseDate": "1997-01-20T00:00:00.000Z",
+   "releaseType": "ALBUM",
+   "label": "Daft Life Ltd./ADA France",
+   "artwork": "https://tracks.monochrome.st/proxy/mi/165730799826604032-1A01.jpg",
+   "explicit": false,
+   "searchPriority": 0
+  },
+  {
+   "id": "158484730589396992",
+   "releaseId": "158484730589396992",
+   "title": "TRON: Legacy Reconfigured",
+   "artistIds": [
+    "153542153123926016"
+   ],
+   "artistNames": [
+    "Daft Punk"
+   ],
+   "releaseDate": "2011-01-01T00:00:00.000Z",
+   "releaseType": "ALBUM",
+   "label": "Walt Disney Records",
+   "artwork": "https://tracks.monochrome.st/proxy/mi/158484730589396992-1A01.jpg",
+   "explicit": false,
+   "searchPriority": 0
+  },
+  {
+   "id": "165730861881360384",
+   "releaseId": "165730861881360384",
+   "title": "Da Funk",
+   "artistIds": [
+    "153542153123926016"
+   ],
+   "artistNames": [
+    "Daft Punk"
+   ],
+   "releaseDate": "1995-01-01T00:00:00.000Z",
+   "releaseType": "SINGLE",
+   "label": "Daft Life Ltd./ADA France",
+   "artwork": "https://tracks.monochrome.st/proxy/mi/165730861881360384-1A01.jpg",
+   "explicit": false,
+   "searchPriority": 0
+  },
+  {
+   "id": "165730767291363328",
+   "releaseId": "165730767291363328",
+   "title": "Daft Punk | Random Access Memories | The Collaborators",
+   "artistIds": [
+    "153542153123926016"
+   ],
+   "artistNames": [
+    "Daft Punk"
+   ],
+   "releaseDate": "2013-05-14T00:00:00.000Z",
+   "releaseType": "ALBUM",
+   "label": "Columbia",
+   "artwork": "https://tracks.monochrome.st/proxy/mi/165730767291363328-1A01.jpg",
+   "explicit": false,
+   "searchPriority": 0
+  },
+  {
+   "id": "166131222933004288",
+   "releaseId": "166131222933004288",
+   "title": "Aerodynamic",
+   "artistIds": [
+    "153542153123926016"
+   ],
+   "artistNames": [
+    "Daft Punk"
+   ],
+   "releaseDate": "2001-03-28T00:00:00.000Z",
+   "releaseType": "SINGLE",
+   "label": "Daft Life Ltd./ADA France",
+   "artwork": "https://tracks.monochrome.st/proxy/mi/166131222933004288-1A01.jpg",
+   "explicit": false,
+   "searchPriority": 0
+  },
+  {
+   "id": "165730789558976512",
+   "releaseId": "165730789558976512",
+   "title": "Human After All (Remixes)",
+   "artistIds": [
+    "153542153123926016"
+   ],
+   "artistNames": [
+    "Daft Punk"
+   ],
+   "releaseDate": "2006-03-29T00:00:00.000Z",
+   "releaseType": "ALBUM",
+   "label": "Daft Life Ltd./ADA France",
+   "artwork": "https://tracks.monochrome.st/proxy/mi/165730789558976512-1A01.jpg",
+   "explicit": false,
+   "searchPriority": 0
+  },
+  {
+   "id": "165738069058752512",
+   "releaseId": "165738069058752512",
+   "title": "Revolution 909",
+   "artistIds": [
+    "153542153123926016"
+   ],
+   "artistNames": [
+    "Daft Punk"
+   ],
+   "releaseDate": "1998-02-16T00:00:00.000Z",
+   "releaseType": "SINGLE",
+   "label": "Daft Life Ltd./ADA France",
+   "artwork": "https://tracks.monochrome.st/proxy/mi/165738069058752512-1A01.jpg",
+   "explicit": false,
+   "searchPriority": 0
+  },
+  {
+   "id": "158233149664280576",
+   "releaseId": "158233149664280576",
+   "title": "Get Lucky (Radio Edit) [feat. Pharrell Williams and Nile Rodgers]",
+   "artistIds": [
+    "152963535956086784",
+    "152963777556385792",
+    "155145041059254272",
+    "158233150517608448",
+    "153542153123926016"
+   ],
+   "artistNames": [
+    "Pharrell Williams",
+    "Nile Rodgers",
+    "Thomas Bangalter",
+    "Guy-Manuel de Homem-Christo",
+    "Daft Punk"
+   ],
+   "releaseDate": "2013-04-19T00:00:00.000Z",
+   "releaseType": "SINGLE",
+   "label": "Columbia",
+   "artwork": "https://tracks.monochrome.st/proxy/mi/158233149664280576-1A01.jpg",
+   "explicit": false,
+   "searchPriority": 0
+  },
+  {
+   "id": "165730814502502400",
+   "releaseId": "165730814502502400",
+   "title": "Something About Us (Love Theme from Interstella)",
+   "artistIds": [
+    "153542153123926016"
+   ],
+   "artistNames": [
+    "Daft Punk"
+   ],
+   "releaseDate": "2003-11-14T00:00:00.000Z",
+   "releaseType": "SINGLE",
+   "label": "Daft Life Ltd./ADA France",
+   "artwork": "https://tracks.monochrome.st/proxy/mi/165730814502502400-1A01.jpg",
+   "explicit": false,
+   "searchPriority": 0
+  },
+  {
+   "id": "165730813885841408",
+   "releaseId": "165730813885841408",
+   "title": "Robot Rock (Edit)",
+   "artistIds": [
+    "153542153123926016"
+   ],
+   "artistNames": [
+    "Daft Punk"
+   ],
+   "releaseDate": "2005-04-11T00:00:00.000Z",
+   "releaseType": "SINGLE",
+   "label": "Daft Life Ltd./ADA France",
+   "artwork": "https://tracks.monochrome.st/proxy/mi/165730813885841408-1A01.jpg",
+   "explicit": false,
+   "searchPriority": 0
+  },
+  {
+   "id": "157107691316121600",
+   "releaseId": "157107691316121600",
+   "title": "Infinity Repeating (2013 Demo) [feat. Julian Casablancas+The Voidz]",
+   "artistIds": [
+    "153542153123926016",
+    "153673254836375552",
+    "154146887681708032"
+   ],
+   "artistNames": [
+    "Daft Punk",
+    "Julian Casablancas",
+    "The Voidz"
+   ],
+   "releaseDate": "2023-05-11T00:00:00.000Z",
+   "releaseType": "SINGLE",
+   "label": "Columbia/Legacy",
+   "artwork": "https://tracks.monochrome.st/proxy/mi/157107691316121600-1A01.jpg",
+   "explicit": false,
+   "searchPriority": 0
+  },
+  {
+   "id": "165730826011643904",
+   "releaseId": "165730826011643904",
+   "title": "Harder, Better, Faster, Stronger",
+   "artistIds": [
+    "153542153123926016"
+   ],
+   "artistNames": [
+    "Daft Punk"
+   ],
+   "releaseDate": "2001-10-13T00:00:00.000Z",
+   "releaseType": "SINGLE",
+   "label": "Daft Life Ltd./ADA France",
+   "artwork": "https://tracks.monochrome.st/proxy/mi/165730826011643904-1A01.jpg",
+   "explicit": false,
+   "searchPriority": 0
+  },
+  {
+   "id": "165738071768285184",
+   "releaseId": "165738071768285184",
+   "title": "Burnin'",
+   "artistIds": [
+    "153542153123926016"
+   ],
+   "artistNames": [
+    "Daft Punk"
+   ],
+   "releaseDate": "1997-09-15T00:00:00.000Z",
+   "releaseType": "SINGLE",
+   "label": "Daft Life Ltd./ADA France",
+   "artwork": "https://tracks.monochrome.st/proxy/mi/165738071768285184-1A01.jpg",
+   "explicit": false,
+   "searchPriority": 0
+  },
+  {
+   "id": "165730819011395584",
+   "releaseId": "165730819011395584",
+   "title": "Harder, Better, Faster, Stronger (Alive Radio Edit 2007)",
+   "artistIds": [
+    "153542153123926016"
+   ],
+   "artistNames": [
+    "Daft Punk"
+   ],
+   "releaseDate": "2001-10-13T00:00:00.000Z",
+   "releaseType": "SINGLE",
+   "label": "Daft Life Ltd./ADA France",
+   "artwork": "https://tracks.monochrome.st/proxy/mi/165730819011395584-1A01.jpg",
+   "explicit": false,
+   "searchPriority": 0
+  },
+  {
+   "id": "165738124763389952",
+   "releaseId": "165738124763389952",
+   "title": "Harder, Better, Faster, Stronger (Live)",
+   "artistIds": [
+    "153542153123926016"
+   ],
+   "artistNames": [
+    "Daft Punk"
+   ],
+   "releaseDate": "2001-10-13T00:00:00.000Z",
+   "releaseType": "SINGLE",
+   "label": "Daft Life Ltd./ADA France",
+   "artwork": "https://tracks.monochrome.st/proxy/mi/165738124763389952-1A01.jpg",
+   "explicit": false,
+   "searchPriority": 0
+  },
+  {
+   "id": "165737865047736320",
+   "releaseId": "165737865047736320",
+   "title": "Technologic (Radio Edit)",
+   "artistIds": [
+    "153542153123926016"
+   ],
+   "artistNames": [
+    "Daft Punk"
+   ],
+   "releaseDate": "2005-06-14T00:00:00.000Z",
+   "releaseType": "SINGLE",
+   "label": "Daft Life Ltd./ADA France",
+   "artwork": "https://tracks.monochrome.st/proxy/mi/165737865047736320-1A01.jpg",
+   "explicit": false,
+   "searchPriority": 0
+  },
+  {
+   "id": "165737602350170112",
+   "releaseId": "165737602350170112",
+   "title": "Get Lucky (Daft Punk Remix) (feat. Pharrell Williams & Nile Rodgers)",
+   "artistIds": [
+    "153542153123926016"
+   ],
+   "artistNames": [
+    "Daft Punk"
+   ],
+   "releaseDate": "2013-06-26T00:00:00.000Z",
+   "releaseType": "SINGLE",
+   "label": "Columbia",
+   "artwork": "https://tracks.monochrome.st/proxy/mi/165737602350170112-1A01.jpg",
+   "explicit": false,
+   "searchPriority": 0
+  },
+  {
+   "id": "165738058908581888",
+   "releaseId": "165738058908581888",
+   "title": "Harder, Better, Faster, Stronger (The Neptunes Remix)",
+   "artistIds": [
+    "153542153123926016"
+   ],
+   "artistNames": [
+    "Daft Punk"
+   ],
+   "releaseDate": "2001-10-13T00:00:00.000Z",
+   "releaseType": "SINGLE",
+   "label": "Daft Life Ltd./ADA France",
+   "artwork": "https://tracks.monochrome.st/proxy/mi/165738058908581888-1A01.jpg",
+   "explicit": false,
+   "searchPriority": 0
+  },
+  {
+   "id": "165737609279148032",
+   "releaseId": "165737609279148032",
+   "title": "GLBTM (Studio Outtakes)",
+   "artistIds": [
+    "153542153123926016"
+   ],
+   "artistNames": [
+    "Daft Punk"
+   ],
+   "releaseDate": "2023-04-20T00:00:00.000Z",
+   "releaseType": "SINGLE",
+   "label": "Columbia/Legacy",
+   "artwork": "https://tracks.monochrome.st/proxy/mi/165737609279148032-1A01.jpg",
+   "explicit": false,
+   "searchPriority": 0
+  },
+  {
+   "id": "165730836895875072",
+   "releaseId": "165730836895875072",
+   "title": "Aerodynamic (Slum Village Remix)",
+   "artistIds": [
+    "153542153123926016",
+    "155806211453751296"
+   ],
+   "artistNames": [
+    "Daft Punk",
+    "Slum Village"
+   ],
+   "releaseDate": "2001-03-28T00:00:00.000Z",
+   "releaseType": "SINGLE",
+   "label": "Daft Life Ltd./ADA France",
+   "artwork": "https://tracks.monochrome.st/proxy/mi/165730836895875072-1A01.jpg",
+   "explicit": false,
+   "searchPriority": 0
+  },
+  {
+   "id": "165730803526066176",
+   "releaseId": "165730803526066176",
+   "title": "The Writing of Fragments of Time",
+   "artistIds": [
+    "153542153123926016",
+    "154243505240150016"
+   ],
+   "artistNames": [
+    "Daft Punk",
+    "Todd Edwards"
+   ],
+   "releaseDate": "2023-03-22T00:00:00.000Z",
+   "releaseType": "SINGLE",
+   "label": "Columbia/Legacy",
+   "artwork": "https://tracks.monochrome.st/proxy/mi/165730803526066176-1A01.jpg",
+   "explicit": false,
+   "searchPriority": 0
+  },
+  {
+   "id": "166131224921022464",
+   "releaseId": "166131224921022464",
+   "title": "Derezzed [(From “TRON: Legacy”) [Avicii \"So Amazing Mix\"] [Feat. Negin]]",
+   "artistIds": [
+    "153542153123926016"
+   ],
+   "artistNames": [
+    "Daft Punk"
+   ],
+   "releaseDate": "2014-01-01T00:00:00.000Z",
+   "releaseType": "SINGLE",
+   "label": "Walt Disney Records",
+   "artwork": "https://tracks.monochrome.st/proxy/mi/166131224921022464-1A01.jpg",
+   "explicit": false,
+   "searchPriority": 0
+  },
+  {
+   "id": "165737644356042752",
+   "releaseId": "165737644356042752",
+   "title": "Phoenix (Basement Jaxx Remix)",
+   "artistIds": [
+    "153542153123926016",
+    "154155955200724992"
+   ],
+   "artistNames": [
+    "Daft Punk",
+    "Basement Jaxx"
+   ],
+   "releaseDate": "2003-01-01T00:00:00.000Z",
+   "releaseType": "SINGLE",
+   "label": "Daft Life Ltd./ADA France",
+   "artwork": "https://tracks.monochrome.st/proxy/mi/165737644356042752-1A01.jpg",
+   "explicit": false,
+   "searchPriority": 0
+  },
+  {
+   "id": "170746788511305728",
+   "releaseId": "170746788511305728",
+   "title": "Daft Punk",
+   "artistIds": [
+    "154791020175822848"
+   ],
+   "artistNames": [
+    "Trinix Remix"
+   ],
+   "releaseDate": "2022-01-21T00:00:00.000Z",
+   "releaseType": "SINGLE",
+   "label": "Trinix Remix",
+   "artwork": "https://tracks.monochrome.st/proxy/mi/170746788511305728-1A01.jpg",
+   "explicit": false,
+   "searchPriority": 0
+  },
+  {
+   "id": "155103638795063296",
+   "releaseId": "155103638795063296",
+   "title": "Justice",
+   "artistIds": [
+    "153665212593999872"
+   ],
+   "artistNames": [
+    "Justice"
+   ],
+   "releaseDate": "2007-06-11T00:00:00.000Z",
+   "releaseType": "ALBUM",
+   "label": "Ed Banger Records",
+   "artwork": "https://tracks.monochrome.st/proxy/mi/155103638795063296-1A01.jpg",
+   "explicit": false,
+   "searchPriority": 0
+  },
+  {
+   "id": "206771116335845376",
+   "releaseId": "206771116335845376",
+   "title": "Lullaby Renditions of Daft Punk",
+   "artistIds": [
+    "162632949458763776"
+   ],
+   "artistNames": [
+    "Rockabye Baby!"
+   ],
+   "releaseDate": "2025-07-11T00:00:00.000Z",
+   "releaseType": "ALBUM",
+   "label": "Rockabye Baby Music",
+   "artwork": "https://tracks.monochrome.st/proxy/mi/206771116335845376-1A01.jpg",
+   "explicit": false,
+   "searchPriority": 0
+  },
+  {
+   "id": "243339556286705664",
+   "releaseId": "243339556286705664",
+   "title": "Daft Punk",
+   "artistIds": [
+    "243338887663677440"
+   ],
+   "artistNames": [
+    "Steven Alesso"
+   ],
+   "releaseDate": "2023-09-08T00:00:00.000Z",
+   "releaseType": "SINGLE",
+   "label": "NAH Records",
+   "artwork": "https://tracks.monochrome.st/proxy/mi/243339556286705664-1A01.jpg",
+   "explicit": false,
+   "searchPriority": 0
+  },
+  {
+   "id": "214922080318402560",
+   "releaseId": "214922080318402560",
+   "title": "Random Album Title",
+   "artistIds": [
+    "153687465436123136"
+   ],
+   "artistNames": [
+    "deadmau5"
+   ],
+   "releaseDate": "2008-09-02T00:00:00.000Z",
+   "releaseType": "ALBUM",
+   "label": "EpicWin Ltd",
+   "artwork": "https://tracks.monochrome.st/proxy/mi/214922080318402560-1A01.jpg",
+   "explicit": false,
+   "searchPriority": 0
+  }
+ ]
+}

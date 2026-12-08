@@ -232,6 +232,24 @@ public struct Artist: Codable, Hashable, Sendable, Identifiable {
     }
 }
 
+extension Artist {
+    /// Adds the releases the artist page left out (it lists ten of each kind
+    /// at most): albums, singles and EPs, compilations, newest first, after
+    /// the ones the page already shows.
+    public mutating func addReleases(_ more: [Release]) {
+        var known = Set((albums + singles + compilations).map(\.id))
+        let fresh = more.filter { known.insert($0.id).inserted }
+            .sorted { ($0.releaseDate ?? .distantPast) > ($1.releaseDate ?? .distantPast) }
+        for release in fresh {
+            switch release.kind {
+            case .single, .ep: singles.append(release)
+            case .compilation: compilations.append(release)
+            case .album, .other: albums.append(release)
+            }
+        }
+    }
+}
+
 /// `GET /search` result.
 public struct SearchResults: Decodable, Sendable {
     public var tracks: [Track]

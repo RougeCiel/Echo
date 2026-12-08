@@ -1,0 +1,60 @@
+{
+ "torrents": [
+  {
+   "infohash": "805f621e868a4faf9856ccf7860a176aa0ec17b3",
+   "name": "Daft Punk - Discovery (2001) [FLAC] 88",
+   "size_bytes": 418281126,
+   "created_unix": 1723244044,
+   "seeders": 294,
+   "leechers": 22,
+   "completed": 2678,
+   "scraped_date": 1795973276,
+   "id": 4068
+  },
+  {
+   "infohash": "75b03c7fcb122a9da7da92b806374f8006078bf0",
+   "name": "Daft Punk - Discovery (2001) Mp3 320kbps [PMEDIA] ⭐️",
+   "size_bytes": 150995829,
+   "created_unix": 1614088724,
+   "seeders": 29,
+   "leechers": 1,
+   "completed": 144,
+   "scraped_date": 1795963664,
+   "id": 91297
+  },
+  {
+   "infohash": "cb40ee0a2fb0867684aec8b51178faa5e15e01f8",
+   "name": "Daft Punk - Discovery (2001) (flac)",
+   "size_bytes": 429841324,
+   "created_unix": 1189030531,
+   "seeders": 19,
+   "leechers": 0,
+   "completed": 54,
+   "scraped_date": 1795951089,
+   "id": 154835
+  },
+  {
+   "infohash": "88fd488175e9dc55f2de18e8e4184df0a8463f52",
+   "name": "Daft Punk - Discovery",
+   "size_bytes": 147198785,
+   "created_unix": 1175703456,
+   "seeders": 3,
+   "leechers": 1,
+   "completed": 7,
+   "scraped_date": 1796148227,
+   "id": 763547
+  },
+  {
+   "infohash": "1e0da71beac923ec1d272f19f8e7d342398eef8b",
+   "name": "Daft Punk - Discovery (2001) [Flac 16-44] AtM",
+   "size_bytes": 419564815,
+   "created_unix": 1762289852,
+   "seeders": 1,
+   "leechers": 0,
+   "completed": 0,
+   "scraped_date": 1795996205,
+   "id": 1088887
+  }
+ ],
+ "next": 1088887
+}

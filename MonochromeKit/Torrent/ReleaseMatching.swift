@@ -39,23 +39,40 @@ public enum ReleaseMatching {
         var score: Double = 0
 
         // Artist: required unless the release is a various-artists compilation.
-        let artist = TextNormalizer.normalize(release.artists.first?.name ?? "")
-        let isVariousArtists = release.kind == .compilation || artist.contains("various")
-        if !artist.isEmpty, name.contains(artist) {
+        // Any credited artist counts (a classical release credits the composer
+        // first, torrents name the performer); whole words only ("Jul" is not
+        // "July"), in any order ("Hikaru Utada" = "Utada Hikaru").
+        let credited = release.artists.map { TextNormalizer.normalize($0.name) }.filter { !$0.isEmpty }
+        let isVariousArtists = release.kind == .compilation || (credited.first ?? "various").contains("various")
+        var tokens = name.split(separator: " ").map(String.init)
+        let matched = credited.filter { TextNormalizer.containsName($0, in: tokens) }
+        let leadArtist = matched.first
+        if let artist = leadArtist {
             score += 50
+            if matched.count > 1 { score += 10 }
+            tokens = TextNormalizer.removingName(artist, from: tokens) // the title is looked for in the rest
         } else if !isVariousArtists {
             return -.infinity
         }
 
-        // Title: share of its words found in the torrent name; whole title +30.
-        let title = TextNormalizer.normalize(TextNormalizer.strippingEditionNoise(release.title))
-        let titleWords = TextNormalizer.words(title)
+        // Title: share of its distinctive words found in the torrent name
+        // ("Currents B-Sides & Remixes" is not "The Slow Rush B-Sides & Remixes");
+        // whole title +30.
+        let title = TextNormalizer.normalize(TextNormalizer.matchingTitle(release.title, artists: release.artists.map(\.name)))
+        let allTitleWords = TextNormalizer.words(title)
+        let distinctive = allTitleWords.filter { !TextNormalizer.genericTitleWords.contains($0) }
+        let titleWords = distinctive.isEmpty ? allTitleWords : distinctive
         if !titleWords.isEmpty {
-            let found = titleWords.filter { name.contains($0) }.count
+            let found = titleWords.filter { tokens.contains($0) }.count
             let share = Double(found) / Double(titleWords.count)
-            if share < 0.5, !parsed.isCollection { return -.infinity }
+            if share < 0.5 {
+                // Only a pack of the artist may lack the title, and it must be
+                // named after them ("Ghost" is not "Ghost in the Shell … Collection").
+                guard parsed.isCollection,
+                      leadArtist.map({ TextNormalizer.startsWithName($0, c.name) }) ?? false else { return -.infinity }
+            }
             score += 80 * share
-            if name.contains(title) { score += 30 }
+            if (" " + tokens.joined(separator: " ") + " ").contains(" " + title + " ") { score += 30 }
         }
 
         if let y = release.year, let ty = parsed.year {
@@ -117,8 +134,77 @@ public enum TextNormalizer {
 
     static let stopWords: Set<String> = ["the", "a", "an", "of", "and", "feat", "ft", "featuring", "le", "la", "les", "de"]
 
+    /// `name` (normalized) is in `tokens` as consecutive whole words, or, for
+    /// a name of several words, as all of its significant words in any order.
+    public static func containsName(_ name: String, in tokens: [String]) -> Bool {
+        let parts = name.split(separator: " ").map(String.init)
+        guard !parts.isEmpty else { return false }
+        if phraseRange(parts, in: tokens) != nil { return true }
+        let significant = words(name)
+        return parts.count > 1 && !significant.isEmpty && significant.allSatisfy(tokens.contains)
+    }
+
+    /// `tokens` without one occurrence of `name` (as matched by `containsName`).
+    public static func removingName(_ name: String, from tokens: [String]) -> [String] {
+        let parts = name.split(separator: " ").map(String.init)
+        var out = tokens
+        if let r = phraseRange(parts, in: tokens) {
+            out.removeSubrange(r)
+        } else {
+            for w in words(name) { if let i = out.firstIndex(of: w) { out.remove(at: i) } }
+        }
+        return out
+    }
+
+    private static func phraseRange(_ parts: [String], in tokens: [String]) -> Range<Int>? {
+        guard !parts.isEmpty, tokens.count >= parts.count else { return nil }
+        for i in 0...(tokens.count - parts.count) where Array(tokens[i..<(i + parts.count)]) == parts {
+            return i..<(i + parts.count)
+        }
+        return nil
+    }
+
+    /// Title words that say nothing about which release it is.
+    static let genericTitleWords: Set<String> = [
+        "b", "side", "sides", "remix", "remixes", "remixed", "mix", "mixes", "edit", "live", "acoustic",
+        "version", "versions", "edition", "deluxe", "remaster", "remastered", "vol", "volume", "part", "pt",
+        "ep", "single", "lp", "instrumental", "instrumentals", "original", "soundtrack", "ost", "music",
+        "songs", "session", "sessions", "demo", "demos", "radio", "extended", "complete", "best", "hits",
+        "greatest", "collection", "in", "on", "to", "for", "my", "is", "i", "you", "me",
+    ]
+
+    /// `rawName` begins with `artist` (normalized), once leading tags such as
+    /// "[ambient, classical] (2018)" or "[ Torrent911.cc ]" are skipped.
+    static func startsWithName(_ artist: String, _ rawName: String) -> Bool {
+        let stripped = rawName.replacingOccurrences(of: #"^(\s*[\[\(\{][^\]\)\}]*[\]\)\}])+"#, with: "", options: .regularExpression)
+        let tokens = normalize(stripped).split(separator: " ").map(String.init)
+        let parts = artist.split(separator: " ").map(String.init)
+        if tokens.starts(with: parts) { return true }
+        // "Utada Hikaru - Discography" for "Hikaru Utada".
+        return parts.count > 1 && Set(tokens.prefix(parts.count)) == Set(parts)
+    }
+
     public static func words(_ normalized: String) -> [String] {
         normalized.split(separator: " ").map(String.init).filter { !stopWords.contains($0) }
+    }
+
+    /// The part of a release title torrents actually carry: no edition noise,
+    /// no "Composer:" prefix when the composer is credited, no catalog numbers
+    /// ("Bach: Goldberg Variations, BWV 988" → "Goldberg Variations").
+    public static func matchingTitle(_ title: String, artists: [String]) -> String {
+        var t = strippingEditionNoise(title)
+        if let colon = t.firstIndex(of: ":") {
+            let prefix = normalize(String(t[..<colon]))
+            let credited = artists.map(normalize)
+            if !prefix.isEmpty, prefix.split(separator: " ").count <= 3,
+               credited.contains(where: { $0 == prefix || $0.hasSuffix(" " + prefix) }) {
+                t = String(t[t.index(after: colon)...])
+            }
+        }
+        let catalogNumber = #"(?i)[,;]?\s*\b(bwv|hwv|kv|hob|rv|wwv|op\.?|opus|k\.|d\.)\s*[\d:]+[a-z]?(\s*,?\s*(no\.?|nr\.?)\s*\d+)?"#
+        t = t.replacingOccurrences(of: catalogNumber, with: " ", options: .regularExpression)
+        let cleaned = t.trimmingCharacters(in: .whitespaces)
+        return cleaned.isEmpty ? title : cleaned
     }
 
     /// Drops "(Deluxe Edition)", "[Remastered 2011]", "(feat. X)", "- Single"… for matching.

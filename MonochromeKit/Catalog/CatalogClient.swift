@@ -39,10 +39,15 @@ public actor CatalogClient {
 
     // MARK: Endpoints
 
+    /// Unified search (`/search`, about ten of each kind), with the releases
+    /// completed from `/search/releases` like the web app's Albums tab.
     public func search(_ query: String) async throws -> SearchResults {
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !q.isEmpty else { return .empty }
-        return try await get("search", query: ["q": q])
+        async let more = try? searchReleases(q, limit: 25)
+        var results: SearchResults = try await get("search", query: ["q": q])
+        results.releases = Self.mergingReleases(results.releases, await more ?? [])
+        return results
     }
 
     public func searchTracks(_ query: String, limit: Int = 20) async throws -> [Track] {
@@ -50,12 +55,50 @@ public actor CatalogClient {
         return wrapper.tracks
     }
 
+    /// `GET /search/releases`; the catalog serves at most 100 per page.
+    public func searchReleases(_ query: String, limit: Int = 20, offset: Int = 0) async throws -> [Release] {
+        var params = ["q": query, "limit": String(min(limit, Self.maxPageSize))]
+        if offset > 0 { params["offset"] = String(offset) }
+        let wrapper: ReleasesWrapper = try await get("search/releases", query: params)
+        return wrapper.releases
+    }
+
+    /// `GET /search/artists`.
+    public func searchArtists(_ query: String, limit: Int = 20) async throws -> [ArtistSummary] {
+        let wrapper: ArtistsWrapper = try await get("search/artists", query: ["q": query, "limit": String(min(limit, Self.maxPageSize))])
+        return wrapper.artists
+    }
+
     public func release(id: String) async throws -> Release {
         try await get("releases/\(id)")
     }
 
+    /// The artist page. The catalog's `/artists/:id` lists at most ten albums
+    /// and ten singles, so the discography is completed with the releases
+    /// `/search/releases` credits to this artist (Radiohead: 20 → 47).
     public func artist(id: String) async throws -> Artist {
-        try await get("artists/\(id)")
+        var artist: Artist = try await get("artists/\(id)")
+        guard !artist.name.isEmpty else { return artist }
+        artist.addReleases(await releases(byArtist: id, name: artist.name))
+        return artist
+    }
+
+    /// Releases crediting `artistId`, found by searching its name (two pages at most).
+    func releases(byArtist artistId: String, name: String) async -> [Release] {
+        var found: [Release] = []
+        for page in 0..<2 {
+            guard let list = try? await searchReleases(name, limit: Self.maxPageSize, offset: page * Self.maxPageSize) else { break }
+            found += list.filter { $0.artists.contains { $0.id == artistId } }
+            if list.count < Self.maxPageSize { break }
+        }
+        return found
+    }
+
+    static let maxPageSize = 100
+
+    static func mergingReleases(_ first: [Release], _ more: [Release]) -> [Release] {
+        var seen = Set(first.map(\.id))
+        return first + more.filter { seen.insert($0.id).inserted }
     }
 
     // MARK: Plumbing
@@ -106,6 +149,32 @@ public actor CatalogClient {
                 try await Task.sleep(nanoseconds: UInt64(200_000_000 * attempt))
             }
         }
+    }
+
+    private struct ReleasesWrapper: Decodable {
+        let releases: [Release]
+        init(from decoder: Decoder) throws {
+            if let list = try? decoder.singleValueContainer().decode(LossyArray<Release>.self) {
+                releases = list.elements
+            } else {
+                let c = try decoder.container(keyedBy: Key.self)
+                releases = (try c.decodeIfPresent(LossyArray<Release>.self, forKey: .releases))?.elements ?? []
+            }
+        }
+        enum Key: String, CodingKey { case releases }
+    }
+
+    private struct ArtistsWrapper: Decodable {
+        let artists: [ArtistSummary]
+        init(from decoder: Decoder) throws {
+            if let list = try? decoder.singleValueContainer().decode(LossyArray<ArtistSummary>.self) {
+                artists = list.elements
+            } else {
+                let c = try decoder.container(keyedBy: Key.self)
+                artists = (try c.decodeIfPresent(LossyArray<ArtistSummary>.self, forKey: .artists))?.elements ?? []
+            }
+        }
+        enum Key: String, CodingKey { case artists }
     }
 
     private struct TracksWrapper: Decodable {

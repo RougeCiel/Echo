@@ -29,7 +29,7 @@ public struct ApibayProvider: MusicTorrentProvider {
         return rows.compactMap { row in
             guard row.info_hash.count == 40, row.info_hash != emptyHash,
                   musicCategories.contains(row.category) else { return nil }
-            return TorrentCandidate(name: row.name, infoHash: row.info_hash,
+            return TorrentCandidate(name: TorrentNameCleaner.clean(row.name), infoHash: row.info_hash,
                                     size: Int64(row.size) ?? 0, seeders: Int(row.seeders) ?? 0,
                                     leechers: Int(row.leechers) ?? 0, fileCount: Int(row.num_files ?? ""),
                                     provider: "apibay")
