@@ -27,8 +27,8 @@ Décisions prises :
 - [x] **Préchargement de la piste suivante** : `prefetchFileAtIndex:`, à basse priorité derrière la fenêtre, dans le vrai fichier et non dans le part file. L'app précharge la piste suivante d'un même album.
 - [x] **Métadonnée dans les données de reprise** (`save_info_dict`) : un magnet déjà joué redémarre sans DHT.
 - [x] `applyPriorities` ne remet plus à zéro les autres fichiers du torrent.
-- [x] 3 tests hors ligne : changement de fichier, préchargement, métadonnée dans la reprise. 49 tests au total, 0 échec.
-- [ ] **Plusieurs torrents actifs par session** (piste suivante d'un autre album), avec des priorités : en cours > suivante > préchargement.
+- [x] 3 tests hors ligne : changement de fichier, préchargement, métadonnée dans la reprise. 50 tests au total, 0 échec.
+- [x] **Plusieurs torrents actifs par session** : la piste suivante d'un autre album démarre sur un deuxième streamer préparé à l'avance, bridé à 512 Kio/s (`downloadRateLimit`) tant que le fichier en cours n'est pas complet, puis promu quand le titre arrive. Testé sur deux torrents en parallèle, un serveur chacun.
 - [ ] **Profil « audio »** : seuils de démarrage adaptés aux fichiers de 5 à 100 Mo, plus `moov` des M4A en fin de fichier pour le préchargement.
 - [ ] **Cache persistant** : arrêter la purge au lancement, LRU des albums avec quota, politique de partage (ratio, envoi, réseau mobile).
 - [ ] **Session active en arrière-plan sur iOS pendant la lecture** (pause seulement à l'arrêt).

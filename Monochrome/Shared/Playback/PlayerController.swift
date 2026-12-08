@@ -57,6 +57,7 @@ final class PlayerController {
     @ObservationIgnored private let session = TorrentStreamSession()
     @ObservationIgnored private let resolver: SourceResolver
     @ObservationIgnored private var loadTask: Task<Void, Never>?
+    @ObservationIgnored private var prepareTask: Task<Void, Never>?
     @ObservationIgnored private var timeObserver: Any?
     @ObservationIgnored private var endObserver: NSObjectProtocol?
     @ObservationIgnored private var statusObservation: NSKeyValueObservation?
@@ -114,6 +115,7 @@ final class PlayerController {
 
     func stop() {
         loadTask?.cancel()
+        prepareTask?.cancel()
         player.replaceCurrentItem(with: nil)
         session.cancel(deleteData: false)
         phase = .idle
@@ -193,14 +195,33 @@ final class PlayerController {
         }
     }
 
-    /// The next track, when it is on the same album, downloads behind the
-    /// current one so that it starts at once.
+    /// Prepares the next track while this one plays: its file prefetched when
+    /// it is in the same torrent, else its own torrent started ahead of time
+    /// (rate-limited until the current file is complete).
     private func prefetchNext(after i: Int, release: Release, torrent: TorrentCandidate) {
-        guard queue.indices.contains(i + 1), queue[i + 1].releaseId == release.id else { return }
+        guard queue.indices.contains(i + 1) else { return }
         let next = queue[i + 1]
-        let wanted = TrackFileMatcher.Wanted(release.tracks.first { $0.id == next.id } ?? next)
-        session.prefetch(matcher: TrackFileMatcher(wanted: wanted, discCount: release.discCount ?? 1),
-                         infoHash: torrent.infoHash)
+        prepareTask?.cancel()
+        prepareTask = Task { [weak self] in
+            guard let self else { return }
+            do {
+                let nextRelease = next.releaseId == release.id ? release : try await self.resolver.release(for: next)
+                let candidate: TorrentCandidate
+                if let chosen = self.chosenTorrent[nextRelease.id] {
+                    candidate = chosen
+                } else if let best = await self.resolver.candidates(for: nextRelease).first?.candidate {
+                    candidate = best
+                } else {
+                    return
+                }
+                guard !Task.isCancelled, self.index == i else { return }
+                let wanted = TrackFileMatcher.Wanted(nextRelease.tracks.first { $0.id == next.id } ?? next)
+                self.session.prepare(magnet: candidate.magnet, infoHash: candidate.infoHash,
+                                     matcher: TrackFileMatcher(wanted: wanted, discCount: nextRelease.discCount ?? 1))
+            } catch {
+                // Nothing prepared: the track starts from scratch when it comes up.
+            }
+        }
     }
 
     private func startPlayback(_ url: URL, track: Track) {
