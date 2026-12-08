@@ -3,14 +3,38 @@ import Foundation
 /// Ranks the torrents of a search against the catalog release we want to play
 /// (the music counterpart of PopcornKit's `ReleaseMatching`).
 public enum ReleaseMatching {
+    /// The audio quality the user asks for. Sources of the target rank first;
+    /// the others stay as fallbacks unless `losslessOnly` rules out lossy ones.
+    public enum QualityTarget: String, Sendable, Hashable, CaseIterable, Codable {
+        /// 24-bit FLAC / ALAC (bigger files, needs more seeders to stream).
+        case hiRes
+        /// 16-bit FLAC / ALAC, CD quality.
+        case lossless
+        /// MP3 320 / V0 or AAC: about a quarter of the data.
+        case high
+    }
+
     public struct Preferences: Sendable, Hashable {
-        /// Prefer 24-bit releases when they have enough seeders (bigger files).
-        public var preferHiRes = false
-        /// Allow lossy releases (MP3 / AAC) at all.
-        public var allowLossy = true
-        public init(preferHiRes: Bool = false, allowLossy: Bool = true) {
-            self.preferHiRes = preferHiRes
-            self.allowLossy = allowLossy
+        public var target: QualityTarget
+        /// Never play an MP3 / AAC release, even when nothing else is found.
+        public var losslessOnly: Bool
+        public init(target: QualityTarget = .lossless, losslessOnly: Bool = false) {
+            self.target = target
+            self.losslessOnly = losslessOnly
+        }
+
+        static let targetKey = "playback.qualityTarget"
+        static let losslessOnlyKey = "playback.losslessOnly"
+
+        /// As saved by `save(to:)`; the defaults when nothing is.
+        public static func stored(in defaults: UserDefaults = .standard) -> Preferences {
+            Preferences(target: defaults.string(forKey: targetKey).flatMap(QualityTarget.init(rawValue:)) ?? .lossless,
+                        losslessOnly: defaults.bool(forKey: losslessOnlyKey))
+        }
+
+        public func save(to defaults: UserDefaults = .standard) {
+            defaults.set(target.rawValue, forKey: Self.targetKey)
+            defaults.set(losslessOnly, forKey: Self.losslessOnlyKey)
         }
     }
 
@@ -81,19 +105,9 @@ public enum ReleaseMatching {
 
         // Format.
         guard parsed.format.isNativelyPlayable else { return -.infinity }
-        switch parsed.format {
-        case .flac, .alac:
-            score += 30
-            if parsed.bitDepth == 24 { score += preferences.preferHiRes ? 10 : -10 }
-        case .mp3:
-            guard preferences.allowLossy else { return -.infinity }
-            score += (parsed.bitrate ?? 0) >= 245 ? 20 : 5
-        case .aac:
-            guard preferences.allowLossy else { return -.infinity }
-            score += 12
-        case .wav: score += 5
-        default: break
-        }
+        let isLossy = parsed.format == .mp3 || parsed.format == .aac
+        if isLossy, preferences.losslessOnly { return -.infinity }
+        score += formatScore(parsed, target: preferences.target)
 
         if parsed.isMultichannel { return -.infinity } // another mix, often DTS/AC3 in WAV
         if parsed.isVinyl { score -= 15 }
@@ -108,6 +122,29 @@ public enum ReleaseMatching {
         // Health.
         score += min(40, log2(Double(c.seeders) + 1) * 8)
         return score
+    }
+}
+
+extension ReleaseMatching {
+    /// Points for the encoding, by how close it is to the target. The spread
+    /// (up to 40) outweighs health differences between decent sources but not
+    /// a dead torrent against a healthy one.
+    static func formatScore(_ parsed: ParsedReleaseName, target: QualityTarget) -> Double {
+        let highLossy = parsed.format == .aac || (parsed.bitrate ?? 0) >= 245
+        switch (parsed.format, target) {
+        case (.flac, _), (.alac, _):
+            let hiRes = parsed.bitDepth == 24
+            switch target {
+            case .hiRes: return hiRes ? 40 : 25
+            case .lossless: return hiRes ? 25 : 30
+            case .high: return hiRes ? 0 : 15
+            }
+        case (.mp3, .high), (.aac, .high): return highLossy ? 40 : 15
+        case (.mp3, _): return highLossy ? 20 : 5
+        case (.aac, _): return 12
+        case (.wav, _): return 5
+        default: return 0
+        }
     }
 }
 

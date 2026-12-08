@@ -7,6 +7,7 @@ struct SettingsView: View {
     @State private var cache = StreamCache.shared
     @State private var confirmClear = false
     @State private var uploads = UploadControl.shared
+    @State private var quality = ReleaseMatching.Preferences.stored()
     @Environment(PlayerController.self) private var player
 
     var body: some View {
@@ -32,6 +33,25 @@ struct SettingsView: View {
                 } footer: {
                     Text("Les albums écoutés restent sur l'appareil et redémarrent sans réseau. Au-delà de la taille maximale, les moins récemment écoutés sont supprimés. Rien n'est partagé en dehors de la lecture.")
                         .foregroundStyle(Mono.mutedForeground)
+                }
+                Section {
+                    Picker("Cible", selection: $quality.target) {
+                        ForEach(ReleaseMatching.QualityTarget.allCases, id: \.self) { target in
+                            Text(target.label).tag(target)
+                        }
+                    }
+                    .monoRow()
+                    Toggle("Sans perte uniquement", isOn: $quality.losslessOnly)
+                        .monoRow()
+                } header: {
+                    sectionTitle("Qualité audio")
+                } footer: {
+                    Text(qualityFooter)
+                        .foregroundStyle(Mono.mutedForeground)
+                }
+                .onChange(of: quality) { _, new in
+                    new.save()
+                    Task { await SourceResolver.shared.setPreferences(new) }
                 }
                 Section {
                     Picker("Fondu enchaîné", selection: Bindable(player).crossfade) {
@@ -145,5 +165,30 @@ extension View {
         #else
         listRowBackground(Mono.card)
         #endif
+    }
+}
+
+private extension SettingsView {
+    var qualityFooter: String {
+        let target: String
+        switch quality.target {
+        case .hiRes: target = "Les sources 24 bits passent en premier : fichiers environ trois fois plus lourds que le CD, il faut un bon débit et des seeders."
+        case .lossless: target = "Les sources FLAC 16 bits (qualité CD) passent en premier."
+        case .high: target = "Les MP3 320 kbit/s et AAC passent en premier : environ quatre fois moins de données que le CD."
+        }
+        let fallback = quality.losslessOnly
+            ? " Les MP3 et AAC ne sont jamais lus : un titre sans source sans perte est passé."
+            : " Si rien ne correspond, la meilleure autre source est lue."
+        return target + fallback + " S'applique aux prochains titres chargés."
+    }
+}
+
+extension ReleaseMatching.QualityTarget {
+    var label: String {
+        switch self {
+        case .hiRes: "Hi-Res (24 bits)"
+        case .lossless: "Sans perte (CD)"
+        case .high: "Haute (MP3 320)"
+        }
     }
 }

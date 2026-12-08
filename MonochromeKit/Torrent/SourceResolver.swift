@@ -22,7 +22,7 @@ public actor SourceResolver {
     private let catalog: any MusicCatalog
     private var rankings: [String: [ReleaseMatching.Ranked]] = [:]
     private var releases: [String: Release] = [:]
-    public var preferences = ReleaseMatching.Preferences()
+    public var preferences = ReleaseMatching.Preferences.stored()
     public let providerDeadline: TimeInterval
 
     /// Every built-in provider, searched concurrently.

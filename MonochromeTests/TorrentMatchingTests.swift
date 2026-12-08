@@ -47,6 +47,31 @@ final class ReleaseMatchingTests: XCTestCase {
         XCTAssertEqual(ranked.map(\.score), ranked.map(\.score).sorted(by: >))
     }
 
+    func testQualityTargetOrdersFormats() throws {
+        let r = try discovery()
+        func c(_ name: String, _ hash: Character) -> TorrentCandidate {
+            TorrentCandidate(name: "Daft Punk - Discovery (2001) " + name, infoHash: String(repeating: hash, count: 40),
+                             size: 400_000_000, seeders: 50, leechers: 1, provider: "t")
+        }
+        let cd = c("[FLAC]", "A"), hiRes = c("[FLAC 24bit-96kHz]", "B"), mp3 = c("[MP3 320kbps]", "C")
+        func order(_ p: ReleaseMatching.Preferences) -> [String] {
+            ReleaseMatching.rank([mp3, hiRes, cd], for: r, preferences: p).map(\.candidate.infoHash.first!).map(String.init)
+        }
+        XCTAssertEqual(order(.init(target: .lossless)), ["A", "B", "C"])
+        XCTAssertEqual(order(.init(target: .hiRes)), ["B", "A", "C"])
+        XCTAssertEqual(order(.init(target: .high)), ["C", "A", "B"])
+        XCTAssertEqual(order(.init(target: .high, losslessOnly: true)), ["A", "B"])
+    }
+
+    func testQualityPreferencesRoundTrip() throws {
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: "quality-test"))
+        defaults.removePersistentDomain(forName: "quality-test")
+        XCTAssertEqual(ReleaseMatching.Preferences.stored(in: defaults), .init())
+        let p = ReleaseMatching.Preferences(target: .hiRes, losslessOnly: true)
+        p.save(to: defaults)
+        XCTAssertEqual(ReleaseMatching.Preferences.stored(in: defaults), p)
+    }
+
     func testRejectsOtherArtistsAndOtherAlbums() throws {
         let r = try discovery()
         let other = TorrentCandidate(name: "Justice - Cross (2007) [FLAC]", infoHash: String(repeating: "A", count: 40),

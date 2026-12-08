@@ -55,7 +55,8 @@ Décisions prises :
 - [ ] Interface : pagination de la recherche, tri et regroupement des longues discographies.
 - [ ] Résoudre la file d'attente à l'avance (2 ou 3 pistes) et récupérer leurs métadonnées en avance.
 - [ ] Packs de discographie pour les singles et EP, avec vérification par correspondance des fichiers.
-- [ ] Qualité selon le débit mesuré (FLAC 16 bits, 24 bits ou MP3), réglages utilisateur.
+- [x] Cible de qualité dans les réglages (Hi-Res 24 bits, sans perte CD, MP3 320) et option « sans perte uniquement ».
+- [ ] Qualité adaptée au débit mesuré (repli vers une source plus légère quand le flux ne suit pas).
 - [ ] Disponibilité affichée dans les listes (titres grisés avant lecture).
 
 ## Phase 4 — Lecteur
