@@ -44,7 +44,7 @@ Décisions prises :
   - une tâche d'arrière-plan couvre le chargement entre deux titres ;
   - les interruptions (appels) et le débranchement du casque mettent en pause.
 - [ ] Vérifier l'arrière-plan sur un vrai iPhone : écran verrouillé, enchaînement de titres d'albums différents, reprise après 5 min de pause.
-- [ ] Lecture des pistes découpées par CUE (plage de temps dans une image FLAC).
+- [x] **Pistes découpées par CUE** : une image par disque avec sa feuille. La feuille est lue à part, tout de suite (`fetchFileAtIndex:`, pièces avec échéance). La piste est jouée comme une plage de temps de l'image (`forwardPlaybackEndTime`). La piste suivante de la même image ne change pas de fichier. Sans feuille lisible, la plage est estimée d'après les durées du catalogue. Analyse UTF-8 ou Windows-1252, numérotation différente du catalogue rattrapée par le titre.
 - [ ] Remettre `project.yml` sur l'URL GitHub une fois la branche fusionnée et poussée.
 
 ## Phase 3 — Sources

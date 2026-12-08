@@ -66,6 +66,10 @@ final class PlayerController {
     @ObservationIgnored private var statusObservation: NSKeyValueObservation?
     /// The torrent picked per release, so the rest of the album stays on it.
     @ObservationIgnored private var chosenTorrent: [String: TorrentCandidate] = [:]
+    /// The track's range in the file played: a CUE track of a disc image plays
+    /// from `clipStart` to `clipEnd` (nil: the end of the file).
+    @ObservationIgnored private var clipStart: TimeInterval = 0
+    @ObservationIgnored private var clipEnd: TimeInterval?
     /// Paused by an audio interruption (a call): resumed when it ends, if the system says so.
     @ObservationIgnored private var pausedByInterruption = false
     #if os(iOS) || os(tvOS)
@@ -119,7 +123,7 @@ final class PlayerController {
     }
 
     func seek(to seconds: TimeInterval) {
-        player.seek(to: CMTime(seconds: seconds, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
+        player.seek(to: CMTime(seconds: clipStart + seconds, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
         elapsed = seconds
         updateNowPlaying()
     }
@@ -145,6 +149,8 @@ final class PlayerController {
         player.replaceCurrentItem(with: nil)
         index = i
         elapsed = 0
+        clipStart = 0
+        clipEnd = nil
         duration = queue[i].duration
         sourceName = nil
         streamStatus = .init()
@@ -183,7 +189,9 @@ final class PlayerController {
                     }
                     try Task.checkCancellation()
                     chosenTorrent[release.id] = candidate
-                    startPlayback(url, track: track)
+                    let range = await clipRange(for: track, matcher: matcher, release: release)
+                    try Task.checkCancellation()
+                    startPlayback(url, track: track, range: range)
                     prefetchNext(after: i, release: release, torrent: candidate)
                     return
                 } catch is CancellationError {
@@ -239,8 +247,35 @@ final class PlayerController {
         }
     }
 
-    private func startPlayback(_ url: URL, track: Track) {
+    /// The track's range when it is part of a disc image: from its CUE sheet,
+    /// else estimated from the catalog's durations of the tracks before it.
+    /// nil for a track in its own file.
+    private func clipRange(for track: Track, matcher: TrackFileMatcher, release: Release) async -> (start: TimeInterval, end: TimeInterval?)? {
+        guard case .image(_, let cueIndex)? = session.location(of: matcher) else { return nil }
+        let wanted = matcher.wanted
+        if let sheet = await session.cueSheet(at: cueIndex) {
+            var number = wanted.trackNumber
+            // A sheet numbered differently from the catalog: by title.
+            if let n = number, let title = sheet.range(ofTrack: n)?.file.tracks.first(where: { $0.number == n })?.title,
+               TextNormalizer.normalize(title) != TextNormalizer.normalize(TextNormalizer.strippingEditionNoise(wanted.title)),
+               let byTitle = sheet.trackNumber(matching: wanted.title) {
+                number = byTitle
+            }
+            if number == nil { number = sheet.trackNumber(matching: wanted.title) }
+            if let n = number, let range = sheet.range(ofTrack: n) { return (range.start, range.end) }
+        }
+        let disc = wanted.discNumber ?? 1
+        let before = release.tracks.filter { ($0.discNumber ?? 1) == disc && ($0.trackNumber ?? 0) < (wanted.trackNumber ?? 0) }
+        let start = before.reduce(0) { $0 + $1.duration }
+        return (start, wanted.duration > 0 ? start + wanted.duration : nil)
+    }
+
+    private func startPlayback(_ url: URL, track: Track, range: (start: TimeInterval, end: TimeInterval?)? = nil) {
+        clipStart = range?.start ?? 0
+        clipEnd = range?.end
+        if let end = clipEnd { duration = end - clipStart }
         let item = AVPlayerItem(url: url)
+        if let end = clipEnd { item.forwardPlaybackEndTime = CMTime(seconds: end, preferredTimescale: 600) }
         statusObservation = item.observe(\.status) { [weak self] item, _ in
             let failed = item.status == .failed
             let message = item.error?.localizedDescription
@@ -248,7 +283,10 @@ final class PlayerController {
             Task { @MainActor in
                 guard let self else { return }
                 if failed { self.phase = .failed(message ?? "Lecture impossible.") }
-                else if seconds.isFinite, seconds > 0 { self.duration = seconds; self.updateNowPlaying() }
+                else if seconds.isFinite, seconds > 0 {
+                    self.duration = (self.clipEnd.map { min($0, seconds) } ?? seconds) - self.clipStart
+                    self.updateNowPlaying()
+                }
             }
         }
         if let endObserver { NotificationCenter.default.removeObserver(endObserver) }
@@ -256,6 +294,9 @@ final class PlayerController {
             MainActor.assumeIsolated { self?.next() }
         }
         player.replaceCurrentItem(with: item)
+        if clipStart > 0 {
+            item.seek(to: CMTime(seconds: clipStart, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero, completionHandler: nil)
+        }
         player.play()
         phase = .playing
         updateNowPlaying()
@@ -264,7 +305,7 @@ final class PlayerController {
 
     private func tick(_ time: CMTime) {
         guard player.currentItem != nil, time.seconds.isFinite else { return }
-        elapsed = time.seconds
+        elapsed = max(0, time.seconds - clipStart)
     }
 
     // MARK: System integration

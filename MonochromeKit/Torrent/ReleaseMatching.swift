@@ -80,7 +80,9 @@ public enum ReleaseMatching {
 
         if parsed.isMultichannel { return -.infinity } // another mix, often DTS/AC3 in WAV
         if parsed.isVinyl { score -= 15 }
-        if parsed.isSingleImage { score -= 25 } // needs CUE playback (not yet supported)
+        // Played through its CUE sheet (a time range of the image): fine, but per-track
+        // files switch faster and need no sheet.
+        if parsed.isSingleImage { score -= 5 }
         if parsed.isCollection { score -= 20 }  // bigger, slower metadata, file match required
 
         // Size sanity: a stereo album is rarely over 2.5 GB unless hi-res or a collection.

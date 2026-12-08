@@ -138,6 +138,31 @@ final class TorrentStreamSession {
         cache.prune(inUse: cache.inUse)
     }
 
+    // MARK: CUE sheets
+
+    private var sheets: [String: CueSheet] = [:]
+
+    /// Where `matcher`'s track is in the torrent playing: its own file, or a
+    /// range of the image streamed (with the sheet's file index).
+    func location(of matcher: TrackFileMatcher) -> TrackFileMatcher.Location? {
+        guard let streamer = current?.streamer, streamer.hasMetadata, streamer.streamedFileIndex >= 0 else { return nil }
+        return matcher.location(streaming: Int(streamer.streamedFileIndex), fileNames: streamer.torrentFileNames)
+    }
+
+    /// The CUE sheet at `index` of the torrent playing, fetched at once next to
+    /// the stream (kept per torrent once read). nil when it cannot be read.
+    func cueSheet(at index: Int, timeout: TimeInterval = 15) async -> CueSheet? {
+        guard let current else { return nil }
+        let key = "\(current.infoHash)#\(index)"
+        if let sheet = sheets[key] { return sheet }
+        let data: Data? = await withCheckedContinuation { continuation in
+            current.streamer.fetchFile(at: Int32(index), timeout: timeout) { continuation.resume(returning: $0) }
+        }
+        guard let sheet = data.flatMap(CueSheet.decode) else { return nil }
+        sheets[key] = sheet
+        return sheet
+    }
+
     private var currentFileComplete: Bool { current?.streamer.isFileComplete ?? true }
 
     /// Lifts the prepared stream's rate limit once the current file is complete.
@@ -235,6 +260,16 @@ extension TorrentStreamSession {
         /// Switches to the track's file inside this torrent. nil when the engine
         /// refuses for another reason than a missing file: start afresh.
         func switchFile(matcher: TrackFileMatcher) async throws -> URL? {
+            // Another range of the image streamed (CUE): nothing to switch.
+            if let readyURL, streamer.streamedFileIndex >= 0 {
+                let names = streamer.torrentFileNames
+                if let index = matcher.fileIndex(fileNames: names, fileSizes: names.map { _ in 0 }),
+                   Int32(index) == streamer.streamedFileIndex,
+                   case .image = matcher.location(streaming: index, fileNames: names) {
+                    self.matcher = matcher
+                    return readyURL
+                }
+            }
             let previous = (readyURL, failure)
             readyURL = nil
             failure = nil

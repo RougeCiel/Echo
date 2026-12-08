@@ -43,9 +43,100 @@ public struct TrackFileMatcher: Sendable {
         self.discCount = max(1, discCount)
     }
 
-    /// The index of the track's file in `fileNames` (paths inside the torrent),
-    /// or nil when the torrent does not hold it in a playable format.
+    /// Where a track is in a torrent: its own file, or a time range of a disc
+    /// image described by a CUE sheet.
+    public enum Location: Sendable, Hashable {
+        case file(Int)
+        /// The image to stream and the sheet to read for the track's range.
+        case image(audio: Int, cue: Int)
+
+        /// The file to stream.
+        public var audioIndex: Int {
+            switch self {
+            case .file(let i): return i
+            case .image(let audio, _): return audio
+            }
+        }
+    }
+
+    /// The index of the file to stream for the track: its own, or its disc's
+    /// image (see `locate`).
     public func fileIndex(fileNames: [String], fileSizes: [Int64]) -> Int? {
+        locate(fileNames: fileNames, fileSizes: fileSizes)?.audioIndex
+    }
+
+    /// Where the track is in the torrent (`fileNames`: paths inside it), or nil
+    /// when the torrent does not hold it in a playable format.
+    ///
+    /// Image layout: CUE sheets and no more playable files than sheets (one
+    /// image per disc). A torrent of per-track files with a sheet is not one.
+    public func locate(fileNames: [String], fileSizes: [Int64]) -> Location? {
+        let cues = fileNames.enumerated().filter { ($0.element as NSString).pathExtension.lowercased() == "cue" }
+        let audio = fileNames.enumerated().compactMap { Self.parse(path: $0.element, index: $0.offset) }
+            .filter { Self.playableExtensions.contains($0.ext) }
+        if !cues.isEmpty, !audio.isEmpty, audio.count <= cues.count {
+            return imageLocation(audio: audio, cues: cues.map { ($0.offset, $0.element) }, fileSizes: fileSizes)
+        }
+        return trackFileIndex(fileNames: fileNames).map(Location.file)
+    }
+
+    private func imageLocation(audio: [FileInfo], cues: [(index: Int, path: String)], fileSizes: [Int64]) -> Location? {
+        let wantedDisc = wanted.discNumber ?? 1
+        func disc(of path: String) -> Int? {
+            let components = path.split(separator: "/").map(String.init)
+            for component in components.reversed() {
+                let base = (component as NSString).deletingPathExtension
+                if let m = Self.match(#"(?i)\b(?:cd|disc|disk)\s?(\d{1,2})\b"#, base) { return Int(m[1]) }
+            }
+            return nil
+        }
+        func size(_ i: Int) -> Int64 { fileSizes.indices.contains(i) ? fileSizes[i] : 0 }
+        // The disc's image: by disc number when the release has several, else the largest.
+        var images = audio
+        if discCount > 1 {
+            let onDisc = audio.filter { disc(of: $0.path) == wantedDisc }
+            if !onDisc.isEmpty { images = onDisc } else if audio.count > 1 { return nil }
+        }
+        guard let image = images.max(by: { size($0.index) < size($1.index) }),
+              let cue = Self.cue(for: image.path, cues: cues, disc: discCount > 1 ? wantedDisc : nil) else { return nil }
+        return .image(audio: image.index, cue: cue)
+    }
+
+    /// Where the track is, once the engine streams file `index` (the one the
+    /// selection chose): with its sheet when the torrent is in image layout.
+    public func location(streaming index: Int, fileNames: [String]) -> Location {
+        let cues = fileNames.enumerated().filter { ($0.element as NSString).pathExtension.lowercased() == "cue" }
+        let audioCount = fileNames.filter { Self.playableExtensions.contains(($0 as NSString).pathExtension.lowercased()) }.count
+        guard !cues.isEmpty, audioCount <= cues.count, fileNames.indices.contains(index),
+              let cue = Self.cue(for: fileNames[index], cues: cues.map { ($0.offset, $0.element) },
+                                 disc: discCount > 1 ? (wanted.discNumber ?? 1) : nil) else { return .file(index) }
+        return .image(audio: index, cue: cue)
+    }
+
+    /// An image's sheet: same folder and name, else the only one of its folder,
+    /// else its disc's, else the only one.
+    static func cue(for imagePath: String, cues: [(index: Int, path: String)], disc wantedDisc: Int?) -> Int? {
+        func disc(of path: String) -> Int? {
+            for component in path.split(separator: "/").map(String.init).reversed() {
+                let base = (component as NSString).deletingPathExtension
+                if let m = match(#"(?i)\b(?:cd|disc|disk)\s?(\d{1,2})\b"#, base) { return Int(m[1]) }
+            }
+            return nil
+        }
+        let folder = (imagePath as NSString).deletingLastPathComponent
+        let base = ((imagePath as NSString).lastPathComponent as NSString).deletingPathExtension.lowercased()
+        let sameFolder = cues.filter { ($0.path as NSString).deletingLastPathComponent == folder }
+        func name(_ path: String) -> String {
+            ((path as NSString).lastPathComponent as NSString).deletingPathExtension.lowercased()
+        }
+        if let same = sameFolder.first(where: { name($0.path) == base }) { return same.index }
+        if sameFolder.count == 1 { return sameFolder[0].index }
+        if let d = wantedDisc, let onDisc = cues.first(where: { disc(of: $0.path) == d }) { return onDisc.index }
+        if cues.count == 1 { return cues[0].index }
+        return sameFolder.first?.index
+    }
+
+    private func trackFileIndex(fileNames: [String]) -> Int? {
         let files = fileNames.enumerated().compactMap { Self.parse(path: $0.element, index: $0.offset) }
             .filter { Self.playableExtensions.contains($0.ext) }
         guard !files.isEmpty else { return nil }
