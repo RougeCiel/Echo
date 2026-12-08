@@ -6,6 +6,12 @@ public protocol MusicCatalog: Sendable {
     func search(_ query: String) async throws -> SearchResults
     func release(id: String) async throws -> Release
     func artist(id: String) async throws -> Artist
+    /// Tracks of the artist and of similar artists, in a new order on each call.
+    func radio(artistId: String) async throws -> [Track]
+}
+
+public extension MusicCatalog {
+    func radio(artistId: String) async throws -> [Track] { [] }
 }
 
 extension CatalogClient: MusicCatalog {}
@@ -73,6 +79,14 @@ public actor DeezerCatalog: MusicCatalog {
                       compilations: releases.filter { $0.kind == .compilation })
     }
 
+    public func radio(artistId: String) async throws -> [Track] {
+        // Not cached: Deezer draws a new selection each time, which is what
+        // keeps a long radio going.
+        // Most listened to first: they are the likeliest to be found in a torrent.
+        let page: Page<DTrack> = try await get("artist/\(artistId)/radio", ["limit": "50"], cached: false)
+        return page.data.sorted { ($0.rank ?? 0) > ($1.rank ?? 0) }.map { $0.track() }
+    }
+
     /// Deezer lists the same release several times (explicit and clean,
     /// reissues under the same title): one per title, artist and kind.
     static func distinctReleases(_ releases: [Release]) -> [Release] {
@@ -85,12 +99,12 @@ public actor DeezerCatalog: MusicCatalog {
 
     // MARK: Plumbing
 
-    private func get<T: Decodable>(_ path: String, _ query: [String: String] = [:]) async throws -> T {
+    private func get<T: Decodable>(_ path: String, _ query: [String: String] = [:], cached: Bool = true) async throws -> T {
         var comps = URLComponents(url: baseURL.appendingPathComponent(path), resolvingAgainstBaseURL: false)!
         if !query.isEmpty {
             comps.queryItems = query.sorted { $0.key < $1.key }.map { URLQueryItem(name: $0.key, value: $0.value) }
         }
-        let data = try await data(for: comps.url!)
+        let data = cached ? try await data(for: comps.url!) : try await Self.fetch(comps.url!, transport: transport)
         if let failure = try? JSONDecoder().decode(DError.self, from: data) {
             throw CatalogError.decoding("Deezer \(failure.error.code ?? 0): \(failure.error.message ?? "")")
         }
@@ -201,6 +215,8 @@ struct DTrack: Decodable {
     let duration: Double?
     let isrc: String?
     let explicit_lyrics: Bool?
+    /// Popularity (higher: more listened to).
+    let rank: Int?
     let track_position: Int?
     let disk_number: Int?
     let artist: DArtist?

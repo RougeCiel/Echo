@@ -60,6 +60,8 @@ struct SettingsView: View {
                         }
                     }
                     .monoRow()
+                    Toggle("Lecture automatique", isOn: Bindable(player).autoplay)
+                        .monoRow()
                     NavigationLink {
                         EqualizerView()
                     } label: {
@@ -71,7 +73,7 @@ struct SettingsView: View {
                 } header: {
                     sectionTitle("Lecture")
                 } footer: {
-                    Text("Sans fondu, les titres s'enchaînent sans blanc. Le titre suivant démarre depuis l'appareil une fois téléchargé en entier, ce qui arrive presque toujours pendant le titre en cours.")
+                    Text("Avec la lecture automatique, des titres proches de ceux écoutés suivent quand la file se termine. Sans fondu, les titres s'enchaînent sans blanc. Le titre suivant démarre depuis l'appareil une fois téléchargé en entier, ce qui arrive presque toujours pendant le titre en cours.")
                         .foregroundStyle(Mono.mutedForeground)
                 }
                 Section {

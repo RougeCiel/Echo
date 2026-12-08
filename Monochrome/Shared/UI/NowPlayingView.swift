@@ -323,6 +323,7 @@ struct NowPlayingView: View {
             HStack(spacing: 16 * Metrics.scale) {
                 speedMenu
                 sleepMenu
+                radioButton
             }
         }
     }
@@ -346,6 +347,19 @@ struct NowPlayingView: View {
         .buttonStyle(MonoIconButtonStyle(diameter: 40 * Metrics.scale))
         .accessibilityLabel("Répéter")
         .accessibilityValue(player.repeatMode == .off ? "Désactivé" : player.repeatMode == .all ? "Toute la file" : "Ce titre")
+    }
+
+    private var radioButton: some View {
+        Button {
+            if let track = player.current { player.startRadio(from: track) }
+        } label: {
+            Label(player.radioName != nil ? "Radio" : "Lancer la radio", systemImage: "dot.radiowaves.left.and.right")
+                .font(MonoFont.caption)
+                .foregroundStyle(player.radioName != nil ? Mono.foreground : Mono.mutedForeground)
+        }
+        .buttonStyle(.plain)
+        .disabled(player.current == nil || player.isStartingRadio)
+        .accessibilityLabel("Lancer la radio de ce titre")
     }
 
     private var speedMenu: some View {
@@ -453,7 +467,7 @@ struct NowPlayingView: View {
                     }
                     .font(MonoFont.secondary)
                 }
-                SectionHeader("File d'attente")
+                SectionHeader(player.radioName.map { "Radio · \($0)" } ?? "File d'attente")
                 if scrolls {
                     ScrollViewReader { proxy in
                         ScrollView {

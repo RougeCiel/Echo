@@ -65,7 +65,7 @@ Décisions prises :
 - [x] Égaliseur par `MTAudioProcessingTap` : biquads de 3 à 32 bandes, préampli, préréglages (iOS, macOS, tvOS).
 - [ ] AutoEQ, ReplayGain, mono, crossfeed.
 - [x] **Aléatoire et répétition** (`QueueOrder`) : la file est mélangée autour du titre en cours et reprend son ordre quand on désactive l'aléatoire. Répétition de la file ou du titre, préparée sans blanc. **Minuteur de sommeil** (5 à 90 min ou fin du titre) et **vitesse de lecture** (0,5× à 2×, hauteur conservée). Commandes de répétition et d'aléatoire sur l'écran verrouillé.
-- [ ] Radio et lecture automatique (titres similaires à la fin de la file).
+- [x] Radio d'artiste ou de titre et lecture automatique en fin de file (radio Deezer, titres populaires d'abord).
 - [ ] VLCKit (optionnel) pour l'Ogg/Opus.
 
 ## Phase 5 — Hors ligne

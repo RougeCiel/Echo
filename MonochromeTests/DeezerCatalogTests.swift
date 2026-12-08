@@ -21,6 +21,7 @@ final class DeezerCatalogTests: XCTestCase {
             "/artist/27": "deezer-artist-daft-punk.json",
             "/artist/27/top": "deezer-artist-daft-punk-top.json",
             "/artist/27/albums": "deezer-artist-daft-punk-albums.json",
+            "/artist/27/radio": "deezer-artist-daft-punk-radio.json",
         ]))
     }
 
@@ -34,6 +35,16 @@ final class DeezerCatalogTests: XCTestCase {
         XCTAssertNotNil(pusher.artworkURL)
         XCTAssertGreaterThan(pusher.duration, 60)
         XCTAssertFalse(r.releases.isEmpty)
+    }
+
+    func testRadioMixesTheArtistWithSimilarOnes() async throws {
+        let tracks = try await catalog().radio(artistId: "27")
+        XCTAssertGreaterThan(tracks.count, 20)
+        XCTAssertTrue(tracks.allSatisfy { $0.releaseId != nil && !$0.artists.isEmpty })
+        XCTAssertTrue(tracks.contains { $0.artists.first?.id == "27" })
+        XCTAssertGreaterThan(Set(tracks.compactMap { $0.artists.first?.id }).count, 5)
+        // Sorted by popularity, most listened to first.
+        XCTAssertEqual(tracks.first?.title, "Disparate Youth")
     }
 
     func testReleaseHasNumberedTracksAndDetails() async throws {

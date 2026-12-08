@@ -70,6 +70,13 @@ struct TrackRow: View {
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(isCurrent ? .isSelected : [])
+        .contextMenu {
+            Button { player.startRadio(from: track) } label: {
+                Label("Lancer la radio", systemImage: "dot.radiowaves.left.and.right")
+            }
+            .disabled(track.artists.isEmpty)
+        }
+        .accessibilityAction(named: "Lancer la radio") { player.startRadio(from: track) }
     }
 
     @ViewBuilder

@@ -101,6 +101,11 @@ struct ArtistView: View {
                 Button { player.playShuffled(a.topTracks) } label: { Label("Aléatoire", systemImage: "shuffle") }
                     .monoSecondaryButtonStyle()
                     .disabled(a.topTracks.count < 2)
+                Button { player.startRadio(artist: ArtistRef(id: a.id, name: a.name)) } label: {
+                    Label("Radio", systemImage: "dot.radiowaves.left.and.right")
+                }
+                .monoSecondaryButtonStyle()
+                .disabled(player.isStartingRadio)
             }
             .padding(.top, 8 * Metrics.scale)
         }

@@ -63,8 +63,20 @@ final class PlayerController {
             UserDefaults.standard.set(repeatMode.rawValue, forKey: "playback.repeat")
             if repeatMode != oldValue { refreshUpcoming() }
             updateRemoteModes()
+            extendIfNeeded()
         }
     }
+    /// Similar tracks follow when the queue runs out (`Autoplay`).
+    var autoplay: Bool = UserDefaults.standard.object(forKey: "playback.autoplay") as? Bool ?? true {
+        didSet {
+            UserDefaults.standard.set(autoplay, forKey: "playback.autoplay")
+            extendIfNeeded()
+        }
+    }
+    /// The artist a radio was started from; nil for an album or a list.
+    private(set) var radioName: String?
+    /// A radio is being put together (`startRadio`).
+    private(set) var isStartingRadio = false
     /// The queue is in shuffled order; `originalQueue` keeps the order to go back to.
     private(set) var isShuffled = false
     /// Playback speed, pitch kept (0.5 to 2).
@@ -86,7 +98,11 @@ final class PlayerController {
 
     var current: Track? { index.flatMap { queue.indices.contains($0) ? queue[$0] : nil } }
     var isPlaying: Bool { phase == .playing }
-    var hasNext: Bool { index.flatMap { QueueOrder.skip(after: $0, count: queue.count, repeat: repeatMode) } != nil }
+    var hasNext: Bool {
+        index.flatMap { QueueOrder.skip(after: $0, count: queue.count, repeat: repeatMode) } != nil || willExtend
+    }
+    /// The queue grows by itself at its end (autoplay or a radio).
+    private var willExtend: Bool { (autoplay || radioName != nil) && repeatMode == .off && index != nil }
     var sleepTimerActive: Bool { sleepDeadline != nil || sleepAtTrackEnd }
 
     /// The player of the current track. A crossfade starts the next track on a
@@ -102,6 +118,10 @@ final class PlayerController {
     @ObservationIgnored private var queuedItem: AVPlayerItem?
     @ObservationIgnored private let session = TorrentStreamSession()
     @ObservationIgnored private let resolver: SourceResolver
+    @ObservationIgnored private let catalog: any MusicCatalog
+    /// Fetching tracks to append (`extendIfNeeded`).
+    @ObservationIgnored private var extendTask: Task<Void, Never>?
+    @ObservationIgnored private var radioTask: Task<Void, Never>?
     @ObservationIgnored private var loadTask: Task<Void, Never>?
     @ObservationIgnored private var prepareTask: Task<Void, Never>?
     @ObservationIgnored private var timeObserver: Any?
@@ -142,8 +162,9 @@ final class PlayerController {
         let matcher: TrackFileMatcher
     }
 
-    init(resolver: SourceResolver = .shared) {
+    init(resolver: SourceResolver = .shared, catalog: any MusicCatalog = Catalog.shared) {
         self.resolver = resolver
+        self.catalog = catalog
         attach(player)
         player.defaultRate = rate
         configureAudioSession()
@@ -158,6 +179,11 @@ final class PlayerController {
 
     func play(_ tracks: [Track], startAt start: Int = 0) {
         guard tracks.indices.contains(start) else { return }
+        radioTask?.cancel()
+        isStartingRadio = false
+        extendTask?.cancel()
+        extendTask = nil
+        radioName = nil
         if isShuffled {
             originalQueue = tracks
             var generator = SystemRandomNumberGenerator()
@@ -224,7 +250,7 @@ final class PlayerController {
 
     func next() {
         guard let i = index else { return }
-        if let n = QueueOrder.skip(after: i, count: queue.count, repeat: repeatMode) { load(n) } else { stop() }
+        if let n = QueueOrder.skip(after: i, count: queue.count, repeat: repeatMode) { load(n) } else { continueAfterEnd(of: i) }
     }
 
     /// The track ended by itself: the next one by the repeat mode, the same one
@@ -235,7 +261,7 @@ final class PlayerController {
             sleepAtTrackEnd = false
             startPaused = true
         }
-        guard let n = QueueOrder.next(after: i, count: queue.count, repeat: repeatMode) else { stop(); return }
+        guard let n = QueueOrder.next(after: i, count: queue.count, repeat: repeatMode) else { continueAfterEnd(of: i); return }
         if n == i, playing != nil {
             if startPaused { startPaused = false; player.pause(); phase = .paused }
             elapsed = 0
@@ -243,6 +269,94 @@ final class PlayerController {
             updateNowPlaying()
         } else {
             load(n)
+        }
+    }
+
+    // MARK: Radio and autoplay
+
+    /// Plays a radio of `artist`: their tracks and similar artists', growing as
+    /// it plays. `first` (a track the radio was started from) plays first.
+    func startRadio(artist: ArtistRef, first: Track? = nil) {
+        radioTask?.cancel()
+        isStartingRadio = true
+        let catalog = self.catalog
+        radioTask = Task { [weak self] in
+            let tracks = (try? await catalog.radio(artistId: artist.id)) ?? []
+            guard let self, !Task.isCancelled else { return }
+            self.isStartingRadio = false
+            let lead = first.map { [$0] } ?? []
+            let picked = Autoplay.pick(tracks, excluding: lead)
+            guard !(lead + picked).isEmpty else { return }
+            // A radio is in no particular order and never loops.
+            if self.repeatMode != .off { self.repeatMode = .off }
+            if self.isShuffled {
+                self.isShuffled = false
+                self.originalQueue = []
+                self.updateRemoteModes()
+            }
+            if let first, let i = self.index, self.current?.id == first.id {
+                // Started from the track playing: it plays on, the radio follows it.
+                self.extendTask?.cancel()
+                self.extendTask = nil
+                self.queue = [self.queue[i]] + picked
+                self.index = 0
+                self.refreshUpcoming()
+            } else {
+                self.play(lead + picked)
+            }
+            self.radioName = artist.name
+        }
+    }
+
+    /// The radio of a track's artist, starting with that track.
+    func startRadio(from track: Track) {
+        guard let artist = track.artists.first else { return }
+        startRadio(artist: artist, first: track)
+    }
+
+    /// Appends similar tracks when the queue is about to run out.
+    @discardableResult
+    private func extendIfNeeded() -> Task<Void, Never>? {
+        if let extendTask { return extendTask }
+        guard autoplay || radioName != nil, let i = index,
+              Autoplay.shouldExtend(index: i, count: queue.count, repeat: repeatMode) else { return nil }
+        let seeds = Autoplay.seeds(from: queue, upTo: i)
+        guard !seeds.isEmpty else { return nil }
+        let catalog = self.catalog
+        let task = Task { [weak self] in
+            let radios = await withTaskGroup(of: (Int, [Track]).self) { group in
+                for (n, seed) in seeds.enumerated() {
+                    group.addTask { (n, (try? await catalog.radio(artistId: seed)) ?? []) }
+                }
+                var out: [(Int, [Track])] = []
+                for await r in group { out.append(r) }
+                return out.sorted { $0.0 < $1.0 }.map(\.1)
+            }
+            guard let self, !Task.isCancelled else { return }
+            self.extendTask = nil
+            self.append(Autoplay.pick(Autoplay.merge(radios), excluding: self.queue))
+        }
+        extendTask = task
+        return task
+    }
+
+    private func append(_ tracks: [Track]) {
+        guard !tracks.isEmpty, let i = index else { return }
+        let hadNext = QueueOrder.next(after: i, count: queue.count, repeat: repeatMode) != nil
+        queue += tracks
+        if isShuffled { originalQueue += tracks }
+        // The current track had nothing to prepare: it has now.
+        if !hadNext { refreshUpcoming() }
+    }
+
+    /// The queue ran out after `i`: the tracks autoplay is fetching, else stop.
+    private func continueAfterEnd(of i: Int) {
+        guard willExtend, let task = extendIfNeeded() else { stop(); return }
+        phase = .findingSources
+        Task { [weak self] in
+            await task.value
+            guard let self, self.index == i else { return }
+            if self.queue.indices.contains(i + 1) { self.load(i + 1) } else { self.stop() }
         }
     }
 
@@ -303,6 +417,7 @@ final class PlayerController {
         updateNowPlaying()
         let track = queue[i]
         loadTask = Task { [weak self] in await self?.stream(track, at: i) }
+        extendIfNeeded()
     }
 
     private func stream(_ track: Track, at i: Int) async {
