@@ -147,16 +147,21 @@ public final class EqualizerChain {
     }
 
     public func configure(_ settings: EqualizerSettings) {
-        bypass = settings.isNeutral
-        preampGain = Float(pow(10, settings.preamp / 20))
         let q = EqualizerSettings.q(bandCount: settings.bandCount)
-        let next = zip(settings.frequencies, settings.gains)
-            .map { Biquad.peaking(frequency: $0, q: q, gainDB: $1, sampleRate: sampleRate) }
-            .filter { $0 != .identity }
-        if next.count != filters.count { state = [] }
-        filters = next
-        if state.count != channels || state.first?.count != filters.count {
-            state = Array(repeating: Array(repeating: (0, 0), count: filters.count), count: channels)
+        configure(filters: zip(settings.frequencies, settings.gains)
+                    .map { Biquad.peaking(frequency: $0, q: q, gainDB: $1, sampleRate: sampleRate) },
+                  preampDB: settings.preamp, enabled: !settings.isNeutral)
+    }
+
+    /// Any filters (a headphone correction, say), after a preamp.
+    public func configure(filters: [Biquad], preampDB: Double, enabled: Bool) {
+        let next = filters.filter { $0 != .identity }
+        bypass = !enabled || (next.isEmpty && preampDB == 0)
+        preampGain = Float(pow(10, preampDB / 20))
+        if next.count != self.filters.count { state = [] }
+        self.filters = next
+        if state.count != channels || state.first?.count != self.filters.count {
+            state = Array(repeating: Array(repeating: (0, 0), count: self.filters.count), count: channels)
         }
     }
 

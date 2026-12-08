@@ -136,6 +136,8 @@ private final class TapContext {
     let box: EqualizerBox
     let tags: ItemTags
     var chain: EqualizerChain?
+    /// The headphone correction, before the user's curve.
+    var correction: EqualizerChain?
     var effectsChain: EffectsChain?
     var effects = AudioEffects()
     var fileTags: ReplayGainTags?
@@ -175,6 +177,7 @@ private let tapPrepare: MTAudioProcessingTapPrepareCallback = { tap, _, format i
         return
     }
     ctx.chain = EqualizerChain(sampleRate: f.mSampleRate, channels: Int(f.mChannelsPerFrame))
+    ctx.correction = EqualizerChain(sampleRate: f.mSampleRate, channels: Int(f.mChannelsPerFrame))
     ctx.effectsChain = EffectsChain(sampleRate: f.mSampleRate)
     ctx.version = -1
     log.info("Tap ready: \(f.mSampleRate, privacy: .public) Hz, \(f.mChannelsPerFrame, privacy: .public) channels")
@@ -182,17 +185,21 @@ private let tapPrepare: MTAudioProcessingTapPrepareCallback = { tap, _, format i
 
 private let tapUnprepare: MTAudioProcessingTapUnprepareCallback = { tap in
     context(tap).chain = nil
+    context(tap).correction = nil
     context(tap).effectsChain = nil
 }
 
 private let tapProcess: MTAudioProcessingTapProcessCallback = { tap, frames, _, buffers, framesOut, flagsOut in
     guard MTAudioProcessingTapGetSourceAudio(tap, frames, buffers, flagsOut, nil, framesOut) == noErr else { return }
     let ctx = context(tap)
-    guard let chain = ctx.chain, let effectsChain = ctx.effectsChain else { return }
+    guard let chain = ctx.chain, let correction = ctx.correction, let effectsChain = ctx.effectsChain else { return }
     var gainChanged = false
     if let fresh = ctx.box.settings(newerThan: ctx.version) {
         chain.configure(fresh.settings)
         effectsChain.configure(fresh.effects)
+        let headphone = fresh.effects.headphone
+        correction.configure(filters: headphone?.filters.map { $0.biquad(sampleRate: chain.sampleRate) } ?? [],
+                             preampDB: headphone?.preamp ?? 0, enabled: headphone != nil)
         ctx.effects = fresh.effects
         ctx.version = fresh.version
         gainChanged = true
@@ -207,10 +214,11 @@ private let tapProcess: MTAudioProcessingTapProcessCallback = { tap, frames, _, 
     let list = UnsafeMutableAudioBufferListPointer(buffers)
     let channels = list.compactMap { $0.mData?.assumingMemoryBound(to: Float.self) }
     let frames = Int(framesOut.pointee)
-    // Normalization first (it mostly lowers the level), then the curve, then the stereo image.
+    // Normalization first (it mostly lowers the level), then the headphone correction and the curve, then the stereo image.
     if ctx.gain != 1 {
         for samples in channels { for i in 0..<frames { samples[i] *= ctx.gain } }
     }
+    correction.process(channels, frames: frames)
     chain.process(channels, frames: frames)
     if !ctx.effects.isNeutral { effectsChain.process(channels, frames: frames, gain: 1) }
 }

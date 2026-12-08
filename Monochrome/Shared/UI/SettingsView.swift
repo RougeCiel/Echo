@@ -110,6 +110,14 @@ struct SettingsView: View {
                     }
                     .disabled(audio.effects.mono)
                     .monoRow()
+                    NavigationLink {
+                        HeadphoneView()
+                    } label: {
+                        LabeledContent("Correction casque") {
+                            Text(audio.effects.headphone?.name ?? "Désactivée").foregroundStyle(Mono.mutedForeground)
+                        }
+                    }
+                    .monoRow()
                 } header: {
                     sectionTitle("Sortie audio")
                 } footer: {

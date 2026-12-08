@@ -65,7 +65,7 @@ Décisions prises :
 - [x] **Reprise sur blocage** (`StallPolicy`) : un élément en échec ou bloqué 12 s (36 s si des octets arrivent encore) est rouvert à la même position, au plus 2 fois par minute. Au-delà, la source est abandonnée et le titre suivant démarre. Reste à faire : diagnostic via `firstMissingOffset` et bascule vers un autre torrent.
 - [x] Égaliseur par `MTAudioProcessingTap` : biquads de 3 à 32 bandes, préampli, préréglages (iOS, macOS, tvOS).
 - [x] **Sortie audio** dans le même tap : normalisation ReplayGain (par titre ou par album, préampli, limitée par le pic) lue dans les commentaires Vorbis des FLAC et les trames TXXX des MP3, mono, crossfeed pour le casque (3 niveaux).
-- [ ] AutoEQ (profils de correction par casque).
+- [x] AutoEQ : correction par casque (8 850 mesures, index gardé une semaine), appliquée avant l'égaliseur.
 - [x] **Aléatoire et répétition** (`QueueOrder`) : la file est mélangée autour du titre en cours et reprend son ordre quand on désactive l'aléatoire. Répétition de la file ou du titre, préparée sans blanc. **Minuteur de sommeil** (5 à 90 min ou fin du titre) et **vitesse de lecture** (0,5× à 2×, hauteur conservée). Commandes de répétition et d'aléatoire sur l'écran verrouillé.
 - [x] Radio d'artiste ou de titre et lecture automatique en fin de file (radio Deezer, titres populaires d'abord).
 - [ ] VLCKit (optionnel) pour l'Ogg/Opus.

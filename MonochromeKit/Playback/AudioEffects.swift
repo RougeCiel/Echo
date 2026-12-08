@@ -29,14 +29,19 @@ public struct AudioEffects: Codable, Equatable, Sendable {
     public var replayGainPreamp: Double
     public var mono: Bool
     public var crossfeed: Crossfeed
+    /// AutoEQ correction for the user's headphones; nil when off.
+    public var headphone: HeadphoneProfile?
 
-    public init(replayGain: ReplayGainMode = .off, replayGainPreamp: Double = 0, mono: Bool = false, crossfeed: Crossfeed = .off) {
+    public init(replayGain: ReplayGainMode = .off, replayGainPreamp: Double = 0, mono: Bool = false, crossfeed: Crossfeed = .off,
+                headphone: HeadphoneProfile? = nil) {
         self.replayGain = replayGain
         self.replayGainPreamp = replayGainPreamp
         self.mono = mono
         self.crossfeed = crossfeed
+        self.headphone = headphone
     }
 
+    /// Nothing for `EffectsChain` to do (the headphone correction has its own chain).
     public var isNeutral: Bool { replayGain == .off && !mono && crossfeed == .off }
 
     /// Linear gain for a file's tags; 1 when off or untagged. Never more than
