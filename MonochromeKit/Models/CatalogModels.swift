@@ -263,11 +263,18 @@ extension Artist {
     }
 }
 
+/// One list of search results, loaded page by page.
+public enum SearchKind: String, Sendable, CaseIterable {
+    case tracks, releases, artists
+}
+
 /// `GET /search` result.
 public struct SearchResults: Decodable, Sendable {
     public var tracks: [Track]
     public var releases: [Release]
     public var artists: [ArtistSummary]
+    /// Where each list's next page starts; absent when the list is complete.
+    public var nextOffsets: [SearchKind: Int] = [:]
 
     public static let empty = SearchResults(tracks: [], releases: [], artists: [])
 
@@ -284,6 +291,27 @@ public struct SearchResults: Decodable, Sendable {
         tracks = (try? c.decodeIfPresent(LossyArray<Track>.self, forKey: .tracks))?.elements ?? []
         releases = (try? c.decodeIfPresent(LossyArray<Release>.self, forKey: .releases))?.elements ?? []
         artists = (try? c.decodeIfPresent(LossyArray<ArtistSummary>.self, forKey: .artists))?.elements ?? []
+    }
+
+    public func hasMore(_ kind: SearchKind) -> Bool { nextOffsets[kind] != nil }
+
+    /// These results with the next page of `kind` appended (items already
+    /// shown are skipped).
+    public func appending(_ page: SearchResults, of kind: SearchKind) -> SearchResults {
+        var r = self
+        switch kind {
+        case .tracks:
+            let ids = Set(tracks.map(\.id))
+            r.tracks += page.tracks.filter { !ids.contains($0.id) }
+        case .releases:
+            let ids = Set(releases.map(\.id))
+            r.releases = DeezerCatalog.distinctReleases(releases + page.releases.filter { !ids.contains($0.id) })
+        case .artists:
+            let ids = Set(artists.map(\.id))
+            r.artists += page.artists.filter { !ids.contains($0.id) }
+        }
+        r.nextOffsets[kind] = page.nextOffsets[kind]
+        return r
     }
 }
 

@@ -48,6 +48,35 @@ final class DeezerCatalogTests: XCTestCase {
         XCTAssertFalse(r.releases.isEmpty)
     }
 
+    func testSearchSaysWhichListsHaveMorePages() async throws {
+        let r = try await catalog().search("justice pusher")
+        XCTAssertEqual(r.nextOffsets[.tracks], 25)
+        XCTAssertEqual(r.nextOffsets[.releases], 25)
+        XCTAssertNil(r.nextOffsets[.artists]) // Deezer gave no next page
+        XCTAssertTrue(r.hasMore(.tracks))
+        XCTAssertFalse(r.hasMore(.artists))
+    }
+
+    func testNextPageAppendsOnlyNewItems() async throws {
+        let c = catalog()
+        let first = try await c.search("justice pusher")
+        let page = try await c.searchPage("justice pusher", kind: .tracks, offset: 25)
+        XCTAssertEqual(page.nextOffsets[.tracks], 50)
+        XCTAssertTrue(page.releases.isEmpty && page.artists.isEmpty)
+        // The fixture replays the same tracks: nothing new to add.
+        let merged = first.appending(page, of: .tracks)
+        XCTAssertEqual(merged.tracks.map(\.id), first.tracks.map(\.id))
+        XCTAssertEqual(merged.nextOffsets[.tracks], 50)
+        XCTAssertEqual(merged.nextOffsets[.releases], 25)
+
+        var last = page
+        last.tracks = [Track(id: "new", title: "New", artists: [], duration: 1)]
+        last.nextOffsets = [:]
+        let end = merged.appending(last, of: .tracks)
+        XCTAssertEqual(end.tracks.last?.id, "new")
+        XCTAssertFalse(end.hasMore(.tracks))
+    }
+
     func testHomeHasChartsAndSelection() async throws {
         let feed = try await catalog().home()
         XCTAssertEqual(feed.topTracks.count, 10)

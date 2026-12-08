@@ -55,7 +55,7 @@ Décisions prises :
 - [x] Correspondance plus stricte : un torrent « Lone Justice - … » n'est plus pris pour un album de Justice (dans « Artiste - Album », pas d'autres mots avant le nom, « The » excepté) ; les sigles (« D.A.N.C.E. ») et les mots courts se comparent en mots entiers dans les noms de fichiers.
 - [ ] Singles récents et sorties de niche sans torrent public. Comparer les durées des pistes pour écarter un autre enregistrement (live, réédition).
 - [x] **Discographie complète** (page artiste › Tout afficher, dès 7 sorties dans une étagère) : filtre Albums / Singles et EP / Compilations, tri plus récentes, plus anciennes (par année, sans date en dernier) ou par titre (par lettre, accents ignorés, chiffres sous « # »), tri mémorisé.
-- [ ] Interface : pagination de la recherche.
+- [x] Interface : pagination de la recherche (défilement infini des titres, albums et artistes, page suivante de Deezer).
 - [ ] Résoudre la file d'attente à l'avance (2 ou 3 pistes) et récupérer leurs métadonnées en avance.
 - [ ] Packs de discographie pour les singles et EP, avec vérification par correspondance des fichiers.
 - [x] Cible de qualité dans les réglages (Hi-Res 24 bits, sans perte CD, MP3 320) et option « sans perte uniquement ».

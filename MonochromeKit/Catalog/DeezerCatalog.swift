@@ -4,6 +4,9 @@ import Foundation
 /// never comes from a catalog (see `SourceResolver`).
 public protocol MusicCatalog: Sendable {
     func search(_ query: String) async throws -> SearchResults
+    /// The next page of one list of `search` results (`offset` from
+    /// `SearchResults.nextOffsets`); only that list is filled.
+    func searchPage(_ query: String, kind: SearchKind, offset: Int) async throws -> SearchResults
     func release(id: String) async throws -> Release
     func artist(id: String) async throws -> Artist
     /// Tracks of the artist and of similar artists, in a new order on each call.
@@ -24,6 +27,7 @@ public protocol MusicCatalog: Sendable {
 }
 
 public extension MusicCatalog {
+    func searchPage(_ query: String, kind: SearchKind, offset: Int) async throws -> SearchResults { .empty }
     func radio(artistId: String) async throws -> [Track] { [] }
     func releaseIds(containing track: Track) async throws -> [String] { [] }
     func home() async throws -> HomeFeed { .empty }
@@ -88,13 +92,39 @@ public actor DeezerCatalog: MusicCatalog {
     public func search(_ query: String) async throws -> SearchResults {
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !q.isEmpty else { return .empty }
-        async let tracks: Page<DTrack> = get("search/track", ["q": q, "limit": "25"])
-        async let albums: Page<DAlbum> = get("search/album", ["q": q, "limit": "25"])
-        async let artists: Page<DArtist> = get("search/artist", ["q": q, "limit": "10"])
-        let t = try await tracks.data.map { $0.track() }
-        let r = Self.distinctReleases((try? await albums.data.map { $0.release() }) ?? [])
-        let a = ((try? await artists.data) ?? []).map(\.summary)
-        return SearchResults(tracks: t, releases: r, artists: a)
+        async let tracks = searchPage(q, kind: .tracks, offset: 0)
+        async let albums = searchPage(q, kind: .releases, offset: 0)
+        async let artists = searchPage(q, kind: .artists, offset: 0)
+        var r = try await tracks
+        if let a = try? await albums { r = r.appending(a, of: .releases) }
+        if let a = try? await artists { r = r.appending(a, of: .artists) }
+        return r
+    }
+
+    public func searchPage(_ query: String, kind: SearchKind, offset: Int) async throws -> SearchResults {
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !q.isEmpty else { return .empty }
+        // Fewer artists on the first page: the search page shows them last.
+        let limit = kind == .artists && offset == 0 ? 10 : 25
+        let params = ["q": q, "limit": String(limit), "index": String(offset)]
+        var r = SearchResults.empty
+        let hasNext: Bool
+        switch kind {
+        case .tracks:
+            let page: Page<DTrack> = try await get("search/track", params)
+            r.tracks = page.data.map { $0.track() }
+            hasNext = page.next != nil && !page.data.isEmpty
+        case .releases:
+            let page: Page<DAlbum> = try await get("search/album", params)
+            r.releases = Self.distinctReleases(page.data.map { $0.release() })
+            hasNext = page.next != nil && !page.data.isEmpty
+        case .artists:
+            let page: Page<DArtist> = try await get("search/artist", params)
+            r.artists = page.data.map(\.summary)
+            hasNext = page.next != nil && !page.data.isEmpty
+        }
+        if hasNext { r.nextOffsets[kind] = offset + limit }
+        return r
     }
 
     public func release(id: String) async throws -> Release {
@@ -269,11 +299,14 @@ public actor DeezerCatalog: MusicCatalog {
 
 private struct Page<T: Decodable>: Decodable {
     let data: [T]
+    /// The next page's URL; absent on the last page.
+    let next: String?
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: Key.self)
         data = (try c.decodeIfPresent(LossyArray<T>.self, forKey: .data))?.elements ?? []
+        next = try? c.decodeIfPresent(String.self, forKey: .next)
     }
-    enum Key: String, CodingKey { case data }
+    enum Key: String, CodingKey { case data, next }
 }
 
 private struct DChart: Decodable {

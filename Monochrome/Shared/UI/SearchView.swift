@@ -21,7 +21,9 @@ struct SearchView: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: Metrics.sectionSpacing) {
+            // Lazy: the end-of-list spinner loads the next page only once
+            // scrolled to.
+            LazyVStack(alignment: .leading, spacing: Metrics.sectionSpacing) {
                 if hasResults {
                     filters
                     content
@@ -112,6 +114,7 @@ struct SearchView: View {
         case .tracks:
             TrackList(tracks: results.tracks, numbered: false)
                 .padding(.horizontal, Metrics.pagePadding - 12 * Metrics.scale)
+            more(.tracks)
         case .albums:
             grid(minimum: Metrics.cardWidth) {
                 ForEach(results.releases) { release in
@@ -119,6 +122,7 @@ struct SearchView: View {
                         .buttonStyle(MonoCardButtonStyle())
                 }
             }
+            more(.releases)
         case .artists:
             grid(minimum: Metrics.artistCardWidth) {
                 ForEach(results.artists) { artist in
@@ -126,6 +130,28 @@ struct SearchView: View {
                         .buttonStyle(MonoCardButtonStyle())
                 }
             }
+            more(.artists)
+        }
+    }
+
+    /// The end of a list with more pages: loads the next one when it shows.
+    @ViewBuilder
+    private func more(_ kind: SearchKind) -> some View {
+        if results.hasMore(kind) {
+            Group {
+                if model.moreFailed.contains(kind) {
+                    Button("Réessayer") { Task { await model.loadMore(kind) } }
+                        .buttonStyle(MonoPillButtonStyle(selected: false))
+                } else {
+                    // New id per page: a page of only duplicates leaves the
+                    // spinner on screen, and it must fire again.
+                    ProgressView()
+                        .id(results.nextOffsets[kind])
+                        .onAppear { Task { await model.loadMore(kind) } }
+                }
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 12 * Metrics.scale)
         }
     }
 
@@ -162,6 +188,7 @@ struct SearchView: View {
             let r = try await Catalog.shared.search(q)
             guard !Task.isCancelled else { return }
             model.results = r
+            model.moreFailed = []
             model.error = nil
             model.searchedQuery = q
             model.filter = .all
@@ -192,6 +219,25 @@ final class SearchModel {
     var path = NavigationPath()
     /// A link that led nowhere.
     var linkError: String?
+    /// Lists whose next page is loading, or failed to.
+    private var loadingMore: Set<SearchKind> = []
+    var moreFailed: Set<SearchKind> = []
+
+    /// Appends the next page of one list of results.
+    func loadMore(_ kind: SearchKind) async {
+        guard let q = searchedQuery, let offset = results.nextOffsets[kind], !loadingMore.contains(kind) else { return }
+        loadingMore.insert(kind)
+        moreFailed.remove(kind)
+        defer { loadingMore.remove(kind) }
+        do {
+            let page = try await Catalog.shared.searchPage(q, kind: kind, offset: offset)
+            // A new search started meanwhile.
+            guard searchedQuery == q, results.nextOffsets[kind] == offset else { return }
+            results = results.appending(page, of: kind)
+        } catch {
+            if searchedQuery == q { moreFailed.insert(kind) }
+        }
+    }
 
     /// Opens a link on top of the search page; a track also starts playing.
     func open(_ link: DeepLink, player: PlayerController) async {
