@@ -7,6 +7,7 @@ struct MonochromeApp: App {
 
     init() {
         StreamCache.shared.launchCleanup()
+        UploadControl.shared.start()
         _player = State(initialValue: PlayerController())
     }
 

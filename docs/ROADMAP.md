@@ -37,7 +37,7 @@ Décisions prises :
   - jamais le torrent en cours ni le préparé ;
   - réglages : taille utilisée, quota, vider.
   Politique de partage : aucun seeding en dehors de la lecture.
-- [ ] Partage pendant la lecture : limite d'envoi et coupure sur réseau mobile.
+- [x] **Partage pendant la lecture** : limite d'envoi pour toute la session (`uploadRateLimit`, 128 Kio/s par défaut) ; envoi coupé (`uploadsAllowed`) sur réseau mobile, sauf si autorisé, et en mode données réduites (`NWPathMonitor`). Coupé veut dire aucun créneau d'envoi, pas de pièces « allowed fast », et plus d'exemption pour le réseau local. Réglages : limite, réseau mobile (iOS), état actuel.
 - [x] **Arrière-plan iOS** :
   - les flux tournent tant que l'audio joue (iOS ne suspend pas l'app) ;
   - un détecteur de suspension dans le moteur rouvre le réseau au réveil après une pause, par exemple pour une reprise depuis l'écran verrouillé ;
