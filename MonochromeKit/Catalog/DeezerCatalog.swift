@@ -19,6 +19,8 @@ public protocol MusicCatalog: Sendable {
     func matchTrack(title: String, artist: String, isrc: String?, duration: TimeInterval?) async throws -> Track?
     func matchRelease(title: String, artist: String) async throws -> Release?
     func matchArtist(name: String) async throws -> ArtistSummary?
+    /// One track by its id, with its release.
+    func track(id: String) async throws -> Track?
 }
 
 public extension MusicCatalog {
@@ -29,6 +31,7 @@ public extension MusicCatalog {
     func matchTrack(title: String, artist: String, isrc: String?, duration: TimeInterval?) async throws -> Track? { nil }
     func matchRelease(title: String, artist: String) async throws -> Release? { nil }
     func matchArtist(name: String) async throws -> ArtistSummary? { nil }
+    func track(id: String) async throws -> Track? { nil }
 }
 
 /// The home page's catalog shelves.
@@ -154,6 +157,11 @@ public actor DeezerCatalog: MusicCatalog {
         let page: Page<DAlbum> = try await get("artist/\(artist.id)/albums", ["limit": "200"])
         return Self.distinctReleases(page.data.map { $0.release(artist: artist) })
             .sorted { ($0.releaseDate ?? .distantPast) > ($1.releaseDate ?? .distantPast) }
+    }
+
+    public func track(id: String) async throws -> Track? {
+        let t: DTrack = try await get("track/\(id)")
+        return t.title == nil ? nil : t.track()
     }
 
     public func matchTrack(title: String, artist: String, isrc: String?, duration: TimeInterval?) async throws -> Track? {

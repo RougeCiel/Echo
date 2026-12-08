@@ -5,6 +5,7 @@ import SwiftUI
 /// tabs, track list and card grids). With no query, the home page.
 struct SearchView: View {
     typealias Filter = SearchModel.Filter
+    @Environment(PlayerController.self) private var player
     @Bindable var model: SearchModel
 
     private var query: String { model.query }
@@ -47,6 +48,11 @@ struct SearchView: View {
         .task(id: query) { await search() }
         .navigationDestination(for: Release.self) { ReleaseView(releaseId: $0.id, preview: $0) }
         .navigationDestination(for: ArtistLink.self) { ArtistView(artistId: $0.id) }
+        .alert("Lien introuvable", isPresented: Binding(get: { model.linkError != nil }, set: { if !$0 { model.linkError = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(model.linkError ?? "")
+        }
     }
 
     // MARK: Results
@@ -138,6 +144,14 @@ struct SearchView: View {
             model.searchedQuery = nil
             return
         }
+        // A pasted album, artist or track link opens it.
+        if let link = DeepLink(text: q) {
+            if case .search = link {} else {
+                model.query = ""
+                await model.open(link, player: player)
+                return
+            }
+        }
         // Back on the page with the same query: keep what is shown.
         guard q != model.searchedQuery else { return }
         try? await Task.sleep(nanoseconds: 350_000_000) // debounce
@@ -174,4 +188,36 @@ final class SearchModel {
     var filter: Filter = .all
     /// The query `results` answer.
     var searchedQuery: String?
+    /// The search stack's pages (opened links push here).
+    var path = NavigationPath()
+    /// A link that led nowhere.
+    var linkError: String?
+
+    /// Opens a link on top of the search page; a track also starts playing.
+    func open(_ link: DeepLink, player: PlayerController) async {
+        linkError = nil
+        do {
+            switch link {
+            case .search(let q):
+                path = NavigationPath()
+                query = q
+            case .artist(let id):
+                path = NavigationPath()
+                path.append(ArtistLink(id: id))
+            case .album(let id):
+                let release = try await Catalog.shared.release(id: id)
+                path = NavigationPath()
+                path.append(release)
+            case .track(let id):
+                guard let track = try await Catalog.shared.track(id: id) else { throw CatalogError.decoding("track") }
+                player.play([track])
+                if let releaseId = track.releaseId, let release = try? await Catalog.shared.release(id: releaseId) {
+                    path = NavigationPath()
+                    path.append(release)
+                }
+            }
+        } catch {
+            linkError = "Ce lien ne mène à rien dans le catalogue."
+        }
+    }
 }

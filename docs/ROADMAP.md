@@ -99,4 +99,5 @@ Décisions prises :
 - [x] **Accueil** (Rechercher sans requête) : écoutés récemment (un titre par chanson), nouveautés des artistes suivis (90 derniers jours, 3 par artiste, 24 artistes au plus), sélection de la rédaction Deezer, titres, albums et artistes du classement Deezer. Rafraîchi après 30 min.
 - [ ] Recommandations (Apple Music, Deezer), explore, sélection éditoriale, playlists communautaires.
 - [ ] Profils (code PIN, enfant) repris de PopcornTimeTV.
-- [ ] Intégrations Apple : CarPlay, widgets, App Intents, TopShelf, liens profonds `monochrome://`.
+- [x] Liens profonds : `echo://` et `monochrome://` (album, artiste, titre, recherche), liens Deezer collés dans la recherche, bouton Partager sur albums et artistes.
+- [ ] Intégrations Apple : CarPlay, widgets, App Intents, TopShelf.

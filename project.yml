@@ -55,6 +55,9 @@ targets:
       path: Monochrome/iOS/Info.plist
       properties:
         CFBundleDisplayName: Echo
+        CFBundleURLTypes:
+          - CFBundleURLName: com.monochrome.echo
+            CFBundleURLSchemes: [echo, monochrome]
         UILaunchScreen: {}
         UIBackgroundModes: [audio]
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
@@ -80,6 +83,9 @@ targets:
       path: Monochrome/macOS/Info.plist
       properties:
         CFBundleDisplayName: Echo
+        CFBundleURLTypes:
+          - CFBundleURLName: com.monochrome.echo
+            CFBundleURLSchemes: [echo, monochrome]
         CFBundleName: Echo
         LSApplicationCategoryType: public.app-category.music
         NSAppTransportSecurity:
@@ -102,6 +108,9 @@ targets:
       path: Monochrome/tvOS/Info.plist
       properties:
         CFBundleDisplayName: Echo
+        CFBundleURLTypes:
+          - CFBundleURLName: com.monochrome.echo
+            CFBundleURLSchemes: [echo, monochrome]
         UILaunchScreen: {}
         UIBackgroundModes: [audio]
         NSAppTransportSecurity:

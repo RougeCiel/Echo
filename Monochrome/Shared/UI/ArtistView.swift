@@ -41,6 +41,18 @@ struct ArtistView: View {
         .scrollIndicators(.hidden)
         .background { PageBackdrop(url: artist?.bannerURL ?? artist?.avatarURL) }
         .navigationTitle(artist?.name ?? "")
+        #if !os(tvOS)
+        .toolbar {
+            if let url = DeepLink.artist(artistId).webURL {
+                ToolbarItem(placement: .primaryAction) {
+                    ShareLink(item: url, subject: Text(artist?.name ?? "")) {
+                        Image(systemName: "square.and.arrow.up")
+                    }
+                    .accessibilityLabel("Partager")
+                }
+            }
+        }
+        #endif
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         #endif

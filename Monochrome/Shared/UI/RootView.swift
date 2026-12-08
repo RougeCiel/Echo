@@ -60,7 +60,7 @@ private struct PhoneRoot: View {
 
     var body: some View {
         TabView(selection: $section) {
-            NavigationStack { SearchView(model: search) }
+            NavigationStack(path: $search.path) { SearchView(model: search) }
                 .modifier(MiniPlayerInset { showsPlayer = true })
                 .tabItem { Label(AppSection.search.title, systemImage: AppSection.search.symbol) }
                 .tag(AppSection.search)
@@ -81,6 +81,12 @@ private struct PhoneRoot: View {
         }
         .onChange(of: player.current == nil) { _, isEmpty in
             if isEmpty { showsPlayer = false }
+        }
+        .onOpenURL { url in
+            guard let link = DeepLink(url: url) else { return }
+            showsPlayer = false
+            section = .search
+            Task { await search.open(link, player: player) }
         }
     }
 }
@@ -118,7 +124,6 @@ private struct MacRoot: View {
     @Environment(PlayerController.self) private var player
     @State private var section: AppSection = .search
     @State private var search = SearchModel()
-    @State private var path = NavigationPath()
 
     var body: some View {
         NavigationSplitView {
@@ -128,13 +133,18 @@ private struct MacRoot: View {
             detail
                 .background(Mono.background.ignoresSafeArea())
         }
+        .onOpenURL { url in
+            guard let link = DeepLink(url: url) else { return }
+            section = .search
+            Task { await search.open(link, player: player) }
+        }
     }
 
     @ViewBuilder
     private var detail: some View {
         switch section {
         case .search:
-            NavigationStack(path: $path) { SearchView(model: search) }
+            NavigationStack(path: $search.path) { SearchView(model: search) }
                 .modifier(MiniPlayerInset { section = .nowPlaying })
         case .downloads:
             LibraryView()
@@ -225,6 +235,7 @@ private struct SidebarItem: View {
 
 #if os(tvOS)
 private struct TVRoot: View {
+    @Environment(PlayerController.self) private var player
     @State private var section: AppSection = .search
     @State private var search = SearchModel()
 
@@ -237,12 +248,17 @@ private struct TVRoot: View {
             }
         }
         .background(Mono.background.ignoresSafeArea())
+        .onOpenURL { url in
+            guard let link = DeepLink(url: url) else { return }
+            section = .search
+            Task { await search.open(link, player: player) }
+        }
     }
 
     @ViewBuilder
     private func page(_ section: AppSection) -> some View {
         switch section {
-        case .search: NavigationStack { SearchView(model: search) }
+        case .search: NavigationStack(path: $search.path) { SearchView(model: search) }
         case .downloads: LibraryView()
         case .nowPlaying: NowPlayingView()
         case .settings: SettingsView()
