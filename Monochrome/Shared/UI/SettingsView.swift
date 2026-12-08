@@ -8,6 +8,7 @@ struct SettingsView: View {
     @State private var confirmClear = false
     @State private var uploads = UploadControl.shared
     @State private var quality = ReleaseMatching.Preferences.stored()
+    @State private var audio = EqualizerStore.shared
     @Environment(PlayerController.self) private var player
 
     var body: some View {
@@ -82,6 +83,37 @@ struct SettingsView: View {
                     sectionTitle("Lecture")
                 } footer: {
                     Text("Avec la lecture automatique, des titres proches de ceux écoutés suivent quand la file se termine. Sans fondu, les titres s'enchaînent sans blanc. Le titre suivant démarre depuis l'appareil une fois téléchargé en entier, ce qui arrive presque toujours pendant le titre en cours.")
+                        .foregroundStyle(Mono.mutedForeground)
+                }
+                Section {
+                    Picker("Normalisation", selection: $audio.effects.replayGain) {
+                        Text("Désactivée").tag(AudioEffects.ReplayGainMode.off)
+                        Text("Par titre").tag(AudioEffects.ReplayGainMode.track)
+                        Text("Par album").tag(AudioEffects.ReplayGainMode.album)
+                    }
+                    .monoRow()
+                    if audio.effects.replayGain != .off {
+                        Picker("Préampli", selection: $audio.effects.replayGainPreamp) {
+                            ForEach([-6.0, -3, 0, 3, 6, 9], id: \.self) { db in
+                                Text(db == 0 ? "0 dB" : String(format: "%+.0f dB", db)).tag(db)
+                            }
+                        }
+                        .monoRow()
+                    }
+                    Toggle("Mono", isOn: $audio.effects.mono)
+                        .monoRow()
+                    Picker("Crossfeed (casque)", selection: $audio.effects.crossfeed) {
+                        Text("Désactivé").tag(AudioEffects.Crossfeed.off)
+                        Text("Léger").tag(AudioEffects.Crossfeed.light)
+                        Text("Moyen").tag(AudioEffects.Crossfeed.medium)
+                        Text("Fort").tag(AudioEffects.Crossfeed.strong)
+                    }
+                    .disabled(audio.effects.mono)
+                    .monoRow()
+                } header: {
+                    sectionTitle("Sortie audio")
+                } footer: {
+                    Text("La normalisation lit les valeurs ReplayGain des fichiers (FLAC, MP3) pour lisser le volume d'un titre à l'autre, sans jamais saturer ; un fichier sans ces valeurs est lu tel quel. Le crossfeed mélange un peu chaque canal dans l'autre oreille pour une écoute au casque moins fatigante.")
                         .foregroundStyle(Mono.mutedForeground)
                 }
                 Section {

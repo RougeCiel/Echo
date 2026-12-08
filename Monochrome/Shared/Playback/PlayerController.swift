@@ -764,7 +764,7 @@ final class PlayerController {
     private func makeItem(_ url: URL) -> AVPlayerItem {
         let item = AVPlayerItem(url: url)
         item.audioTimePitchAlgorithm = .spectral
-        EqualizerTap.attach(to: item, box: EqualizerStore.shared.box)
+        EqualizerTap.attach(to: item, url: url, box: EqualizerStore.shared.box)
         return item
     }
 

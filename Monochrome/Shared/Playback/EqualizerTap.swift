@@ -14,10 +14,20 @@ final class EqualizerStore {
     var settings: EqualizerSettings {
         didSet {
             guard settings != oldValue else { return }
-            box.update(settings)
+            box.update(settings, effects)
             if let data = try? JSONEncoder().encode(settings) { UserDefaults.standard.set(data, forKey: Self.key) }
         }
     }
+
+    /// ReplayGain, mono, crossfeed.
+    var effects: AudioEffects {
+        didSet {
+            guard effects != oldValue else { return }
+            box.update(settings, effects)
+            if let data = try? JSONEncoder().encode(effects) { UserDefaults.standard.set(data, forKey: Self.effectsKey) }
+        }
+    }
+    private static let effectsKey = "audio.effects"
 
     /// Read by the render threads.
     @ObservationIgnored let box: EqualizerBox
@@ -25,23 +35,55 @@ final class EqualizerStore {
     private init() {
         let saved = UserDefaults.standard.data(forKey: Self.key).flatMap { try? JSONDecoder().decode(EqualizerSettings.self, from: $0) }
         let initial = saved ?? EqualizerSettings()
+        let savedEffects = UserDefaults.standard.data(forKey: Self.effectsKey).flatMap { try? JSONDecoder().decode(AudioEffects.self, from: $0) }
+        let initialEffects = savedEffects ?? AudioEffects()
         settings = initial
-        box = EqualizerBox(initial)
+        effects = initialEffects
+        box = EqualizerBox(initial, initialEffects)
     }
 }
 
 /// The current settings with a version number, shared between the main
 /// thread and the taps' render threads.
 final class EqualizerBox: @unchecked Sendable {
-    private let state: OSAllocatedUnfairLock<(version: Int, settings: EqualizerSettings)>
+    typealias State = (version: Int, settings: EqualizerSettings, effects: AudioEffects)
+    private let state: OSAllocatedUnfairLock<State>
 
-    init(_ settings: EqualizerSettings) { state = OSAllocatedUnfairLock(initialState: (0, settings)) }
+    init(_ settings: EqualizerSettings, _ effects: AudioEffects) { state = OSAllocatedUnfairLock(initialState: (0, settings, effects)) }
 
-    func update(_ settings: EqualizerSettings) { state.withLock { $0 = ($0.version + 1, settings) } }
+    func update(_ settings: EqualizerSettings, _ effects: AudioEffects) {
+        state.withLock { $0 = ($0.version + 1, settings, effects) }
+    }
 
     /// The settings if they changed since `version`.
-    func settings(newerThan version: Int) -> (version: Int, settings: EqualizerSettings)? {
+    func settings(newerThan version: Int) -> State? {
         state.withLock { $0.version != version ? $0 : nil }
+    }
+}
+
+/// One file's ReplayGain tags, read after its item is created.
+final class ItemTags: @unchecked Sendable {
+    private let state = OSAllocatedUnfairLock<(version: Int, tags: ReplayGainTags?)>(initialState: (0, nil))
+
+    func set(_ tags: ReplayGainTags?) { state.withLock { $0 = ($0.version + 1, tags) } }
+
+    func tags(newerThan version: Int) -> (version: Int, tags: ReplayGainTags?)? {
+        state.withLock { $0.version != version ? $0 : nil }
+    }
+
+    /// The tags in the first megabyte of `url` (local file or the engine's
+    /// HTTP stream, whose first pieces are fetched first anyway).
+    static func read(_ url: URL) async -> ReplayGainTags? {
+        let length = 1 << 20
+        if url.isFileURL {
+            guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
+            defer { try? handle.close() }
+            return (try? handle.read(upToCount: length)).flatMap(ReplayGainTags.read)
+        }
+        var request = URLRequest(url: url, timeoutInterval: 30)
+        request.setValue("bytes=0-\(length - 1)", forHTTPHeaderField: "Range")
+        guard let (data, _) = try? await URLSession.shared.data(for: request) else { return nil }
+        return ReplayGainTags.read(data)
     }
 }
 
@@ -50,17 +92,27 @@ final class EqualizerBox: @unchecked Sendable {
 /// when the equalizer is off (it then passes the audio through untouched),
 /// so turning it on applies at once.
 enum EqualizerTap {
-    static func attach(to item: AVPlayerItem, box: EqualizerBox) {
+    static func attach(to item: AVPlayerItem, url: URL, box: EqualizerBox) {
+        let tags = ItemTags()
         Task {
             // A streamed file's tracks are known once its header is read.
             guard let track = try? await item.asset.loadTracks(withMediaType: .audio).first,
-                  let mix = makeMix(track: track, box: box) else { return }
+                  let mix = makeMix(track: track, box: box, tags: tags) else { return }
             await MainActor.run { item.audioMix = mix }
+        }
+        Task.detached(priority: .utility) {
+            let found = await ItemTags.read(url)
+            if let found {
+                log.info("ReplayGain: track \(found.trackGain ?? .nan, privacy: .public) dB, album \(found.albumGain ?? .nan, privacy: .public) dB")
+            } else {
+                log.info("ReplayGain: no tags")
+            }
+            tags.set(found)
         }
     }
 
-    private static func makeMix(track: AVAssetTrack, box: EqualizerBox) -> AVAudioMix? {
-        let context = Unmanaged.passRetained(TapContext(box: box)).toOpaque()
+    private static func makeMix(track: AVAssetTrack, box: EqualizerBox, tags: ItemTags) -> AVAudioMix? {
+        let context = Unmanaged.passRetained(TapContext(box: box, tags: tags)).toOpaque()
         var callbacks = MTAudioProcessingTapCallbacks(
             version: kMTAudioProcessingTapCallbacksVersion_0,
             clientInfo: context,
@@ -82,10 +134,19 @@ enum EqualizerTap {
 /// One per tap, owned by it (released in `finalize`).
 private final class TapContext {
     let box: EqualizerBox
+    let tags: ItemTags
     var chain: EqualizerChain?
+    var effectsChain: EffectsChain?
+    var effects = AudioEffects()
+    var fileTags: ReplayGainTags?
+    var gain: Float = 1
     var version = -1
+    var tagsVersion = -1
 
-    init(box: EqualizerBox) { self.box = box }
+    init(box: EqualizerBox, tags: ItemTags) {
+        self.box = box
+        self.tags = tags
+    }
 }
 
 private let log = Logger(subsystem: "com.monochrome", category: "equalizer")
@@ -114,24 +175,42 @@ private let tapPrepare: MTAudioProcessingTapPrepareCallback = { tap, _, format i
         return
     }
     ctx.chain = EqualizerChain(sampleRate: f.mSampleRate, channels: Int(f.mChannelsPerFrame))
+    ctx.effectsChain = EffectsChain(sampleRate: f.mSampleRate)
     ctx.version = -1
     log.info("Tap ready: \(f.mSampleRate, privacy: .public) Hz, \(f.mChannelsPerFrame, privacy: .public) channels")
 }
 
 private let tapUnprepare: MTAudioProcessingTapUnprepareCallback = { tap in
     context(tap).chain = nil
+    context(tap).effectsChain = nil
 }
 
 private let tapProcess: MTAudioProcessingTapProcessCallback = { tap, frames, _, buffers, framesOut, flagsOut in
     guard MTAudioProcessingTapGetSourceAudio(tap, frames, buffers, flagsOut, nil, framesOut) == noErr else { return }
     let ctx = context(tap)
-    guard let chain = ctx.chain else { return }
+    guard let chain = ctx.chain, let effectsChain = ctx.effectsChain else { return }
+    var gainChanged = false
     if let fresh = ctx.box.settings(newerThan: ctx.version) {
         chain.configure(fresh.settings)
+        effectsChain.configure(fresh.effects)
+        ctx.effects = fresh.effects
         ctx.version = fresh.version
+        gainChanged = true
         log.info("Settings applied: enabled \(fresh.settings.enabled, privacy: .public), preset \(fresh.settings.preset ?? "custom", privacy: .public)")
     }
+    if let fresh = ctx.tags.tags(newerThan: ctx.tagsVersion) {
+        ctx.fileTags = fresh.tags
+        ctx.tagsVersion = fresh.version
+        gainChanged = true
+    }
+    if gainChanged { ctx.gain = ctx.effects.gain(for: ctx.fileTags) }
     let list = UnsafeMutableAudioBufferListPointer(buffers)
     let channels = list.compactMap { $0.mData?.assumingMemoryBound(to: Float.self) }
-    chain.process(channels, frames: Int(framesOut.pointee))
+    let frames = Int(framesOut.pointee)
+    // Normalization first (it mostly lowers the level), then the curve, then the stereo image.
+    if ctx.gain != 1 {
+        for samples in channels { for i in 0..<frames { samples[i] *= ctx.gain } }
+    }
+    chain.process(channels, frames: frames)
+    if !ctx.effects.isNeutral { effectsChain.process(channels, frames: frames, gain: 1) }
 }
