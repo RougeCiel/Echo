@@ -10,6 +10,8 @@ struct RootView: View {
                 .tabItem { Label("Rechercher", systemImage: "magnifyingglass") }
             NowPlayingView()
                 .tabItem { Label("À l'écoute", systemImage: "play.circle") }
+            SettingsView()
+                .tabItem { Label("Réglages", systemImage: "gearshape") }
         }
         #if !os(tvOS)
         .safeAreaInset(edge: .bottom) {

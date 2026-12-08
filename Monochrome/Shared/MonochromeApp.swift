@@ -6,7 +6,7 @@ struct MonochromeApp: App {
     @State private var player: PlayerController
 
     init() {
-        TorrentStreamSession.purgeLeftovers()
+        StreamCache.shared.launchCleanup()
         _player = State(initialValue: PlayerController())
     }
 

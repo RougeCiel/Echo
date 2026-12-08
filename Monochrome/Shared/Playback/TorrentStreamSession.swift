@@ -12,7 +12,9 @@ import PopcornTorrent
 ///   under a rate limit (lifted once the current file is complete), then
 ///   promoted when the track comes up: often already ready.
 ///
-/// Like PopcornTime, a streamer is never reused for another torrent.
+/// Like PopcornTime, a streamer is never reused for another torrent. Unlike it,
+/// the data stays on disk after playback (`StreamCache`, quota, least recently
+/// played out first).
 @MainActor
 final class TorrentStreamSession {
     struct Status: Equatable {
@@ -46,14 +48,6 @@ final class TorrentStreamSession {
     private var limitTimer: Timer?
 
     var streamer: PTTorrentStreamer? { current?.streamer }
-
-    /// Where torrent data goes: Caches/Monochrome/Streams on every platform.
-    static let storageDirectory: URL = {
-        let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
-        let dir = caches.appendingPathComponent("Monochrome/Streams", isDirectory: true)
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        return dir
-    }()
 
     // MARK: Playing
 
@@ -94,6 +88,7 @@ final class TorrentStreamSession {
         let stream = Stream(magnet: magnet, infoHash: hash, matcher: matcher, metadataTimeout: metadataTimeout)
         stream.onStatus = onStatus
         current = stream
+        cacheChanged()
         return try await withTaskCancellationHandler {
             try await stream.waitUntilReady()
         } onCancel: {
@@ -115,6 +110,7 @@ final class TorrentStreamSession {
         let stream = Stream(magnet: magnet, infoHash: hash, matcher: matcher, metadataTimeout: 25,
                             rateLimit: currentFileComplete ? 0 : Self.preparedRateLimit)
         prepared = stream
+        cacheChanged()
         startLimitWatch()
     }
 
@@ -125,11 +121,21 @@ final class TorrentStreamSession {
         prepared = nil
         limitTimer?.invalidate()
         limitTimer = nil
+        StreamCache.shared.inUse = []
     }
 
     private func replaceCurrent(with stream: Stream) {
         if let current, current !== stream { current.cancel(deleteData: false) }
         current = stream
+        cacheChanged()
+    }
+
+    /// Keeps the cache's "in use" set and its quota up to date.
+    private func cacheChanged() {
+        let cache = StreamCache.shared
+        cache.inUse = Set([current?.infoHash, prepared?.infoHash].compactMap { $0 })
+        cache.inUse.forEach(cache.touch)
+        cache.prune(inUse: cache.inUse)
     }
 
     private var currentFileComplete: Bool { current?.streamer.isFileComplete ?? true }
@@ -160,23 +166,6 @@ final class TorrentStreamSession {
         return comps.url ?? serverURL
     }
 
-    /// Deletes the stream data left by earlier runs: rename aside, then delete
-    /// in the background (PopcornTime's two-phase purge, never blocks launch).
-    static func purgeLeftovers() {
-        let fm = FileManager.default
-        let dir = storageDirectory
-        let aside = dir.deletingLastPathComponent().appendingPathComponent("purged-\(UUID().uuidString)")
-        guard let items = try? fm.contentsOfDirectory(atPath: dir.path), !items.isEmpty,
-              (try? fm.moveItem(at: dir, to: aside)) != nil else { return }
-        try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
-        DispatchQueue.global(qos: .background).async {
-            try? FileManager.default.removeItem(at: aside)
-            let parent = aside.deletingLastPathComponent()
-            for name in (try? FileManager.default.contentsOfDirectory(atPath: parent.path)) ?? [] where name.hasPrefix("purged-") {
-                try? FileManager.default.removeItem(at: parent.appendingPathComponent(name))
-            }
-        }
-    }
 }
 
 // MARK: - One stream
@@ -198,7 +187,9 @@ extension TorrentStreamSession {
              rateLimit: Int32 = 0) {
             self.infoHash = infoHash
             self.matcher = matcher
-            streamer.downloadDirectoryOverride = TorrentStreamSession.storageDirectory.path
+            streamer.downloadDirectoryOverride = StreamCache.directory.path
+            // One folder per torrent whatever magnet names it: the cache finds it again.
+            streamer.directoryName = StreamCache.folderName(for: infoHash)
             streamer.downloadRateLimit = rateLimit
 
             DispatchQueue.main.asyncAfter(deadline: .now() + metadataTimeout) { [weak self] in
