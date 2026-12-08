@@ -141,18 +141,24 @@ public struct TrackFileMatcher: Sendable {
             .filter { Self.playableExtensions.contains($0.ext) }
         guard !files.isEmpty else { return nil }
 
-        let title = TextNormalizer.normalize(TextNormalizer.strippingEditionNoise(wanted.title))
+        var title = TextNormalizer.normalize(TextNormalizer.strippingEditionNoise(wanted.title))
+        // An acronym ("D.A.N.C.E." → "d a n c e") is one word: "dance".
+        title = Self.collapsingAcronyms(title)
         let titleWords = TextNormalizer.words(title)
         let wantedDisc = wanted.discNumber ?? 1
 
         var best: (index: Int, score: Double)?
         for f in files {
             var score: Double = 0
+            let name = Self.collapsingAcronyms(f.normalizedName)
+            let fileTokens = Set(name.split(separator: " ").map(String.init))
+            // A short word only as a whole word ("a" is in every name).
+            func has(_ word: String) -> Bool { word.count < 4 ? fileTokens.contains(word) : name.contains(word) }
             // Title.
-            if !title.isEmpty, f.normalizedName.contains(title) {
+            if !title.isEmpty, (" " + name + " ").contains(" " + title + " ") || (title.count >= 4 && name.contains(title)) {
                 score += 100
             } else if !titleWords.isEmpty {
-                let found = titleWords.filter { f.normalizedName.contains($0) }.count
+                let found = titleWords.filter(has).count
                 score += 60 * Double(found) / Double(titleWords.count)
             }
             // Track number (and disc when the release has several).
@@ -169,6 +175,21 @@ public struct TrackFileMatcher: Sendable {
         }
         guard let best, best.score >= 60 else { return nil }
         return best.index
+    }
+
+    /// Runs of three or more one-letter words joined ("d a n c e" → "dance").
+    static func collapsingAcronyms(_ normalized: String) -> String {
+        var out: [String] = []
+        var run: [String] = []
+        func flush() {
+            if run.count >= 3 { out.append(run.joined()) } else { out += run }
+            run = []
+        }
+        for token in normalized.split(separator: " ").map(String.init) {
+            if token.count == 1, token.first?.isLetter == true { run.append(token) } else { flush(); out.append(token) }
+        }
+        flush()
+        return out.joined(separator: " ")
     }
 
     // MARK: Parsing

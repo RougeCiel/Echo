@@ -71,6 +71,9 @@ public enum ReleaseMatching {
         var tokens = name.split(separator: " ").map(String.init)
         let matched = credited.filter { TextNormalizer.containsName($0, in: tokens) }
         let leadArtist = matched.first
+        // "Lone Justice - Viva Lone Justice" is not by Justice: in "Artist - Album" the artist
+        // part may not have other words before the name ("The" aside).
+        if let artist = leadArtist, TextNormalizer.artistPartHasOtherName(artist, rawName: c.name) { return -.infinity }
         if let artist = leadArtist {
             score += 50
             if matched.count > 1 { score += 10 }
@@ -209,6 +212,18 @@ public enum TextNormalizer {
         "songs", "session", "sessions", "demo", "demos", "radio", "extended", "complete", "best", "hits",
         "greatest", "collection", "in", "on", "to", "for", "my", "is", "i", "you", "me",
     ]
+
+    /// The part of `rawName` before its first " - " names another artist that ends with or
+    /// contains `artist` after other words ("Lone Justice" for "Justice"). False when there is
+    /// no such part, or it starts with the name (a collaboration, "Justice & Simian").
+    static func artistPartHasOtherName(_ artist: String, rawName: String) -> Bool {
+        let stripped = rawName.replacingOccurrences(of: #"^(\s*[\[\(\{][^\]\)\}]*[\]\)\}])+"#, with: "", options: .regularExpression)
+        guard let dash = stripped.range(of: " - ") else { return false }
+        let part = normalize(String(stripped[..<dash.lowerBound])).split(separator: " ").map(String.init)
+        let parts = artist.split(separator: " ").map(String.init)
+        guard let r = phraseRange(parts, in: part), r.lowerBound > 0 else { return false }
+        return !part[..<r.lowerBound].allSatisfy { $0 == "the" }
+    }
 
     /// `rawName` begins with `artist` (normalized), once leading tags such as
     /// "[ambient, classical] (2018)" or "[ Torrent911.cc ]" are skipped.

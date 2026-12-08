@@ -81,6 +81,21 @@ final class ReleaseMatchingTests: XCTestCase {
         XCTAssertTrue(ReleaseMatching.rank([other, otherAlbum], for: r).isEmpty)
     }
 
+    func testRejectsAnArtistWhoseNameContainsTheArtist() {
+        let justice = Release(id: "1", title: "Justice", artists: [ArtistRef(id: "j", name: "Justice")],
+                              releaseDate: Date(timeIntervalSince1970: 1_180_000_000))
+        func candidate(_ name: String, _ hash: String) -> TorrentCandidate {
+            TorrentCandidate(name: name, infoHash: String(repeating: hash, count: 40), size: 300_000_000, seeders: 5, leechers: 0, provider: "t")
+        }
+        let ranked = ReleaseMatching.rank([
+            candidate("(2024) Lone Justice - Viva Lone Justice [FLAC]", "A"),
+            candidate("Justice - Justice (2007) [FLAC]", "B"),
+            candidate("The Justice - Justice [FLAC]", "C"),
+        ], for: justice)
+        XCTAssertEqual(ranked.map(\.candidate.infoHash.first), ["B", "C"])
+        XCTAssertFalse(TextNormalizer.artistPartHasOtherName("justice", rawName: "Justice & Simian - We Are Your Friends [FLAC]"))
+    }
+
     func testMagnetCarriesHashNameAndTrackers() {
         let m = MagnetLink.make(infoHash: "805f621e868a4faf9856ccf7860a176aa0ec17b3", name: "Daft Punk - Discovery [FLAC]")
         XCTAssertTrue(m.hasPrefix("magnet:?xt=urn:btih:805F621E868A4FAF9856CCF7860A176AA0EC17B3&dn=Daft%20Punk"))
@@ -106,6 +121,12 @@ final class TrackFileMatcherTests: XCTestCase {
     func testMatchesByNumberAndTitle() {
         XCTAssertEqual(index("Digital Love", 3, in: album), 2)
         XCTAssertEqual(index("Harder, Better, Faster, Stronger", 4, in: album), 3)
+    }
+
+    func testAcronymsAndShortWordsAreWholeWords() {
+        let files = ["Justice/01 - Genesis.flac", "Justice/03 - Rattlesnake Mama.flac", "Justice/03 - D.A.N.C.E..flac"]
+        XCTAssertEqual(index("D.A.N.C.E.", 3, in: files), 2)
+        XCTAssertNil(index("D.A.N.C.E.", 3, in: Array(files.prefix(2))), "letters of other words are not the title")
     }
 
     func testMatchesByTitleWhenNumbersDiffer() {
