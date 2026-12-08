@@ -54,7 +54,7 @@ struct SearchView: View {
 
     private var welcome: some View {
         VStack(spacing: 18 * Metrics.scale) {
-            MonochromeLogo(size: 56 * Metrics.scale)
+            EchoLogo(size: 56 * Metrics.scale)
                 .padding(.bottom, 8)
             Text("Bienvenue sur Echo")
                 .font(MonoFont.pageTitle)

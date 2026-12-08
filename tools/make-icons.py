@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""Draws the app icons from the Monochrome mark (the web app's
-images/monochrome_logo.svg: a 3x3 grid, white cells except the diagonal).
+"""Draws the app icons from the Echo mark: a dot and two arcs spreading to its
+right, each fainter than the last (a sound and its echoes), white on black.
+The same geometry as EchoLogo in Theme.swift.
 
 No dependencies: PNGs are written with zlib. Run from the repository root:
     python3 tools/make-icons.py
@@ -10,8 +11,16 @@ import os
 import struct
 import zlib
 
-# The mark's white cells on its 3x3 grid (x, y, width, height).
-MARK = [(1, 0, 2, 1), (2, 1, 1, 1), (0, 2, 2, 1), (0, 1, 1, 1)]
+import math
+
+# The mark on a unit square: (centre x, centre y) of the dot and the arcs,
+# the dot's radius, each arc's radius and opacity, the stroke width and the
+# arcs' half-angle (radians).
+CENTER = (0.29, 0.5)
+DOT = 0.115
+ARCS = [(0.32, 0.6), (0.52, 0.3)]
+STROKE = 0.11
+HALF_ANGLE = math.radians(48)
 BLACK = (10, 10, 10, 255)  # the app's background (Mono.background)
 WHITE = (244, 244, 244, 255)  # the mark as the welcome screen draws it
 CLEAR = (0, 0, 0, 0)
@@ -66,16 +75,37 @@ def rounded_mask(width, height, inset, radius, samples=4):
     return coverage
 
 
+def mark_alpha(u, v, unit):
+    """Opacity of the mark at (u, v), in unit-square coordinates; `unit` is one
+    pixel in those coordinates (edges antialiased over about a pixel)."""
+    dx, dy = u - CENTER[0], v - CENTER[1]
+    r = math.hypot(dx, dy)
+
+    def cover(d):
+        return min(1.0, max(0.0, 0.5 - d / unit))
+
+    alpha = cover(r - DOT)
+    angle = abs(math.atan2(dy, dx))
+    for radius, opacity in ARCS:
+        if angle <= HALF_ANGLE:
+            d = abs(r - radius) - STROKE / 2
+        else:  # past the arc's end: the round cap
+            ex = CENTER[0] + radius * math.cos(HALF_ANGLE)
+            ey = CENTER[1] + radius * math.sin(HALF_ANGLE) * (1 if dy > 0 else -1)
+            d = math.hypot(u - ex, v - ey) - STROKE / 2
+        alpha = max(alpha, opacity * cover(d))
+    return alpha
+
+
 def render(width, height, background, mark_size, mark_color=WHITE, shape=None):
     """A canvas filled with `background` (or clipped to `shape`, a coverage
     function), the mark centred, `mark_size` pixels wide."""
-    cell = mark_size / 3
     ox = (width - mark_size) / 2
     oy = (height - mark_size) / 2
-    rects = [(round(ox + x * cell), round(oy + y * cell), round(ox + (x + w) * cell), round(oy + (y + h) * cell))
-             for x, y, w, h in MARK]
+    unit = 1 / mark_size
+    x0, x1 = max(0, int(ox) - 1), min(width, int(ox + mark_size) + 2)
+    y0, y1 = max(0, int(oy) - 1), min(height, int(oy + mark_size) + 2)
     bg = bytes(background)
-    fg = bytes(mark_color)
     rows = []
     for y in range(height):
         if shape is None:
@@ -86,12 +116,19 @@ def render(width, height, background, mark_size, mark_color=WHITE, shape=None):
                 c = shape(x, y)
                 if c > 0:
                     row[x * 4:x * 4 + 4] = bytes((background[0], background[1], background[2], round(background[3] * c)))
-        for x0, y0, x1, y1 in rects:
-            if y0 <= y < y1:
-                row[x0 * 4:x1 * 4] = fg * (x1 - x0)
+        if y0 <= y < y1:
+            v = (y + 0.5 - oy) / mark_size
+            for x in range(x0, x1):
+                a = mark_alpha((x + 0.5 - ox) / mark_size, v, unit)
+                if a <= 0:
+                    continue
+                under = row[x * 4:x * 4 + 4]
+                ua = under[3] / 255
+                out_a = a + ua * (1 - a)
+                px = [round((mark_color[i] * a + under[i] * ua * (1 - a)) / out_a) if out_a > 0 else 0 for i in range(3)]
+                row[x * 4:x * 4 + 4] = bytes(px + [round(out_a * 255)])
         rows.append(bytes(row))
-    png_rows = rows
-    return width, height, png_rows
+    return width, height, rows
 
 
 def write(path, canvas):
@@ -112,7 +149,7 @@ def ios(root):
     catalog = os.path.join(root, "Monochrome/iOS/Assets.xcassets")
     contents(catalog, {"info": INFO})
     icon = os.path.join(catalog, "AppIcon.appiconset")
-    write(os.path.join(icon, "AppIcon.png"), render(1024, 1024, BLACK, 520))
+    write(os.path.join(icon, "AppIcon.png"), render(1024, 1024, BLACK, 640))
     contents(icon, {"images": [{"filename": "AppIcon.png", "idiom": "universal", "platform": "ios", "size": "1024x1024"}],
                     "info": INFO})
 
@@ -130,7 +167,7 @@ def mac(root):
             inset = px * 100 / 1024
             radius = px * 185 / 1024
             shape = rounded_mask(px, px, inset, radius)
-            write(os.path.join(icon, name), render(px, px, BLACK, round(px * 0.42), shape=shape))
+            write(os.path.join(icon, name), render(px, px, BLACK, round(px * 0.52), shape=shape))
             images.append({"filename": name, "idiom": "mac", "scale": f"{scale}x", "size": f"{points}x{points}"})
     contents(icon, {"images": images, "info": INFO})
 
@@ -153,7 +190,7 @@ def tvos(root):
             for (w, h), scale in sizes:
                 file = f"{layer.lower()}{'@2x' if scale == 2 else ''}.png"
                 color = WHITE if mark else background
-                write(os.path.join(images_path, file), render(w, h, background, round(h * 0.5), mark_color=color))
+                write(os.path.join(images_path, file), render(w, h, background, round(h * 0.62), mark_color=color))
                 images.append({"filename": file, "idiom": "tv", "scale": f"{scale}x"})
             contents(images_path, {"images": images, "info": INFO})
 
@@ -165,7 +202,7 @@ def tvos(root):
         images = []
         for (w, h), scale in sizes:
             file = f"{name.lower().replace(' ', '-')}{'@2x' if scale == 2 else ''}.png"
-            write(os.path.join(path, file), render(w, h, BLACK, round(h * 0.36)))
+            write(os.path.join(path, file), render(w, h, BLACK, round(h * 0.44)))
             images.append({"filename": file, "idiom": "tv", "scale": f"{scale}x"})
         contents(path, {"images": images, "info": INFO})
 

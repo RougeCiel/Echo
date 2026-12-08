@@ -147,7 +147,7 @@ struct SettingsView: View {
                 }
                 Section {
                     HStack(spacing: 14 * Metrics.scale) {
-                        MonochromeLogo(size: 28 * Metrics.scale)
+                        EchoLogo(size: 28 * Metrics.scale)
                         VStack(alignment: .leading, spacing: 2) {
                             Text(verbatim: "Echo").font(MonoFont.body.weight(.semibold))
                             Text("Version \(version)")

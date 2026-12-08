@@ -93,17 +93,29 @@ enum MonoFont {
 
 // MARK: - Logo
 
-/// The Monochrome mark (images/monochrome_logo.svg): four squares of a 3 × 3
-/// grid, white on black.
-struct MonochromeLogo: View {
+/// The Echo mark: a dot and two arcs spreading to its right, each fainter than
+/// the last (a sound and its echoes). Same geometry as tools/make-icons.py.
+struct EchoLogo: View {
     var size: CGFloat = 16
     var color: Color = Mono.foreground
 
+    private static let center = CGPoint(x: 0.29, y: 0.5)
+    private static let dot: CGFloat = 0.115
+    private static let arcs: [(radius: CGFloat, opacity: Double)] = [(0.32, 0.6), (0.52, 0.3)]
+    private static let stroke: CGFloat = 0.11
+    private static let halfAngle = Angle.degrees(48)
+
     var body: some View {
         Canvas { context, canvas in
-            let u = canvas.width / 3
-            for (x, y, w) in [(1, 0, 2), (2, 1, 1), (0, 2, 2), (0, 1, 1)] as [(CGFloat, CGFloat, CGFloat)] {
-                context.fill(Path(CGRect(x: x * u, y: y * u, width: w * u, height: u)), with: .color(color))
+            let s = canvas.width
+            let c = CGPoint(x: Self.center.x * s, y: Self.center.y * s)
+            let r = Self.dot * s
+            context.fill(Path(ellipseIn: CGRect(x: c.x - r, y: c.y - r, width: 2 * r, height: 2 * r)), with: .color(color))
+            for arc in Self.arcs {
+                var path = Path()
+                path.addArc(center: c, radius: arc.radius * s, startAngle: -Self.halfAngle, endAngle: Self.halfAngle, clockwise: false)
+                context.stroke(path, with: .color(color.opacity(arc.opacity)),
+                               style: StrokeStyle(lineWidth: Self.stroke * s, lineCap: .round))
             }
         }
         .frame(width: size, height: size)
@@ -112,10 +124,10 @@ struct MonochromeLogo: View {
 }
 
 /// Logo + wordmark, as in the sidebar header (.sidebar-logo).
-struct MonochromeWordmark: View {
+struct EchoWordmark: View {
     var body: some View {
         HStack(spacing: 8 * Metrics.scale) {
-            MonochromeLogo(size: 15 * Metrics.scale)
+            EchoLogo(size: 15 * Metrics.scale)
             Text(verbatim: "Echo")
                 .font(.system(size: 17 * Metrics.scale, weight: .semibold))
                 .foregroundStyle(Mono.foreground)

@@ -103,7 +103,7 @@ struct MonoMessage: View {
                     .font(.system(size: 34 * Metrics.scale, weight: .regular))
                     .foregroundStyle(Mono.mutedForeground)
             } else {
-                MonochromeLogo(size: 40 * Metrics.scale)
+                EchoLogo(size: 40 * Metrics.scale)
             }
             Text(title)
                 .font(MonoFont.sectionTitle)

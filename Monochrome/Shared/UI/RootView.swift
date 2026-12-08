@@ -150,7 +150,7 @@ private struct Sidebar: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            MonochromeWordmark()
+            EchoWordmark()
                 .padding(.horizontal, 12)
                 .padding(.bottom, 18)
             ForEach(AppSection.allCases, id: \.self) { item in
