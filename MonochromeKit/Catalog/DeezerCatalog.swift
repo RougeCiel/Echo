@@ -15,6 +15,10 @@ public protocol MusicCatalog: Sendable {
     func home() async throws -> HomeFeed
     /// The artist's releases, newest first.
     func latestReleases(of artist: ArtistRef) async throws -> [Release]
+    /// This catalog's copy of a track known from elsewhere (ISRC first).
+    func matchTrack(title: String, artist: String, isrc: String?, duration: TimeInterval?) async throws -> Track?
+    func matchRelease(title: String, artist: String) async throws -> Release?
+    func matchArtist(name: String) async throws -> ArtistSummary?
 }
 
 public extension MusicCatalog {
@@ -22,6 +26,9 @@ public extension MusicCatalog {
     func releaseIds(containing track: Track) async throws -> [String] { [] }
     func home() async throws -> HomeFeed { .empty }
     func latestReleases(of artist: ArtistRef) async throws -> [Release] { [] }
+    func matchTrack(title: String, artist: String, isrc: String?, duration: TimeInterval?) async throws -> Track? { nil }
+    func matchRelease(title: String, artist: String) async throws -> Release? { nil }
+    func matchArtist(name: String) async throws -> ArtistSummary? { nil }
 }
 
 /// The home page's catalog shelves.
@@ -120,7 +127,7 @@ public actor DeezerCatalog: MusicCatalog {
     public func releaseIds(containing track: Track) async throws -> [String] {
         guard let artist = track.artists.first else { return [] }
         let title = TextNormalizer.strippingEditionNoise(track.title).replacingOccurrences(of: "\"", with: "")
-        let page: Page<DTrack> = try await get("search/track", ["q": "artist:\"\(artist.name)\" track:\"\(title)\"", "limit": "50"])
+        let page = try await searchTracks(artist: artist.name, title: title, limit: 50)
         let key = TextNormalizer.songKey(title: track.title, artist: artist.name)
         var seen = Set<String>()
         return page.data.compactMap { t -> String? in
@@ -147,6 +154,54 @@ public actor DeezerCatalog: MusicCatalog {
         let page: Page<DAlbum> = try await get("artist/\(artist.id)/albums", ["limit": "200"])
         return Self.distinctReleases(page.data.map { $0.release(artist: artist) })
             .sorted { ($0.releaseDate ?? .distantPast) > ($1.releaseDate ?? .distantPast) }
+    }
+
+    public func matchTrack(title: String, artist: String, isrc: String?, duration: TimeInterval?) async throws -> Track? {
+        if let isrc = isrc?.trimmingCharacters(in: .whitespaces), !isrc.isEmpty,
+           let byCode: DTrack = try? await get("track/isrc:\(isrc)"), byCode.title != nil {
+            return byCode.track()
+        }
+        let clean = TextNormalizer.strippingEditionNoise(title).replacingOccurrences(of: "\"", with: "")
+        let page = try await searchTracks(artist: artist, title: clean, limit: 15)
+        let key = TextNormalizer.songKey(title: title, artist: artist)
+        let artistKey = TextNormalizer.normalize(artist)
+        let candidates = page.data.filter {
+            TextNormalizer.songKey(title: $0.title ?? "", artist: artist) == key
+                && $0.artist?.name.map(TextNormalizer.normalize) == artistKey
+        }
+        // The closest length within 5 s: same recording, not an edit or a live take.
+        let close = candidates
+            .compactMap { t -> (DTrack, Double)? in
+                guard let duration, duration > 0, let d = t.duration, abs(d - duration) <= 5 else { return nil }
+                return (t, abs(d - duration))
+            }
+            .min { $0.1 < $1.1 }?.0
+        return (close ?? candidates.first)?.track()
+    }
+
+    public func matchRelease(title: String, artist: String) async throws -> Release? {
+        let clean = TextNormalizer.strippingEditionNoise(title).replacingOccurrences(of: "\"", with: "")
+        var page: Page<DAlbum> = try await get("search/album", ["q": "artist:\"\(artist)\" album:\"\(clean)\"", "limit": "15"])
+        if page.data.isEmpty { page = try await get("search/album", ["q": "\(artist) \(clean)", "limit": "15"]) }
+        let titleKey = TextNormalizer.normalize(TextNormalizer.strippingEditionNoise(title))
+        let artistKey = TextNormalizer.normalize(artist)
+        let sameArtist = page.data.filter { $0.artist?.name.map(TextNormalizer.normalize) == artistKey }
+        let match = sameArtist.first { TextNormalizer.normalize(TextNormalizer.strippingEditionNoise($0.title ?? "")) == titleKey }
+        return match?.release()
+    }
+
+    public func matchArtist(name: String) async throws -> ArtistSummary? {
+        let page: Page<DArtist> = try await get("search/artist", ["q": name, "limit": "10"])
+        let key = TextNormalizer.normalize(name)
+        return page.data.first { $0.name.map(TextNormalizer.normalize) == key }?.summary
+    }
+
+    /// Field search (`artist:"…" track:"…"`) first; Deezer's index sometimes
+    /// answers it with nothing for an artist a plain query finds.
+    private func searchTracks(artist: String, title: String, limit: Int) async throws -> Page<DTrack> {
+        let fielded: Page<DTrack> = try await get("search/track", ["q": "artist:\"\(artist)\" track:\"\(title)\"", "limit": String(limit)])
+        if !fielded.data.isEmpty { return fielded }
+        return try await get("search/track", ["q": "\(artist) \(title)", "limit": String(limit)])
     }
 
     /// Deezer lists the same release several times (explicit and clean,

@@ -60,6 +60,21 @@ public struct Playlist: Codable, Hashable, Sendable, Identifiable {
     public var duration: TimeInterval { tracks.reduce(0) { $0 + $1.duration } }
 }
 
+/// A folder of playlists. A playlist is in one folder at most.
+public struct PlaylistFolder: Codable, Hashable, Sendable, Identifiable {
+    public var id: UUID
+    public var name: String
+    public var playlistIds: [UUID]
+    public var createdAt: Date
+
+    public init(id: UUID = UUID(), name: String, playlistIds: [UUID] = [], createdAt: Date = Date()) {
+        self.id = id
+        self.name = name
+        self.playlistIds = playlistIds
+        self.createdAt = createdAt
+    }
+}
+
 /// The listener's own library: liked tracks, saved releases, followed artists,
 /// listening history and playlists. Newest first everywhere, saved as JSON.
 public struct UserLibrary: Codable, Equatable, Sendable {
@@ -72,6 +87,10 @@ public struct UserLibrary: Codable, Equatable, Sendable {
     public private(set) var followedArtists: [Saved<FollowedArtist>] = []
     public private(set) var history: [HistoryEntry] = []
     public private(set) var playlists: [Playlist] = []
+    /// Newest first.
+    public private(set) var folders: [PlaylistFolder] = []
+    /// Pinned playlists and folders, shown first; latest pin first.
+    public private(set) var pinned: [UUID] = []
 
     public init() {}
 
@@ -173,7 +192,11 @@ public struct UserLibrary: Codable, Equatable, Sendable {
         edit(id, at: date) { $0.name = trimmed }
     }
 
-    public mutating func deletePlaylist(_ id: UUID) { playlists.removeAll { $0.id == id } }
+    public mutating func deletePlaylist(_ id: UUID) {
+        playlists.removeAll { $0.id == id }
+        for i in folders.indices { folders[i].playlistIds.removeAll { $0 == id } }
+        pinned.removeAll { $0 == id }
+    }
 
     /// Appends, and moves the playlist to the top.
     public mutating func add(_ tracks: [Track], to id: UUID, at date: Date = Date()) {
@@ -200,6 +223,106 @@ public struct UserLibrary: Codable, Equatable, Sendable {
         }
     }
 
+    // MARK: Folders
+
+    public func folder(id: UUID) -> PlaylistFolder? { folders.first { $0.id == id } }
+
+    /// The folder holding the playlist, if any.
+    public func folder(containing playlistId: UUID) -> PlaylistFolder? {
+        folders.first { $0.playlistIds.contains(playlistId) }
+    }
+
+    /// The folder's playlists, in the library's order.
+    public func playlists(in folderId: UUID) -> [Playlist] {
+        guard let ids = folder(id: folderId).map({ Set($0.playlistIds) }) else { return [] }
+        return playlists.filter { ids.contains($0.id) }
+    }
+
+    /// Playlists in no folder.
+    public var loosePlaylists: [Playlist] {
+        let filed = Set(folders.flatMap(\.playlistIds))
+        return playlists.filter { !filed.contains($0.id) }
+    }
+
+    @discardableResult
+    public mutating func createFolder(named name: String, at date: Date = Date()) -> PlaylistFolder {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let folder = PlaylistFolder(name: trimmed.isEmpty ? defaultFolderName : trimmed, createdAt: date)
+        folders.insert(folder, at: 0)
+        return folder
+    }
+
+    /// « Dossier 1 », « Dossier 2 »… the first number not taken.
+    public var defaultFolderName: String {
+        let names = Set(folders.map(\.name))
+        return (1...(folders.count + 1)).lazy.map { "Dossier \($0)" }.first { !names.contains($0) } ?? "Dossier"
+    }
+
+    public mutating func renameFolder(_ id: UUID, to name: String) {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, let i = folders.firstIndex(where: { $0.id == id }) else { return }
+        folders[i].name = trimmed
+    }
+
+    /// Removes the folder; its playlists stay, out of any folder.
+    public mutating func deleteFolder(_ id: UUID) {
+        folders.removeAll { $0.id == id }
+        pinned.removeAll { $0 == id }
+    }
+
+    /// Files the playlist in `folderId`, or in no folder when nil.
+    public mutating func move(playlist id: UUID, to folderId: UUID?) {
+        guard playlist(id: id) != nil else { return }
+        for i in folders.indices { folders[i].playlistIds.removeAll { $0 == id } }
+        if let folderId, let i = folders.firstIndex(where: { $0.id == folderId }) {
+            folders[i].playlistIds.append(id)
+        }
+    }
+
+    // MARK: Pins
+
+    public func isPinned(_ id: UUID) -> Bool { pinned.contains(id) }
+
+    /// Pins or unpins a playlist or a folder; returns whether it is now pinned.
+    @discardableResult
+    public mutating func togglePin(_ id: UUID) -> Bool {
+        if let i = pinned.firstIndex(of: id) {
+            pinned.remove(at: i)
+            return false
+        }
+        guard playlist(id: id) != nil || folder(id: id) != nil else { return false }
+        pinned.insert(id, at: 0)
+        return true
+    }
+
+    // MARK: Import
+
+    /// Adds what another library holds and this one lacks (same ids are
+    /// skipped), keeping each list newest first.
+    public mutating func merge(likedTracks newLiked: [Saved<Track>] = [], savedReleases newReleases: [Saved<Release>] = [],
+                               followedArtists newArtists: [Saved<FollowedArtist>] = [],
+                               playlists newPlaylists: [Playlist] = [], folders newFolders: [PlaylistFolder] = []) {
+        func merged<T>(_ old: [Saved<T>], _ new: [Saved<T>], id: (T) -> String) -> [Saved<T>] {
+            var seen = Set(old.map { id($0.item) })
+            let added = new.filter { seen.insert(id($0.item)).inserted }
+            return (old + added).sorted { $0.addedAt > $1.addedAt }
+        }
+        likedTracks = merged(likedTracks, newLiked, id: \.id)
+        savedReleases = merged(savedReleases, newReleases.map { var r = $0; r.item.tracks = []; return r }, id: \.id)
+        followedArtists = merged(followedArtists, newArtists, id: \.id)
+        var playlistIds = Set(playlists.map(\.id))
+        playlists = (playlists + newPlaylists.filter { playlistIds.insert($0.id).inserted })
+            .sorted { $0.updatedAt > $1.updatedAt }
+        var folderIds = Set(folders.map(\.id))
+        var taken = Set(folders.flatMap(\.playlistIds))
+        for var folder in newFolders where folderIds.insert(folder.id).inserted {
+            // Only playlists that exist and are not filed elsewhere.
+            folder.playlistIds = folder.playlistIds.filter { playlistIds.contains($0) && taken.insert($0).inserted }
+            folders.append(folder)
+        }
+        folders.sort { $0.createdAt > $1.createdAt }
+    }
+
     private mutating func edit(_ id: UUID, at date: Date, _ change: (inout Playlist) -> Void) {
         guard let i = playlists.firstIndex(where: { $0.id == id }) else { return }
         change(&playlists[i])
@@ -224,6 +347,8 @@ public struct UserLibrary: Codable, Equatable, Sendable {
         followedArtists = try c.decodeIfPresent([Saved<FollowedArtist>].self, forKey: .followedArtists) ?? []
         history = try c.decodeIfPresent([HistoryEntry].self, forKey: .history) ?? []
         playlists = try c.decodeIfPresent([Playlist].self, forKey: .playlists) ?? []
+        folders = try c.decodeIfPresent([PlaylistFolder].self, forKey: .folders) ?? []
+        pinned = try c.decodeIfPresent([UUID].self, forKey: .pinned) ?? []
     }
 
     private static var encoder: JSONEncoder {

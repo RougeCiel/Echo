@@ -5,6 +5,7 @@ import SwiftUI
 enum LibraryRoute: Hashable {
     case liked, history, releases, artists, downloads
     case playlist(UUID)
+    case folder(UUID)
 }
 
 /// The Bibliothèque tab: the collection (liked tracks, albums, artists,
@@ -14,6 +15,8 @@ struct LibraryView: View {
     @State private var downloads = DownloadManager.shared
     @State private var path = NavigationPath()
     @State private var naming: PlaylistNaming?
+    @State private var importer = LibraryImporter.shared
+    @State private var choosingFile = false
 
     private var library: UserLibrary { store.library }
 
@@ -29,18 +32,17 @@ struct LibraryView: View {
                          detail: downloads.jobs.isEmpty ? nil : "\(downloads.jobs.count) en cours")
                 }
                 Section {
-                    Button { naming = .new(tracks: []) } label: {
-                        Label("Nouvelle playlist", systemImage: "plus")
-                            .foregroundStyle(Mono.foreground)
-                    }
-                    .monoRow()
-                    ForEach(library.playlists) { playlist in
-                        NavigationLink(value: LibraryRoute.playlist(playlist.id)) {
-                            PlaylistRow(playlist: playlist)
+                    actionRow("Nouvelle playlist", symbol: "plus") { naming = .new(tracks: []) }
+                    actionRow("Nouveau dossier", symbol: "folder.badge.plus") { naming = .newFolder }
+                    ForEach(library.pinned, id: \.self) { id in
+                        if let folder = library.folder(id: id) {
+                            folderLink(folder, pinned: true)
+                        } else if let playlist = library.playlist(id: id) {
+                            playlistLink(playlist, pinned: true)
                         }
-                        .contextMenu { playlistMenu(playlist) }
-                        .monoRow()
                     }
+                    ForEach(library.folders.filter { !library.isPinned($0.id) }) { folderLink($0, pinned: false) }
+                    ForEach(library.loosePlaylists.filter { !library.isPinned($0.id) }) { playlistLink($0, pinned: false) }
                 } header: {
                     LibraryHeader("Playlists")
                 }
@@ -68,12 +70,61 @@ struct LibraryView: View {
                 case .artists: FollowedArtistsView()
                 case .downloads: DownloadsView()
                 case .playlist(let id): PlaylistView(id: id)
+                case .folder(let id): FolderView(id: id)
                 }
             }
             .navigationDestination(for: Release.self) { ReleaseView(releaseId: $0.id, preview: $0) }
             .navigationDestination(for: ArtistLink.self) { ArtistView(artistId: $0.id) }
             .playlistNaming($naming)
+            #if !os(tvOS)
+            .toolbar {
+                ToolbarItem(placement: .primaryAction) {
+                    Menu {
+                        Button { choosingFile = true } label: {
+                            Label("Importer depuis Monochrome web", systemImage: "square.and.arrow.down")
+                        }
+                        .disabled(importer.isRunning)
+                    } label: {
+                        Image(systemName: "ellipsis.circle")
+                    }
+                    .accessibilityLabel("Plus")
+                }
+            }
+            .fileImporter(isPresented: $choosingFile, allowedContentTypes: [.json]) { result in
+                if case .success(let url) = result { importer.start(url) }
+            }
+            .sheet(isPresented: Binding(get: { importer.phase != .idle }, set: { if !$0 { importer.reset() } })) {
+                ImportSheet()
+            }
+            #endif
         }
+    }
+
+    private func actionRow(_ title: String, symbol: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 12 * Metrics.scale) {
+                Image(systemName: symbol).frame(width: 24 * Metrics.scale)
+                Text(title)
+            }
+            .foregroundStyle(Mono.foreground)
+        }
+        .monoRow()
+    }
+
+    private func playlistLink(_ playlist: Playlist, pinned: Bool) -> some View {
+        NavigationLink(value: LibraryRoute.playlist(playlist.id)) {
+            PlaylistRow(playlist: playlist, pinned: pinned)
+        }
+        .contextMenu { PlaylistActions(playlist: playlist, naming: $naming) }
+        .monoRow()
+    }
+
+    private func folderLink(_ folder: PlaylistFolder, pinned: Bool) -> some View {
+        NavigationLink(value: LibraryRoute.folder(folder.id)) {
+            FolderRow(folder: folder, count: library.playlists(in: folder.id).count, pinned: pinned)
+        }
+        .contextMenu { FolderActions(folder: folder, naming: $naming) }
+        .monoRow()
     }
 
     private func link(_ route: LibraryRoute, _ title: String, symbol: String, count: Int?, detail: String? = nil) -> some View {
@@ -94,11 +145,60 @@ struct LibraryView: View {
         .monoRow()
     }
 
-    @ViewBuilder
-    private func playlistMenu(_ playlist: Playlist) -> some View {
+}
+
+/// A playlist's actions: pin, file in a folder, rename, delete.
+private struct PlaylistActions: View {
+    @State private var store = LibraryStore.shared
+    let playlist: Playlist
+    @Binding var naming: PlaylistNaming?
+
+    var body: some View {
+        let library = store.library
+        let pinned = library.isPinned(playlist.id)
+        Button { store.update { $0.togglePin(playlist.id) } } label: {
+            Label(pinned ? "Désépingler" : "Épingler", systemImage: pinned ? "pin.slash" : "pin")
+        }
+        if !library.folders.isEmpty {
+            let current = library.folder(containing: playlist.id)?.id
+            Menu {
+                ForEach(library.folders.filter { $0.id != current }) { folder in
+                    Button(folder.name) { store.update { $0.move(playlist: playlist.id, to: folder.id) } }
+                }
+                if current != nil {
+                    Button { store.update { $0.move(playlist: playlist.id, to: nil) } } label: {
+                        Label("Sortir du dossier", systemImage: "folder.badge.minus")
+                    }
+                }
+            } label: {
+                Label("Déplacer vers", systemImage: "folder")
+            }
+        }
         Button { naming = .rename(playlist) } label: { Label("Renommer", systemImage: "pencil") }
         Button(role: .destructive) { store.update { $0.deletePlaylist(playlist.id) } } label: {
             Label("Supprimer", systemImage: "trash")
+        }
+    }
+}
+
+/// A folder's actions: pin, rename, delete (its playlists stay).
+private struct FolderActions: View {
+    @State private var store = LibraryStore.shared
+    let folder: PlaylistFolder
+    @Binding var naming: PlaylistNaming?
+    /// Asks first instead of deleting at once.
+    var onDelete: (() -> Void)?
+
+    var body: some View {
+        let pinned = store.library.isPinned(folder.id)
+        Button { store.update { $0.togglePin(folder.id) } } label: {
+            Label(pinned ? "Désépingler" : "Épingler", systemImage: pinned ? "pin.slash" : "pin")
+        }
+        Button { naming = .renameFolder(folder) } label: { Label("Renommer", systemImage: "pencil") }
+        Button(role: .destructive) {
+            if let onDelete { onDelete() } else { store.update { $0.deleteFolder(folder.id) } }
+        } label: {
+            Label("Supprimer le dossier", systemImage: "trash")
         }
     }
 }
@@ -133,6 +233,7 @@ private struct TrackButton: View {
 
 private struct PlaylistRow: View {
     let playlist: Playlist
+    var pinned = false
 
     var body: some View {
         HStack(spacing: 12 * Metrics.scale) {
@@ -144,6 +245,94 @@ private struct PlaylistRow: View {
                     .font(MonoFont.secondary)
                     .foregroundStyle(Mono.mutedForeground)
             }
+            if pinned { PinMark() }
+        }
+    }
+}
+
+private struct FolderRow: View {
+    let folder: PlaylistFolder
+    let count: Int
+    var pinned = false
+
+    var body: some View {
+        HStack(spacing: 12 * Metrics.scale) {
+            RoundedRectangle(cornerRadius: Mono.radiusSmall, style: .continuous)
+                .fill(Mono.secondary)
+                .overlay(Image(systemName: "folder.fill").foregroundStyle(Mono.mutedForeground))
+                .frame(width: 48 * Metrics.scale, height: 48 * Metrics.scale)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(folder.name).foregroundStyle(Mono.foreground).lineLimit(1)
+                Text(count == 1 ? "1 playlist" : "\(count) playlists")
+                    .font(MonoFont.secondary)
+                    .foregroundStyle(Mono.mutedForeground)
+            }
+            if pinned { PinMark() }
+        }
+    }
+}
+
+private struct PinMark: View {
+    var body: some View {
+        Spacer()
+        Image(systemName: "pin.fill")
+            .font(MonoFont.caption)
+            .foregroundStyle(Mono.mutedForeground)
+            .accessibilityLabel("Épinglé")
+    }
+}
+
+/// A folder: its playlists.
+private struct FolderView: View {
+    @Environment(\.dismiss) private var dismiss
+    @State private var store = LibraryStore.shared
+    @State private var naming: PlaylistNaming?
+    @State private var confirmDelete = false
+    let id: UUID
+
+    var body: some View {
+        if let folder = store.library.folder(id: id) {
+            let playlists = store.library.playlists(in: id)
+            List {
+                if playlists.isEmpty {
+                    Text("Dossier vide. Touche longuement une playlist, puis Déplacer vers.")
+                        .foregroundStyle(Mono.mutedForeground)
+                        .monoRow()
+                }
+                ForEach(playlists) { playlist in
+                    NavigationLink(value: LibraryRoute.playlist(playlist.id)) {
+                        PlaylistRow(playlist: playlist)
+                    }
+                    .contextMenu { PlaylistActions(playlist: playlist, naming: $naming) }
+                    .monoRow()
+                }
+            }
+            #if !os(tvOS)
+            .scrollContentBackground(.hidden)
+            #endif
+            .background(Mono.background.ignoresSafeArea())
+            .navigationTitle(folder.name)
+            .toolbar {
+                ToolbarItem(placement: .primaryAction) {
+                    Menu {
+                        FolderActions(folder: folder, naming: $naming, onDelete: { confirmDelete = true })
+                    } label: {
+                        Image(systemName: "ellipsis.circle")
+                    }
+                    .accessibilityLabel("Plus")
+                }
+            }
+            .playlistNaming($naming)
+            .confirmationDialog("Supprimer le dossier « \(folder.name) » ?", isPresented: $confirmDelete, titleVisibility: .visible) {
+                Button("Supprimer le dossier", role: .destructive) {
+                    dismiss()
+                    store.update { $0.deleteFolder(id) }
+                }
+            } message: {
+                Text("Ses playlists sont gardées.")
+            }
+        } else {
+            MonoMessage(symbol: "folder", title: "Dossier supprimé")
         }
     }
 }
@@ -279,11 +468,15 @@ struct PlaylistView: View {
 enum PlaylistNaming: Identifiable {
     case new(tracks: [Track])
     case rename(Playlist)
+    case newFolder
+    case renameFolder(PlaylistFolder)
 
     var id: String {
         switch self {
         case .new: return "new"
         case .rename(let p): return p.id.uuidString
+        case .newFolder: return "new-folder"
+        case .renameFolder(let f): return f.id.uuidString
         }
     }
 }
@@ -304,18 +497,28 @@ private struct PlaylistNamingModifier: ViewModifier {
             .onChange(of: naming?.id) {
                 switch naming {
                 case .rename(let p): name = p.name
-                case .new: name = ""
+                case .renameFolder(let f): name = f.name
+                case .new, .newFolder: name = ""
                 case nil: break
                 }
             }
     }
 
     private var isRename: Bool {
-        if case .rename = naming { return true }
-        return false
+        switch naming {
+        case .rename, .renameFolder: return true
+        default: return false
+        }
     }
 
-    private var title: String { isRename ? "Renommer la playlist" : "Nouvelle playlist" }
+    private var title: String {
+        switch naming {
+        case .rename: return "Renommer la playlist"
+        case .newFolder: return "Nouveau dossier"
+        case .renameFolder: return "Renommer le dossier"
+        default: return "Nouvelle playlist"
+        }
+    }
 
     private func commit() {
         switch naming {
@@ -323,6 +526,8 @@ private struct PlaylistNamingModifier: ViewModifier {
             store.update { $0.createPlaylist(named: name, tracks: tracks) }
             onCreate?()
         case .rename(let p): store.update { $0.renamePlaylist(p.id, to: name) }
+        case .newFolder: store.update { $0.createFolder(named: name) }
+        case .renameFolder(let f): store.update { $0.renameFolder(f.id, to: name) }
         case nil: break
         }
         naming = nil

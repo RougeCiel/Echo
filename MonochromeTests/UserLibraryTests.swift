@@ -101,4 +101,75 @@ final class UserLibraryTests: XCTestCase {
         let lib = UserLibrary.load(from: URL(fileURLWithPath: "/nonexistent/library.json"))
         XCTAssertEqual(lib, UserLibrary())
     }
+
+    // MARK: Folders and pins
+
+    func testFoldersFileEachPlaylistOnce() {
+        var lib = UserLibrary()
+        let a = lib.createPlaylist(named: "A")
+        let b = lib.createPlaylist(named: "B")
+        let rock = lib.createFolder(named: "")
+        XCTAssertEqual(rock.name, "Dossier 1")
+        let pop = lib.createFolder(named: "Pop")
+        lib.move(playlist: a.id, to: rock.id)
+        XCTAssertEqual(lib.playlists(in: rock.id).map(\.name), ["A"])
+        XCTAssertEqual(lib.loosePlaylists.map(\.name), ["B"])
+        lib.move(playlist: a.id, to: pop.id)
+        XCTAssertTrue(lib.playlists(in: rock.id).isEmpty)
+        XCTAssertEqual(lib.folder(containing: a.id)?.id, pop.id)
+        lib.move(playlist: a.id, to: nil)
+        XCTAssertNil(lib.folder(containing: a.id))
+        lib.move(playlist: b.id, to: pop.id)
+        lib.deleteFolder(pop.id)
+        XCTAssertEqual(lib.playlists.count, 2, "deleting a folder keeps its playlists")
+        XCTAssertEqual(lib.loosePlaylists.count, 2)
+        lib.move(playlist: a.id, to: rock.id)
+        lib.deletePlaylist(a.id)
+        XCTAssertTrue(lib.folder(id: rock.id)!.playlistIds.isEmpty)
+    }
+
+    func testPinsAreNewestFirstAndFollowDeletes() {
+        var lib = UserLibrary()
+        let a = lib.createPlaylist(named: "A")
+        let folder = lib.createFolder(named: "F")
+        XCTAssertFalse(lib.togglePin(UUID()), "unknown ids are not pinned")
+        XCTAssertTrue(lib.togglePin(a.id))
+        XCTAssertTrue(lib.togglePin(folder.id))
+        XCTAssertEqual(lib.pinned, [folder.id, a.id])
+        XCTAssertFalse(lib.togglePin(folder.id))
+        XCTAssertTrue(lib.togglePin(folder.id))
+        lib.deleteFolder(folder.id)
+        lib.deletePlaylist(a.id)
+        XCTAssertTrue(lib.pinned.isEmpty)
+    }
+
+    func testMergeSkipsKnownIdsAndSortsByDate() {
+        var lib = UserLibrary()
+        lib.toggleLike(track(1), at: Date(timeIntervalSince1970: 100))
+        let existing = lib.createPlaylist(named: "Mine", at: Date(timeIntervalSince1970: 500))
+        let imported = Playlist(name: "Web", tracks: [track(3)], createdAt: Date(timeIntervalSince1970: 300))
+        let folder = PlaylistFolder(name: "Old", playlistIds: [imported.id, existing.id, UUID()], createdAt: Date(timeIntervalSince1970: 50))
+        let twin = PlaylistFolder(name: "Twin", playlistIds: [imported.id], createdAt: Date(timeIntervalSince1970: 60))
+        lib.merge(likedTracks: [Saved(track(1), addedAt: Date(timeIntervalSince1970: 900)), Saved(track(2), addedAt: Date(timeIntervalSince1970: 200))],
+                  playlists: [imported, existing], folders: [folder, twin])
+        XCTAssertEqual(lib.likedTracks.map(\.item.id), ["t2", "t1"])
+        XCTAssertEqual(lib.likedTracks.last?.addedAt, Date(timeIntervalSince1970: 100), "known like keeps its date")
+        XCTAssertEqual(lib.playlists.map(\.name), ["Mine", "Web"])
+        XCTAssertEqual(lib.folders.map(\.name), ["Twin", "Old"])
+        XCTAssertEqual(lib.folders.flatMap(\.playlistIds).filter { $0 == imported.id }.count, 1, "a playlist lands in one folder")
+        XCTAssertFalse(lib.folders.flatMap(\.playlistIds).contains { lib.playlist(id: $0) == nil })
+    }
+
+    func testFoldersAndPinsSurviveSaving() throws {
+        var lib = UserLibrary()
+        let date = Date(timeIntervalSince1970: 1_700_000_000)
+        let a = lib.createPlaylist(named: "A", at: date)
+        let f = lib.createFolder(named: "F", at: date)
+        lib.move(playlist: a.id, to: f.id)
+        lib.togglePin(f.id)
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".json")
+        defer { try? FileManager.default.removeItem(at: url) }
+        try lib.save(to: url)
+        XCTAssertEqual(UserLibrary.load(from: url), lib)
+    }
 }

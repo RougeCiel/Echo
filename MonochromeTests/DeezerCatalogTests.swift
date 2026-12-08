@@ -10,6 +10,15 @@ private struct DeezerFixtures: HTTPTransport {
     }
 }
 
+/// Deezer answering field searches with nothing, plain ones with results.
+private struct FieldSearchBroken: HTTPTransport {
+    func get(_ url: URL, headers: [String: String]) async throws -> (Data, Int) {
+        let q = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "q" }?.value ?? ""
+        if q.contains("artist:") { return (Data(#"{"data":[],"total":0}"#.utf8), 200) }
+        return (try Fixture.data("deezer-search-track-pusher.json"), 200)
+    }
+}
+
 final class DeezerCatalogTests: XCTestCase {
     private func catalog() -> DeezerCatalog {
         DeezerCatalog(transport: DeezerFixtures(routes: [
@@ -65,6 +74,26 @@ final class DeezerCatalogTests: XCTestCase {
         XCTAssertTrue(releases.allSatisfy { $0.artists.first?.name == "Daft Punk" })
         let dates = releases.compactMap(\.releaseDate)
         XCTAssertEqual(dates, dates.sorted(by: >))
+    }
+
+    func testMatchingPicksTheSameSongArtistAndLength() async throws {
+        let c = catalog()
+        let track = try await c.matchTrack(title: "Pusher", artist: "Justice", isrc: nil, duration: 424)
+        XCTAssertEqual(track?.title, "Pusher (feat. Gesaffelstein)")
+        let none = try await c.matchTrack(title: "Pusher", artist: "Someone Else", isrc: nil, duration: nil)
+        XCTAssertNil(none)
+        let album = try await c.matchRelease(title: "Hyperdrama", artist: "Justice")
+        XCTAssertEqual(album?.title, "Hyperdrama")
+        let artist = try await c.matchArtist(name: "justice")
+        XCTAssertEqual(artist?.name, "Justice")
+        let other = try await c.matchArtist(name: "Daft Punk")
+        XCTAssertNil(other)
+    }
+
+    func testMatchingFallsBackToAPlainQuery() async throws {
+        let c = DeezerCatalog(transport: FieldSearchBroken())
+        let track = try await c.matchTrack(title: "Genesis", artist: "Justice", isrc: nil, duration: nil)
+        XCTAssertEqual(track?.title, "Genesis")
     }
 
     func testRadioMixesTheArtistWithSimilarOnes() async throws {
