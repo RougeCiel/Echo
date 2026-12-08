@@ -45,6 +45,15 @@ final class QueueOrderTests: XCTestCase {
         XCTAssertEqual(result.items, ["a", "b"])
         XCTAssertEqual(result.current, 0)
     }
+
+    func testUpcomingFollowsRepeatMode() {
+        XCTAssertEqual(QueueOrder.upcoming(after: 0, count: 5, repeat: .off, limit: 3), [1, 2, 3])
+        XCTAssertEqual(QueueOrder.upcoming(after: 3, count: 5, repeat: .off, limit: 3), [4])
+        XCTAssertEqual(QueueOrder.upcoming(after: 3, count: 5, repeat: .all, limit: 3), [4, 0, 1])
+        XCTAssertEqual(QueueOrder.upcoming(after: 1, count: 3, repeat: .all, limit: 5), [2, 0])
+        XCTAssertEqual(QueueOrder.upcoming(after: 0, count: 5, repeat: .one, limit: 3), [])
+        XCTAssertEqual(QueueOrder.upcoming(after: 0, count: 1, repeat: .all, limit: 3), [])
+    }
 }
 
 /// A deterministic generator for shuffle tests (SplitMix64).
@@ -58,4 +67,5 @@ struct SeededGenerator: RandomNumberGenerator {
         z = (z ^ (z >> 27)) &* 0x94D049BB133111EB
         return z ^ (z >> 31)
     }
+
 }

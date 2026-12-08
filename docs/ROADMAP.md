@@ -56,7 +56,7 @@ Décisions prises :
 - [ ] Singles récents et sorties de niche sans torrent public. Comparer les durées des pistes pour écarter un autre enregistrement (live, réédition).
 - [x] **Discographie complète** (page artiste › Tout afficher, dès 7 sorties dans une étagère) : filtre Albums / Singles et EP / Compilations, tri plus récentes, plus anciennes (par année, sans date en dernier) ou par titre (par lettre, accents ignorés, chiffres sous « # »), tri mémorisé.
 - [x] Interface : pagination de la recherche (défilement infini des titres, albums et artistes, page suivante de Deezer).
-- [ ] Résoudre la file d'attente à l'avance (2 ou 3 pistes) et récupérer leurs métadonnées en avance.
+- [x] File d'attente résolue à l'avance : pendant la lecture, les 3 pistes suivantes (après la préparation de la suivante) ont leur sortie et leurs torrents cherchés et mis en cache ; celles sans aucune source sont grisées avant leur tour. Recherches simultanées d'une même sortie fusionnées. À vérifier sur un vrai essaim.
 - [ ] Packs de discographie pour les singles et EP, avec vérification par correspondance des fichiers.
 - [x] Cible de qualité dans les réglages (Hi-Res 24 bits, sans perte CD, MP3 320) et option « sans perte uniquement ».
 - [ ] Qualité adaptée au débit mesuré (repli vers une source plus légère quand le flux ne suit pas).

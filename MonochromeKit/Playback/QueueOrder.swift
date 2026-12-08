@@ -25,6 +25,19 @@ public enum QueueOrder {
         return mode == .all ? 0 : nil
     }
 
+    /// The indices that will play after `index`, in order, at most `limit`
+    /// (each once; none for repeat one, which replays the same track).
+    public static func upcoming(after index: Int, count: Int, repeat mode: RepeatMode, limit: Int) -> [Int] {
+        guard mode != .one else { return [] }
+        var out: [Int] = []
+        var i = index
+        while out.count < limit, let n = next(after: i, count: count, repeat: mode), n != index, !out.contains(n) {
+            out.append(n)
+            i = n
+        }
+        return out
+    }
+
     /// The index the "next" button goes to: repeat one does not hold it on the
     /// same track, only repeat all wraps around.
     public static func skip(after index: Int, count: Int, repeat mode: RepeatMode) -> Int? {

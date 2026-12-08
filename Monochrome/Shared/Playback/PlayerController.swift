@@ -124,6 +124,7 @@ final class PlayerController {
     @ObservationIgnored private var radioTask: Task<Void, Never>?
     @ObservationIgnored private var loadTask: Task<Void, Never>?
     @ObservationIgnored private var prepareTask: Task<Void, Never>?
+    @ObservationIgnored private var lookaheadTask: Task<Void, Never>?
     @ObservationIgnored private var timeObserver: Any?
     @ObservationIgnored private var endObserver: NSObjectProtocol?
     @ObservationIgnored private var statusObservation: NSKeyValueObservation?
@@ -387,6 +388,7 @@ final class PlayerController {
     func stop() {
         loadTask?.cancel()
         prepareTask?.cancel()
+        lookaheadTask?.cancel()
         clearTransition()
         player.removeAllItems()
         session.cancel(deleteData: false)
@@ -404,6 +406,7 @@ final class PlayerController {
 
     private func load(_ i: Int) {
         loadTask?.cancel()
+        lookaheadTask?.cancel()
         clearTransition()
         player.removeAllItems()
         index = i
@@ -526,6 +529,7 @@ final class PlayerController {
     /// (rate-limited until the current file is complete).
     private func prefetchNext(after i: Int, release: Release?) {
         prepareTask?.cancel()
+        defer { lookAhead(after: i) }
         // Repeat one replays the file playing: nothing to prepare. Nor when the
         // sleep timer stops at the end of this track.
         guard !sleepAtTrackEnd, let n = QueueOrder.next(after: i, count: queue.count, repeat: repeatMode), n != i else { return }
@@ -562,6 +566,30 @@ final class PlayerController {
         }
     }
 
+    /// How many tracks past the current one get their release and torrents
+    /// looked up while it plays.
+    nonisolated static let lookaheadCount = 3
+
+    /// Looks up the next few tracks' releases and torrents (after the next
+    /// track is prepared, one at a time), so that they start sooner, and
+    /// greys out those without any source before they come up.
+    private func lookAhead(after i: Int) {
+        lookaheadTask?.cancel()
+        let indices = QueueOrder.upcoming(after: i, count: queue.count, repeat: repeatMode, limit: Self.lookaheadCount)
+        let tracks = indices.map { queue[$0] }.filter { DownloadManager.shared.localTrack(id: $0.id) == nil }
+        guard !tracks.isEmpty else { return }
+        let prepare = prepareTask
+        lookaheadTask = Task { [weak self] in
+            await prepare?.value
+            for track in tracks {
+                guard let self, !Task.isCancelled else { return }
+                // Catalog unreachable: nothing known, nothing greyed.
+                guard let found = try? await self.resolver.hasSource(for: track), !Task.isCancelled else { continue }
+                if !found { self.unavailable.insert(track.id) }
+            }
+        }
+    }
+
     /// The track's range when it is part of a disc image: from its CUE sheet,
     /// else estimated from the catalog's durations of the tracks before it.
     /// nil for a track in its own file.
@@ -576,6 +604,7 @@ final class PlayerController {
         clipEnd = range?.end
         if let end = clipEnd { duration = end - clipStart }
         playing = (url, track)
+        unavailable.remove(track.id)
         LibraryStore.shared.update { $0.recordPlay(self.current ?? track) }
         ScrobbleCenter.shared.trackStarted(self.current ?? track)
         phase = startPaused ? .paused : .playing
@@ -817,6 +846,7 @@ final class PlayerController {
     /// changed which one follows: a queued item that no longer comes next is dropped.
     private func refreshUpcoming() {
         prepareTask?.cancel()
+        lookaheadTask?.cancel()
         if let queuedItem {
             player.remove(queuedItem)
             self.queuedItem = nil

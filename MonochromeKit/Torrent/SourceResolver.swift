@@ -24,6 +24,9 @@ public actor SourceResolver {
     private var providers: [MusicTorrentProvider] { builtInProviders + extraProviders }
     private let catalog: any MusicCatalog
     private var rankings: [String: [ReleaseMatching.Ranked]] = [:]
+    /// Searches running, by release id: a second caller (the look-ahead and
+    /// the next track's prefetch) waits for the same one.
+    private var searching: [String: Task<[ReleaseMatching.Ranked], Never>] = [:]
     private var releases: [String: Release] = [:]
     public var preferences = ReleaseMatching.Preferences.stored()
     public let providerDeadline: TimeInterval
@@ -108,6 +111,24 @@ public actor SourceResolver {
     /// Ranked torrents for a release; empty when nothing usable was found.
     public func candidates(for release: Release) async -> [ReleaseMatching.Ranked] {
         if let cached = rankings[release.id] { return cached }
+        if let running = searching[release.id] { return await running.value }
+        let task = Task { await search(release) }
+        searching[release.id] = task
+        let ranked = await task.value
+        searching[release.id] = nil
+        if !ranked.isEmpty { rankings[release.id] = ranked } // nothing found: search again next time
+        return ranked
+    }
+
+    /// Whether `track` has a source: a torrent of its release or of another
+    /// release holding the song. Run ahead of time, it also leaves the release
+    /// and its torrents cached for when the track comes up.
+    public func hasSource(for track: Track) async throws -> Bool {
+        let (release, _) = try await playableRelease(for: track)
+        return !(await candidates(for: release)).isEmpty
+    }
+
+    private func search(_ release: Release) async -> [ReleaseMatching.Ranked] {
         let queries = Self.queries(for: release)
 
         let found = await withTaskGroup(of: [TorrentCandidate].self) { group -> [TorrentCandidate] in
@@ -122,9 +143,7 @@ public actor SourceResolver {
             for await list in group { all += list }
             return all
         }
-        let ranked = ReleaseMatching.rank(Self.merge(found), for: release, preferences: preferences)
-        if !ranked.isEmpty { rankings[release.id] = ranked } // nothing found: search again next time
-        return ranked
+        return ReleaseMatching.rank(Self.merge(found), for: release, preferences: preferences)
     }
 
     /// The provider searches made for a release, most specific first.

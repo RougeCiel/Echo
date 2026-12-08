@@ -33,6 +33,21 @@ private struct StubProvider: MusicTorrentProvider {
     }
 }
 
+/// Counts its searches.
+private final class CountingProvider: MusicTorrentProvider, @unchecked Sendable {
+    let name = "counting"
+    let results: [TorrentCandidate]
+    private let lock = NSLock()
+    private var _count = 0
+    var count: Int { lock.withLock { _count } }
+    init(_ results: [TorrentCandidate]) { self.results = results }
+    func search(_ query: String) async throws -> [TorrentCandidate] {
+        lock.withLock { _count += 1 }
+        try await Task.sleep(nanoseconds: 100_000_000)
+        return results
+    }
+}
+
 private struct StubCatalog: MusicCatalog {
     let releases: [String: Release]
     let containing: [String]
@@ -212,6 +227,43 @@ final class SourceResolverTests: XCTestCase {
         // Its own release when it has a torrent.
         let own = try await resolver.playableRelease(for: albumTrack)
         XCTAssertEqual(own.release.id, "album")
+    }
+
+    /// The look-ahead and the next track's prefetch asking at once: one search.
+    func testConcurrentLookupsShareOneSearch() async {
+        let provider = CountingProvider([candidate("Daft Punk - Discovery (2001) [FLAC]")])
+        let resolver = SourceResolver(providers: [provider], catalog: CatalogClient(transport: RoutedTransport([])))
+        let r = makeRelease("Discovery", ["Daft Punk"], year: 2001)
+        async let a = resolver.candidates(for: r)
+        async let b = resolver.candidates(for: r)
+        let (x, y) = await (a, b)
+        XCTAssertEqual(x.count, 1)
+        XCTAssertEqual(y.count, 1)
+        let searches = provider.count
+        XCTAssertEqual(searches, SourceResolver.queries(for: r).count)
+        _ = await resolver.candidates(for: r) // cached
+        XCTAssertEqual(provider.count, searches)
+    }
+
+    func testHasSourceLooksAtOtherReleasesToo() async throws {
+        let artist = ArtistRef(id: "9", name: "The Supermen Lovers")
+        let single = Track(id: "s1", title: "Starlight (Radio Edit)", artists: [artist], releaseId: "single")
+        let albumTrack = Track(id: "a3", title: "Starlight", artists: [artist], releaseId: "album", trackNumber: 3)
+        let releases = [
+            "single": Release(id: "single", title: "Starlight", artists: [artist], kind: .single, tracks: [single]),
+            "album": Release(id: "album", title: "The Player", artists: [artist], tracks: [albumTrack]),
+        ]
+        let found = SourceResolver(providers: [StubProvider(name: "p", results: [candidate("The Supermen Lovers - The Player (2001) [FLAC]")])],
+                                   catalog: StubCatalog(releases: releases, containing: ["single", "album"]))
+        let hasSource = try await found.hasSource(for: single)
+        XCTAssertTrue(hasSource)
+        let none = SourceResolver(providers: [StubProvider(name: "p", results: [])],
+                                  catalog: StubCatalog(releases: releases, containing: ["single", "album"]))
+        let noSource = try await none.hasSource(for: single)
+        XCTAssertFalse(noSource)
+        // No release in the catalog: unknown, not "no source".
+        let orphan = Track(id: "x", title: "X", artists: [artist], releaseId: "gone")
+        do { _ = try await none.hasSource(for: orphan); XCTFail("expected a throw") } catch {}
     }
 
     func testSlowProviderIsIgnored() async {
