@@ -20,9 +20,12 @@ settings:
     ENABLE_USER_SCRIPT_SANDBOXING: YES
 
 packages:
+  # Local clone, branch music-multifile (in-place file switch, prefetch, metadata
+  # in resume data). Back to the URL + branch once it is merged and pushed:
+  #   url: https://github.com/Radiomyme/PopcornTorrent
+  #   branch: master
   PopcornTorrent:
-    url: https://github.com/Radiomyme/PopcornTorrent
-    branch: master
+    path: ../PopcornTorrent
 
 targets:
   # Platform-agnostic logic: models, catalog client, torrent sources and

@@ -22,18 +22,18 @@ Décisions prises :
 - [x] Interface : recherche, album (sources disponibles), artiste, mini-lecteur, écran de lecture (santé du torrent, file d'attente).
 - [ ] **Lecture de bout en bout pas encore vérifiée sur un vrai essaim.** Il faut aussi un test sur le seeder local de PopcornTorrent.
 
-## Phase 2 — Moteur PopcornTorrent (le gros chantier)
-- [ ] **Changer de fichier dans un même torrent sans le relancer.** Aujourd'hui, la piste suivante d'un album relance le torrent et refait la récupération des métadonnées.
-- [ ] **Plusieurs torrents actifs par session**, avec des priorités : piste en cours > suivante > préchargement.
-- [ ] **Préchargement de la piste suivante** : début et fin du fichier en priorité haute, pour enchaîner sans blanc.
-- [ ] **Profil « audio »** : seuils de démarrage adaptés aux fichiers de 5 à 100 Mo (en-tête FLAC/ID3 au début, `moov` M4A éventuellement à la fin).
-- [ ] **Cache persistant** :
-  - garder les `.torrent` et les données de reprise ;
-  - LRU des pistes et albums avec quota ;
-  - politique de partage (ratio, limite d'envoi, coupure sur réseau mobile).
+## Phase 2 — Moteur PopcornTorrent (branche `music-multifile`, clone local `../PopcornTorrent`)
+- [x] **Changer de fichier dans un même torrent sans le relancer** : `switchToFileWithSelection:readyToPlay:failure:error:`. Les pairs, la métadonnée et les morceaux déjà téléchargés sont gardés. L'app l'utilise pour la piste suivante d'un même album.
+- [x] **Préchargement de la piste suivante** : `prefetchFileAtIndex:`, à basse priorité derrière la fenêtre, dans le vrai fichier et non dans le part file. L'app précharge la piste suivante d'un même album.
+- [x] **Métadonnée dans les données de reprise** (`save_info_dict`) : un magnet déjà joué redémarre sans DHT.
+- [x] `applyPriorities` ne remet plus à zéro les autres fichiers du torrent.
+- [x] 3 tests hors ligne : changement de fichier, préchargement, métadonnée dans la reprise. 49 tests au total, 0 échec.
+- [ ] **Plusieurs torrents actifs par session** (piste suivante d'un autre album), avec des priorités : en cours > suivante > préchargement.
+- [ ] **Profil « audio »** : seuils de démarrage adaptés aux fichiers de 5 à 100 Mo, plus `moov` des M4A en fin de fichier pour le préchargement.
+- [ ] **Cache persistant** : arrêter la purge au lancement, LRU des albums avec quota, politique de partage (ratio, envoi, réseau mobile).
 - [ ] **Session active en arrière-plan sur iOS pendant la lecture** (pause seulement à l'arrêt).
 - [ ] Lecture des pistes découpées par CUE (plage de temps dans une image FLAC).
-- [ ] Tests sur le banc local 127.0.0.1.
+- [ ] Remettre `project.yml` sur l'URL GitHub une fois la branche fusionnée et poussée.
 
 ## Phase 3 — Sources
 - [ ] Ajouter Knaben et d'autres fournisseurs, avec des miroirs en concurrence.

@@ -6,8 +6,9 @@ import PopcornTorrent
 /// `PTTorrentStreamer` (a streamer keeps its selected file for good and must
 /// never be reused), and starting one cancels the previous. Main thread only.
 ///
-/// Engine limits today (see docs/ROADMAP.md, "Moteur"): one file per streamer,
-/// so the next track of the same album re-adds the torrent; no persistent cache.
+/// The next track of the same album switches files inside the running torrent
+/// (`switchToFile`: same peers, same metadata) instead of adding it again, and
+/// is prefetched while the current one plays.
 @MainActor
 final class TorrentStreamSession {
     struct Status: Equatable {
@@ -36,6 +37,8 @@ final class TorrentStreamSession {
     }
 
     private(set) var streamer: PTTorrentStreamer?
+    /// Info-hash of the torrent `streamer` runs.
+    private(set) var currentInfoHash: String?
 
     /// Where torrent data goes: Caches/Monochrome/Streams on every platform.
     static let storageDirectory: URL = {
@@ -49,12 +52,18 @@ final class TorrentStreamSession {
     /// give AVPlayer (`http://127.0.0.1:<port>/<file name>`, so AVFoundation
     /// sees the extension). Fails with `.notInTorrent` when the torrent does
     /// not hold the track, `.timedOut` when its metadata never arrives.
-    func start(magnet: String, matcher: TrackFileMatcher, metadataTimeout: TimeInterval = 25,
+    func start(magnet: String, infoHash: String, matcher: TrackFileMatcher, metadataTimeout: TimeInterval = 25,
                onStatus: @escaping (Status) -> Void) async throws -> URL {
+        // Same torrent (the album's next track): switch files in place.
+        if let streamer, currentInfoHash == infoHash.uppercased(), streamer.hasMetadata,
+           let url = try await switchFile(of: streamer, matcher: matcher) {
+            return url
+        }
         cancel(deleteData: false)
         let streamer = PTTorrentStreamer()
         streamer.downloadDirectoryOverride = Self.storageDirectory.path
         self.streamer = streamer
+        currentInfoHash = infoHash.uppercased()
 
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<URL, Error>) in
@@ -113,9 +122,53 @@ final class TorrentStreamSession {
         }
     }
 
+    /// Switches the running streamer to the track's file. nil when the engine
+    /// refuses the switch for another reason than a missing file: start afresh.
+    private func switchFile(of streamer: PTTorrentStreamer, matcher: TrackFileMatcher) async throws -> URL? {
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<URL?, Error>) in
+            var finished = false
+            let finish: (Result<URL?, Error>) -> Void = { result in
+                guard !finished else { return }
+                finished = true
+                continuation.resume(with: result)
+            }
+            do {
+                try streamer.switchToFile(
+                    selection: { fileNames, fileSizes in
+                        let sizes = fileSizes.map { $0.int64Value }
+                        return matcher.fileIndex(fileNames: fileNames, fileSizes: sizes).map { Int32($0) } ?? PTTorrentStreamerNoFileIndex
+                    },
+                    readyToPlay: { serverURL, filePath in
+                        DispatchQueue.main.async { finish(.success(Self.playableLocalURL(serverURL: serverURL, filePath: filePath))) }
+                    },
+                    failure: { error in
+                        DispatchQueue.main.async { finish(.failure(StreamError.engine(error.localizedDescription))) }
+                    })
+            } catch {
+                let ns = error as NSError
+                if ns.domain == PTTorrentStreamerErrorDomain, ns.code == PTTorrentStreamerError.noFileSelected.rawValue {
+                    finish(.failure(StreamError.notInTorrent))
+                } else {
+                    finish(.success(nil))
+                }
+            }
+        }
+    }
+
+    /// Downloads the file of an upcoming track of the running torrent at low
+    /// priority, so the switch to it starts from data on disk.
+    func prefetch(matcher: TrackFileMatcher, infoHash: String) {
+        guard let streamer, currentInfoHash == infoHash.uppercased(), streamer.hasMetadata else { return }
+        let names = streamer.torrentFileNames
+        guard let index = matcher.fileIndex(fileNames: names, fileSizes: names.map { _ in 0 }),
+              Int32(index) != streamer.streamedFileIndex else { return }
+        streamer.prefetchFile(at: Int32(index))
+    }
+
     func cancel(deleteData: Bool) {
         streamer?.cancelStreamingAndDeleteData(deleteData)
         streamer = nil
+        currentInfoHash = nil
     }
 
     /// The streamer answers `http://0.0.0.0:<port>/`; AVPlayer wants a

@@ -160,7 +160,7 @@ final class PlayerController {
                 phase = .connecting(peers: 0)
                 sourceName = candidate.name
                 do {
-                    let url = try await session.start(magnet: candidate.magnet, matcher: matcher) { [weak self] status in
+                    let url = try await session.start(magnet: candidate.magnet, infoHash: candidate.infoHash, matcher: matcher) { [weak self] status in
                         self?.streamStatus = status
                         guard let self, self.phase.isLoading else { return }
                         self.phase = status.hasMetadata ? .buffering(Double(status.bufferingProgress)) : .connecting(peers: status.peers)
@@ -168,6 +168,7 @@ final class PlayerController {
                     try Task.checkCancellation()
                     chosenTorrent[release.id] = candidate
                     startPlayback(url, track: track)
+                    prefetchNext(after: i, release: release, torrent: candidate)
                     return
                 } catch is CancellationError {
                     return
@@ -190,6 +191,16 @@ final class PlayerController {
             try? await Task.sleep(nanoseconds: 1_500_000_000)
             if !Task.isCancelled, index == i, hasNext { next() }
         }
+    }
+
+    /// The next track, when it is on the same album, downloads behind the
+    /// current one so that it starts at once.
+    private func prefetchNext(after i: Int, release: Release, torrent: TorrentCandidate) {
+        guard queue.indices.contains(i + 1), queue[i + 1].releaseId == release.id else { return }
+        let next = queue[i + 1]
+        let wanted = TrackFileMatcher.Wanted(release.tracks.first { $0.id == next.id } ?? next)
+        session.prefetch(matcher: TrackFileMatcher(wanted: wanted, discCount: release.discCount ?? 1),
+                         infoHash: torrent.infoHash)
     }
 
     private func startPlayback(_ url: URL, track: Track) {
