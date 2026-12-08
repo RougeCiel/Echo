@@ -138,6 +138,25 @@ final class TorrentStreamSession {
         cache.prune(inUse: cache.inUse)
     }
 
+    // MARK: Gapless
+
+    /// The file of `matcher`'s track on disk, once complete: from the torrent
+    /// playing (prefetched) or the one prepared. nil for a CUE track (a range
+    /// of an image) or a file not all there yet.
+    func localFileURL(for matcher: TrackFileMatcher, infoHash: String) -> URL? {
+        let hash = infoHash.uppercased()
+        for stream in [current, prepared].compactMap({ $0 }) where stream.infoHash == hash {
+            let streamer = stream.streamer
+            guard streamer.hasMetadata else { continue }
+            let names = streamer.torrentFileNames
+            guard let index = matcher.fileIndex(fileNames: names, fileSizes: names.map { _ in 0 }),
+                  case .file = matcher.location(streaming: index, fileNames: names),
+                  let url = streamer.localURLOfCompleteFile(at: Int32(index)) else { continue }
+            return url
+        }
+        return nil
+    }
+
     // MARK: CUE sheets
 
     private var sheets: [String: CueSheet] = [:]

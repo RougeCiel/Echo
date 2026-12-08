@@ -94,7 +94,7 @@ struct NowPlayingBar: View {
                         .accessibilityLabel("Titre suivant")
                 }
                 HStack(spacing: 8) {
-                    Text(Format.duration(scrubbing ?? player.elapsed))
+                    Text(Format.position(scrubbing ?? player.elapsed))
                     ScrubBar(elapsed: player.elapsed, duration: player.duration, enabled: player.canSeek,
                              scrubbing: $scrubbing) { player.seek(to: $0) }
                     Text(Format.duration(player.duration))
@@ -287,7 +287,7 @@ struct NowPlayingView: View {
                 ScrubBar(elapsed: player.elapsed, duration: player.duration, enabled: player.canSeek,
                          scrubbing: $scrubbing) { player.seek(to: $0) }
                 HStack {
-                    Text(Format.duration(scrubbing ?? player.elapsed))
+                    Text(Format.position(scrubbing ?? player.elapsed))
                     Spacer()
                     if player.phase.isLoading || player.isFailed {
                         Text(player.phase.label)

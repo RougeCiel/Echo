@@ -135,6 +135,12 @@ enum Format {
                          : String(format: "%d:%02d", s / 60, s % 60)
     }
 
+    /// A playback position: 0:00 at the start, never dashes.
+    static func position(_ seconds: TimeInterval) -> String {
+        guard seconds.isFinite, seconds >= 0.5 else { return "0:00" }
+        return duration(seconds)
+    }
+
     /// "48 min" / "1 h 12 min", for a release's total length.
     static func totalLength(_ seconds: TimeInterval) -> String? {
         guard seconds.isFinite, seconds >= 60 else { return nil }

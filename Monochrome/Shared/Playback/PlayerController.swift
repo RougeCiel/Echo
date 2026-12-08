@@ -52,11 +52,26 @@ final class PlayerController {
     /// Tracks no torrent could provide in this session.
     private(set) var unavailable: Set<String> = []
 
+    /// Seconds of crossfade between tracks; 0: gapless (`TransitionPolicy`).
+    var crossfade: TimeInterval = UserDefaults.standard.double(forKey: "playback.crossfade") {
+        didSet { UserDefaults.standard.set(crossfade, forKey: "playback.crossfade") }
+    }
+
     var current: Track? { index.flatMap { queue.indices.contains($0) ? queue[$0] : nil } }
     var isPlaying: Bool { phase == .playing }
     var hasNext: Bool { index.map { $0 + 1 < queue.count } ?? false }
 
-    @ObservationIgnored private let player = AVPlayer()
+    /// The player of the current track. A crossfade starts the next track on a
+    /// second player, which then becomes this one.
+    @ObservationIgnored private var player = AVQueuePlayer()
+    /// The previous track's player while it fades out.
+    @ObservationIgnored private var fadingOut: AVQueuePlayer?
+    @ObservationIgnored private var fadeTimer: Timer?
+    /// The next track, as prepared (`prefetchNext`): gapless or crossfaded in
+    /// from its file once it is complete on disk.
+    @ObservationIgnored private var upcoming: Upcoming?
+    /// The next track's item, queued after the current one (gapless).
+    @ObservationIgnored private var queuedItem: AVPlayerItem?
     @ObservationIgnored private let session = TorrentStreamSession()
     @ObservationIgnored private let resolver: SourceResolver
     @ObservationIgnored private var loadTask: Task<Void, Never>?
@@ -85,13 +100,17 @@ final class PlayerController {
     @ObservationIgnored private var loadingTask: UIBackgroundTaskIdentifier = .invalid
     #endif
 
+    struct Upcoming {
+        let index: Int
+        let track: Track
+        let release: Release
+        let candidate: TorrentCandidate
+        let matcher: TrackFileMatcher
+    }
+
     init(resolver: SourceResolver = .shared) {
         self.resolver = resolver
-        player.allowsExternalPlayback = true
-        player.automaticallyWaitsToMinimizeStalling = true
-        timeObserver = player.addPeriodicTimeObserver(forInterval: CMTime(seconds: 0.5, preferredTimescale: 600), queue: .main) { [weak self] time in
-            MainActor.assumeIsolated { self?.tick(time) }
-        }
+        attach(player)
         configureAudioSession()
         observeAudioSession()
         configureRemoteCommands()
@@ -109,6 +128,7 @@ final class PlayerController {
     }
 
     func togglePlayPause() {
+        finishFade()
         switch phase {
         case .playing: player.pause(); phase = .paused
         case .paused: player.play(); phase = .playing
@@ -141,7 +161,8 @@ final class PlayerController {
     func stop() {
         loadTask?.cancel()
         prepareTask?.cancel()
-        player.replaceCurrentItem(with: nil)
+        clearTransition()
+        player.removeAllItems()
         session.cancel(deleteData: false)
         phase = .idle
         index = nil
@@ -157,7 +178,8 @@ final class PlayerController {
 
     private func load(_ i: Int) {
         loadTask?.cancel()
-        player.replaceCurrentItem(with: nil)
+        clearTransition()
+        player.removeAllItems()
         index = i
         elapsed = 0
         clipStart = 0
@@ -204,7 +226,11 @@ final class PlayerController {
                     chosenTorrent[release.id] = candidate
                     let range = await clipRange(for: track, matcher: matcher, release: release)
                     try Task.checkCancellation()
-                    startPlayback(url, track: track, range: range)
+                    // A file already complete on disk (the cache, a prefetch) plays from it:
+                    // AVPlayer sees its end, which a stream from the local server does not
+                    // always post (watchEnd), so the next track follows without a gap.
+                    let local = range == nil ? session.localFileURL(for: matcher, infoHash: candidate.infoHash) : nil
+                    startPlayback(local ?? url, track: track, range: range)
                     prefetchNext(after: i, release: release, torrent: candidate)
                     return
                 } catch is CancellationError {
@@ -252,8 +278,9 @@ final class PlayerController {
                 }
                 guard !Task.isCancelled, self.index == i else { return }
                 let wanted = TrackFileMatcher.Wanted(nextRelease.tracks.first { $0.id == next.id } ?? next)
-                self.session.prepare(magnet: candidate.magnet, infoHash: candidate.infoHash,
-                                     matcher: TrackFileMatcher(wanted: wanted, discCount: nextRelease.discCount ?? 1))
+                let matcher = TrackFileMatcher(wanted: wanted, discCount: nextRelease.discCount ?? 1)
+                self.upcoming = Upcoming(index: i + 1, track: next, release: nextRelease, candidate: candidate, matcher: matcher)
+                self.session.prepare(magnet: candidate.magnet, infoHash: candidate.infoHash, matcher: matcher)
             } catch {
                 // Nothing prepared: the track starts from scratch when it comes up.
             }
@@ -297,10 +324,20 @@ final class PlayerController {
     /// A new item for the track playing, `offset` seconds into it.
     private func openItem(at offset: TimeInterval) {
         guard let url = playing?.url else { return }
-        itemFailed = false
-        itemFailure = nil
         let item = AVPlayerItem(url: url)
         if let end = clipEnd { item.forwardPlaybackEndTime = CMTime(seconds: end, preferredTimescale: 600) }
+        observe(item)
+        player.replaceCurrentItem(with: item)
+        if clipStart + offset > 0 {
+            item.seek(to: CMTime(seconds: clipStart + offset, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero, completionHandler: nil)
+        }
+        if phase != .paused { player.play() }
+    }
+
+    /// Status and end of the current track's item.
+    private func observe(_ item: AVPlayerItem) {
+        itemFailed = false
+        itemFailure = nil
         statusObservation = item.observe(\.status) { [weak self] item, _ in
             let failed = item.status == .failed
             let message = item.error?.localizedDescription
@@ -317,16 +354,152 @@ final class PlayerController {
         }
         if let endObserver { NotificationCenter.default.removeObserver(endObserver) }
         endObserver = NotificationCenter.default.addObserver(forName: .AVPlayerItemDidPlayToEndTime, object: item, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.next() }
+            MainActor.assumeIsolated { self?.itemEnded(advanced: true) }
         }
-        player.replaceCurrentItem(with: item)
-        if clipStart + offset > 0 {
-            item.seek(to: CMTime(seconds: clipStart + offset, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero, completionHandler: nil)
+    }
+
+    /// The current track's item has ended. `advanced`: the queue player has
+    /// already moved on to the queued item (AVPlayer's end notification).
+    private func itemEnded(advanced: Bool) {
+        if let queued = queuedItem, let upcoming {
+            if !advanced, player.currentItem !== queued { player.advanceToNextItem() }
+            if player.currentItem === queued {
+                adopt(upcoming, item: queued)
+                return
+            }
         }
-        if phase != .paused { player.play() }
+        next()
+    }
+
+    /// AVPlayer does not always post the end of a streamed file: the local
+    /// server's last response may stay open, and the clock runs on past the
+    /// file's duration in silence. Past it by 0.3 s, the track has ended.
+    private func watchEnd() {
+        guard phase == .playing, clipEnd == nil, let item = player.currentItem else { return }
+        let length = item.duration.seconds
+        let now = item.currentTime().seconds
+        guard length.isFinite, length > 0, now.isFinite, now >= length + 0.3 else { return }
+        if let endObserver { NotificationCenter.default.removeObserver(endObserver) }
+        endObserver = nil
+        itemEnded(advanced: false)
+    }
+
+    // MARK: Transitions
+
+    /// Queues the next track (gapless) or starts its crossfade, once its file
+    /// is complete on disk. Not for CUE tracks (ranges of one image).
+    private func watchTransition() {
+        guard phase == .playing, playing != nil, clipStart == 0, clipEnd == nil, fadingOut == nil,
+              let i = index, let upcoming, upcoming.index == i + 1, queue.indices.contains(upcoming.index),
+              queue[upcoming.index].id == upcoming.track.id else { return }
+        let alreadyHandled = queuedItem != nil
+        let url = alreadyHandled ? nil : session.localFileURL(for: upcoming.matcher, infoHash: upcoming.candidate.infoHash)
+        let remaining = duration > 0 ? max(0, duration - elapsed) : nil
+        switch TransitionPolicy.plan(crossfade: crossfade, remaining: remaining, duration: duration,
+                                     nextReady: url != nil, alreadyHandled: alreadyHandled) {
+        case .wait:
+            break
+        case .enqueue:
+            guard let url else { return }
+            let item = AVPlayerItem(url: url)
+            player.insert(item, after: player.currentItem)
+            queuedItem = item
+        case .crossfade(let seconds):
+            guard let url else { return }
+            startCrossfade(to: upcoming, url: url, over: seconds)
+        }
+    }
+
+    private func startCrossfade(to upcoming: Upcoming, url: URL, over seconds: TimeInterval) {
+        let incoming = AVQueuePlayer()
+        let item = AVPlayerItem(url: url)
+        incoming.volume = 0
+        incoming.insert(item, after: nil)
+        incoming.play()
+        let outgoing = player
+        if let endObserver { NotificationCenter.default.removeObserver(endObserver) }
+        endObserver = nil
+        fadingOut = outgoing
+        attach(incoming)
+        adopt(upcoming, item: item)
+        let start = ProcessInfo.processInfo.systemUptime
+        fadeTimer?.invalidate()
+        fadeTimer = Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                let progress = (ProcessInfo.processInfo.systemUptime - start) / seconds
+                let gains = TransitionPolicy.gains(progress: progress)
+                self.fadingOut?.volume = gains.outgoing
+                self.player.volume = gains.incoming
+                if progress >= 1 { self.finishFade() }
+            }
+        }
+    }
+
+    /// Ends a crossfade at once: the previous track stops, the new one at full volume.
+    private func finishFade() {
+        fadeTimer?.invalidate()
+        fadeTimer = nil
+        if let fadingOut {
+            fadingOut.pause()
+            fadingOut.removeAllItems()
+            self.fadingOut = nil
+        }
+        player.volume = 1
+    }
+
+    /// Forgets the queued next item and any crossfade (a new track is loaded).
+    private func clearTransition() {
+        finishFade()
+        queuedItem = nil
+        upcoming = nil
+    }
+
+    /// The next track has started from its file (gapless or crossfade): it
+    /// becomes the current one, and the engine follows (switch, promotion),
+    /// so the track after it gets prepared.
+    private func adopt(_ upcoming: Upcoming, item: AVPlayerItem) {
+        let i = upcoming.index
+        queuedItem = nil
+        self.upcoming = nil
+        index = i
+        elapsed = 0
+        clipStart = 0
+        clipEnd = nil
+        duration = upcoming.track.duration
+        if let url = (item.asset as? AVURLAsset)?.url { playing = (url, upcoming.track) }
+        stall.reset()
+        sourceName = upcoming.candidate.name
+        chosenTorrent[upcoming.release.id] = upcoming.candidate
+        observe(item)
+        phase = .playing
+        updateNowPlaying()
+        loadTask?.cancel()
+        loadTask = Task { [weak self] in
+            guard let self else { return }
+            _ = try? await self.session.start(magnet: upcoming.candidate.magnet, infoHash: upcoming.candidate.infoHash,
+                                              matcher: upcoming.matcher) { [weak self] status in
+                self?.streamStatus = status
+            }
+            guard !Task.isCancelled, self.index == i else { return }
+            self.prefetchNext(after: i, release: upcoming.release, torrent: upcoming.candidate)
+        }
+    }
+
+    /// The periodic time observer follows the current player.
+    private func attach(_ newPlayer: AVQueuePlayer) {
+        if let timeObserver { player.removeTimeObserver(timeObserver) }
+        player = newPlayer
+        player.allowsExternalPlayback = true
+        player.automaticallyWaitsToMinimizeStalling = true
+        timeObserver = player.addPeriodicTimeObserver(forInterval: CMTime(seconds: 0.5, preferredTimescale: 600), queue: .main) { [weak self] time in
+            MainActor.assumeIsolated { self?.tick(time) }
+        }
     }
 
     private func watchStall() {
+        watchEnd()
+        watchTransition()
         guard playing != nil, let i = index else { return }
         let waiting = phase == .playing && player.timeControlStatus == .waitingToPlayAtSpecifiedRate
         let action = stall.tick(now: ProcessInfo.processInfo.systemUptime, waiting: waiting, failed: itemFailed,
@@ -338,7 +511,8 @@ final class PlayerController {
             openItem(at: elapsed)
         case .fail:
             playing = nil
-            player.replaceCurrentItem(with: nil)
+            clearTransition()
+            player.removeAllItems()
             unavailable.insert(queue[i].id)
             phase = .failed(itemFailure ?? "Lecture bloquée : la source ne répond plus.")
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in

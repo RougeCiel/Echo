@@ -7,6 +7,7 @@ struct SettingsView: View {
     @State private var cache = StreamCache.shared
     @State private var confirmClear = false
     @State private var uploads = UploadControl.shared
+    @Environment(PlayerController.self) private var player
 
     var body: some View {
         NavigationStack {
@@ -30,6 +31,19 @@ struct SettingsView: View {
                     sectionTitle("Cache des torrents")
                 } footer: {
                     Text("Les albums écoutés restent sur l'appareil et redémarrent sans réseau. Au-delà de la taille maximale, les moins récemment écoutés sont supprimés. Rien n'est partagé en dehors de la lecture.")
+                        .foregroundStyle(Mono.mutedForeground)
+                }
+                Section {
+                    Picker("Fondu enchaîné", selection: Bindable(player).crossfade) {
+                        ForEach(TransitionPolicy.crossfadeChoices, id: \.self) { seconds in
+                            Text(seconds == 0 ? "Désactivé" : "\(Int(seconds)) s").tag(seconds)
+                        }
+                    }
+                    .monoRow()
+                } header: {
+                    sectionTitle("Lecture")
+                } footer: {
+                    Text("Sans fondu, les titres s'enchaînent sans blanc. Le titre suivant démarre depuis l'appareil une fois téléchargé en entier, ce qui arrive presque toujours pendant le titre en cours.")
                         .foregroundStyle(Mono.mutedForeground)
                 }
                 Section {
