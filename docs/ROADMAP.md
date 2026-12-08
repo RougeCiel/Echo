@@ -84,7 +84,12 @@ Décisions prises :
 - [ ] Étiquetage (métadonnées du catalogue et pochette), export vers Fichiers / Finder.
 
 ## Phase 6 — Fonctions
-- [ ] Bibliothèque locale (favoris, historique, playlists, dossiers, épingles) et import du JSON de la version web.
+- [x] **Bibliothèque locale** (onglet Bibliothèque, `UserLibrary`, Application Support/Monochrome/user-library.json) :
+  - titres aimés (cœur sur l'écran de lecture, menu d'un titre), albums ajoutés (cœur sur la page d'un album), artistes suivis (bouton Suivre) ;
+  - historique : 500 écoutes, une réécoute dans les 30 min remonte l'entrée au lieu d'en ajouter une ; « Écoutés récemment » en tête de la Bibliothèque ;
+  - playlists : création, renommage, suppression, ajout depuis le menu d'un titre, l'écran de lecture ou la page d'un album, réordonnancement et retrait (iOS, macOS), pochette en mosaïque ;
+  - les téléchargements deviennent une page de la Bibliothèque.
+- [ ] Dossiers et épingles de playlists, import du JSON de la version web.
 - [ ] Comptes Better Auth (`api.monochrome.st`) et `/api/sync`.
 - [ ] Paroles (LRCLIB, synchronisées), scrobbling (Last.fm, Libre.fm, ListenBrainz, Maloja).
 - [ ] Recommandations (Apple Music, Deezer), explore, sélection éditoriale, playlists communautaires.

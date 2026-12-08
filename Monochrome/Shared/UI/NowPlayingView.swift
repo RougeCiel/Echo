@@ -181,6 +181,7 @@ struct NowPlayingBar: View {
 /// the queue (where the web shows lyrics).
 struct NowPlayingView: View {
     @Environment(PlayerController.self) private var player
+    @State private var library = LibraryStore.shared
     /// Set when presented modally (iOS): shows the dismiss button.
     var onDismiss: (() -> Void)?
     @State private var scrubbing: TimeInterval?
@@ -327,8 +328,10 @@ struct NowPlayingView: View {
                 repeatButton
             }
             HStack(spacing: 16 * Metrics.scale) {
+                likeButton
                 sleepMenu
                 radioButton
+                playlistButton
             }
         }
     }
@@ -352,6 +355,34 @@ struct NowPlayingView: View {
         .buttonStyle(MonoIconButtonStyle(diameter: 40 * Metrics.scale))
         .accessibilityLabel("Répéter")
         .accessibilityValue(player.repeatMode == .off ? "Désactivé" : player.repeatMode == .all ? "Toute la file" : "Ce titre")
+    }
+
+    private var likeButton: some View {
+        let liked = player.current.map(library.isLiked) ?? false
+        return Button {
+            if let track = player.current { library.toggleLike(track) }
+        } label: {
+            Image(systemName: liked ? "heart.fill" : "heart")
+                .font(.system(size: 16 * Metrics.scale, weight: .semibold))
+                .foregroundStyle(liked ? Mono.foreground : Mono.mutedForeground)
+                .contentTransition(.symbolEffect(.replace))
+        }
+        .buttonStyle(MonoIconButtonStyle(diameter: 36 * Metrics.scale))
+        .disabled(player.current == nil)
+        .accessibilityLabel(liked ? "Retirer des titres aimés" : "Ajouter aux titres aimés")
+    }
+
+    private var playlistButton: some View {
+        Button {
+            if let track = player.current { library.addToPlaylist([track]) }
+        } label: {
+            Image(systemName: "text.badge.plus")
+                .font(.system(size: 16 * Metrics.scale, weight: .semibold))
+                .foregroundStyle(Mono.mutedForeground)
+        }
+        .buttonStyle(MonoIconButtonStyle(diameter: 36 * Metrics.scale))
+        .disabled(player.current == nil)
+        .accessibilityLabel("Ajouter à une playlist")
     }
 
     private var radioButton: some View {

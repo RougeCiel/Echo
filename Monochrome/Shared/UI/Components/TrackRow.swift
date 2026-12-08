@@ -70,12 +70,7 @@ struct TrackRow: View {
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(isCurrent ? .isSelected : [])
-        .contextMenu {
-            Button { player.startRadio(from: track) } label: {
-                Label("Lancer la radio", systemImage: "dot.radiowaves.left.and.right")
-            }
-            .disabled(track.artists.isEmpty)
-        }
+        .contextMenu { TrackMenu(track: track) }
         .accessibilityAction(named: "Lancer la radio") { player.startRadio(from: track) }
     }
 
@@ -105,6 +100,27 @@ struct TrackRow: View {
                     }
                 }
         }
+    }
+}
+
+/// A track's actions: like, add to a playlist, play next, radio.
+struct TrackMenu: View {
+    @Environment(PlayerController.self) private var player
+    @State private var library = LibraryStore.shared
+    let track: Track
+
+    var body: some View {
+        let liked = library.isLiked(track)
+        Button { library.toggleLike(track) } label: {
+            Label(liked ? "Retirer des titres aimés" : "Ajouter aux titres aimés", systemImage: liked ? "heart.slash" : "heart")
+        }
+        Button { library.addToPlaylist([track]) } label: {
+            Label("Ajouter à une playlist", systemImage: "text.badge.plus")
+        }
+        Button { player.startRadio(from: track) } label: {
+            Label("Lancer la radio", systemImage: "dot.radiowaves.left.and.right")
+        }
+        .disabled(track.artists.isEmpty)
     }
 }
 

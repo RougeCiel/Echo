@@ -565,6 +565,7 @@ final class PlayerController {
         clipEnd = range?.end
         if let end = clipEnd { duration = end - clipStart }
         playing = (url, track)
+        LibraryStore.shared.update { $0.recordPlay(self.current ?? track) }
         phase = startPaused ? .paused : .playing
         startPaused = false
         openItem(at: 0)
@@ -723,6 +724,7 @@ final class PlayerController {
         clipEnd = nil
         duration = upcoming.track.duration
         if let url = (item.asset as? AVURLAsset)?.url { playing = (url, upcoming.track) }
+        LibraryStore.shared.update { $0.recordPlay(self.current ?? upcoming.track) }
         stall.reset()
         observe(item)
         phase = .playing

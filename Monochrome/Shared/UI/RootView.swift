@@ -43,6 +43,9 @@ struct RootView: View {
         }
         .preferredColorScheme(.dark)
         .tint(Mono.foreground)
+        #if !os(iOS)
+        .playlistPicker()
+        #endif
     }
 }
 
@@ -61,7 +64,7 @@ private struct PhoneRoot: View {
                 .modifier(MiniPlayerInset { showsPlayer = true })
                 .tabItem { Label(AppSection.search.title, systemImage: AppSection.search.symbol) }
                 .tag(AppSection.search)
-            DownloadsView()
+            LibraryView()
                 .modifier(MiniPlayerInset { showsPlayer = true })
                 .tabItem { Label(AppSection.downloads.title, systemImage: AppSection.downloads.symbol) }
                 .tag(AppSection.downloads)
@@ -70,8 +73,11 @@ private struct PhoneRoot: View {
                 .tabItem { Label(AppSection.settings.title, systemImage: AppSection.settings.symbol) }
                 .tag(AppSection.settings)
         }
+        // The picker is presented by whatever is on top: the tabs, or the player.
+        .playlistPicker(active: !showsPlayer)
         .fullScreenCover(isPresented: $showsPlayer) {
             NowPlayingView(onDismiss: { showsPlayer = false })
+                .playlistPicker()
         }
         .onChange(of: player.current == nil) { _, isEmpty in
             if isEmpty { showsPlayer = false }
@@ -131,7 +137,7 @@ private struct MacRoot: View {
             NavigationStack(path: $path) { SearchView(model: search) }
                 .modifier(MiniPlayerInset { section = .nowPlaying })
         case .downloads:
-            DownloadsView()
+            LibraryView()
                 .modifier(MiniPlayerInset { section = .nowPlaying })
         case .nowPlaying:
             NowPlayingView()
@@ -237,7 +243,7 @@ private struct TVRoot: View {
     private func page(_ section: AppSection) -> some View {
         switch section {
         case .search: NavigationStack { SearchView(model: search) }
-        case .downloads: DownloadsView()
+        case .downloads: LibraryView()
         case .nowPlaying: NowPlayingView()
         case .settings: SettingsView()
         }

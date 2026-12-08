@@ -4,6 +4,7 @@ import SwiftUI
 @main
 struct MonochromeApp: App {
     @State private var player: PlayerController
+    @Environment(\.scenePhase) private var scenePhase
 
     init() {
         StreamCache.shared.launchCleanup()
@@ -20,6 +21,9 @@ struct MonochromeApp: App {
                 #if os(macOS)
                 .frame(minWidth: 820, minHeight: 560)
                 #endif
+                .onChange(of: scenePhase) { _, phase in
+                    if phase != .active { LibraryStore.shared.flush() }
+                }
         }
         #if os(macOS)
         .commands {

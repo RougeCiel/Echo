@@ -9,7 +9,6 @@ struct DownloadsView: View {
     @State private var confirmRemoveAll = false
 
     var body: some View {
-        NavigationStack {
             List {
                 if !downloads.jobs.isEmpty {
                     Section {
@@ -21,7 +20,7 @@ struct DownloadsView: View {
                 }
                 Section {
                     if downloads.library.releases.isEmpty {
-                        Text("Ta bibliothèque est vide. Sur la page d'un album, touche Télécharger pour l'écouter sans réseau.")
+                        Text("Aucun album sur l'appareil. Sur la page d'un album, touche Télécharger pour l'écouter sans réseau.")
                             .foregroundStyle(Mono.mutedForeground)
                             .monoRow()
                     }
@@ -58,13 +57,12 @@ struct DownloadsView: View {
             .scrollContentBackground(.hidden)
             #endif
             .background(Mono.background.ignoresSafeArea())
-            .navigationTitle("Bibliothèque")
+            .navigationTitle("Téléchargements")
             .confirmationDialog("Supprimer tous les téléchargements ?", isPresented: $confirmRemoveAll, titleVisibility: .visible) {
                 Button("Tout supprimer", role: .destructive) { downloads.removeAll() }
             } message: {
                 Text("Les albums ne seront plus disponibles sans réseau.")
             }
-        }
     }
 
     private func header(_ text: String) -> some View {

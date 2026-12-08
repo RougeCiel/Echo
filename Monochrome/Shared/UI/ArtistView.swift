@@ -6,6 +6,7 @@ import SwiftUI
 /// popular tracks, then the discography shelves.
 struct ArtistView: View {
     @Environment(PlayerController.self) private var player
+    @State private var library = LibraryStore.shared
     let artistId: String
     @State private var artist: Artist?
     @State private var error: String?
@@ -106,6 +107,13 @@ struct ArtistView: View {
                 }
                 .monoSecondaryButtonStyle()
                 .disabled(player.isStartingRadio)
+                let following = library.library.isFollowing(a.id)
+                Button {
+                    library.update { $0.toggleFollow(FollowedArtist(id: a.id, name: a.name, avatarURL: a.avatarURL)) }
+                } label: {
+                    Label(following ? "Suivi" : "Suivre", systemImage: following ? "checkmark" : "plus")
+                }
+                .monoSecondaryButtonStyle()
             }
             .padding(.top, 8 * Metrics.scale)
         }

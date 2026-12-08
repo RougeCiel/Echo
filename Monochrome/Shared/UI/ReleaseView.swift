@@ -6,6 +6,7 @@ import SwiftUI
 /// then the numbered track list and the label.
 struct ReleaseView: View {
     @Environment(PlayerController.self) private var player
+    @State private var library = LibraryStore.shared
     let releaseId: String
     var preview: Release?
     @State private var release: Release?
@@ -116,16 +117,36 @@ struct ReleaseView: View {
         HStack(spacing: 10 * Metrics.scale) {
             Button {
                 if !tracks.isEmpty { player.play(tracks) }
-            } label: { Label("Lire", systemImage: "play.fill") }
+            } label: { Label("Lire", systemImage: "play.fill").lineLimit(1).fixedSize() }
                 .buttonStyle(MonoPrimaryButtonStyle())
                 .disabled(tracks.isEmpty)
             Button {
                 player.playShuffled(tracks)
-            } label: { Label("Aléatoire", systemImage: "shuffle") }
+            } label: {
+                Label("Aléatoire", systemImage: "shuffle")
+                    .labelStyle(CompactLabelStyle(iconOnly: compact))
+            }
                 .monoSecondaryButtonStyle()
+                .accessibilityLabel("Aléatoire")
                 .disabled(tracks.count < 2)
+            if let r = shown {
+                let saved = library.library.isSaved(release: r.id)
+                Button { library.update { $0.toggleSave(r) } } label: {
+                    Label(saved ? "Dans la bibliothèque" : "Ajouter", systemImage: saved ? "heart.fill" : "heart")
+                        .labelStyle(.iconOnly)
+                }
+                .monoSecondaryButtonStyle()
+                .accessibilityLabel(saved ? "Retirer de la bibliothèque" : "Ajouter à la bibliothèque")
+            }
             if let release {
                 DownloadButton(release: release, iconOnly: compact)
+                Menu {
+                    Button { library.addToPlaylist(release.tracks) } label: {
+                        Label("Ajouter à une playlist", systemImage: "text.badge.plus")
+                    }
+                } label: { Image(systemName: "ellipsis").frame(minWidth: 20 * Metrics.scale, minHeight: 22 * Metrics.scale) }
+                .monoSecondaryButtonStyle()
+                .accessibilityLabel("Plus")
             }
         }
     }
@@ -205,5 +226,13 @@ struct ArtistLinks: View {
             }
         }
         .lineLimit(1)
+    }
+}
+
+/// Icon only on a phone's narrow header, icon and title elsewhere.
+private struct CompactLabelStyle: LabelStyle {
+    let iconOnly: Bool
+    func makeBody(configuration: Configuration) -> some View {
+        if iconOnly { Label(configuration).labelStyle(.iconOnly) } else { Label(configuration).lineLimit(1) }
     }
 }

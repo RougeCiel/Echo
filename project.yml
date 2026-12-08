@@ -3,6 +3,8 @@
 name: Monochrome
 options:
   bundleIdPrefix: com.monochrome
+  # French UI: system controls (Modifier, Annuler…) follow it.
+  developmentLanguage: fr
   deploymentTarget:
     iOS: "17.0"
     tvOS: "17.0"
