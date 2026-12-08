@@ -3,6 +3,9 @@ import Foundation
 import MediaPlayer
 import MonochromeKit
 import Observation
+#if os(iOS) || os(tvOS)
+import UIKit
+#endif
 
 /// The queue and the audio: resolves each track's torrent, streams its file
 /// through PopcornTorrent and plays it with AVPlayer. Main thread only.
@@ -63,6 +66,13 @@ final class PlayerController {
     @ObservationIgnored private var statusObservation: NSKeyValueObservation?
     /// The torrent picked per release, so the rest of the album stays on it.
     @ObservationIgnored private var chosenTorrent: [String: TorrentCandidate] = [:]
+    /// Paused by an audio interruption (a call): resumed when it ends, if the system says so.
+    @ObservationIgnored private var pausedByInterruption = false
+    #if os(iOS) || os(tvOS)
+    /// Held while a track loads: in the background, between two tracks no audio
+    /// plays and the system would suspend the app before the torrent is ready.
+    @ObservationIgnored private var loadingTask: UIBackgroundTaskIdentifier = .invalid
+    #endif
 
     init(resolver: SourceResolver = .shared) {
         self.resolver = resolver
@@ -72,6 +82,7 @@ final class PlayerController {
             MainActor.assumeIsolated { self?.tick(time) }
         }
         configureAudioSession()
+        observeAudioSession()
         configureRemoteCommands()
     }
 
@@ -124,6 +135,7 @@ final class PlayerController {
         duration = 0
         sourceName = nil
         updateNowPlaying()
+        endLoadingTask()
     }
 
     // MARK: Loading
@@ -137,6 +149,8 @@ final class PlayerController {
         sourceName = nil
         streamStatus = .init()
         phase = .findingSources
+        pausedByInterruption = false
+        beginLoadingTask()
         updateNowPlaying()
         let track = queue[i]
         loadTask = Task { [weak self] in await self?.stream(track, at: i) }
@@ -189,6 +203,7 @@ final class PlayerController {
             guard index == i else { return }
             unavailable.insert(track.id)
             phase = .failed(error.localizedDescription)
+            if !hasNext { endLoadingTask() }
             // Skip to the next track after a moment, like a dead link in a playlist.
             try? await Task.sleep(nanoseconds: 1_500_000_000)
             if !Task.isCancelled, index == i, hasNext { next() }
@@ -244,6 +259,7 @@ final class PlayerController {
         player.play()
         phase = .playing
         updateNowPlaying()
+        endLoadingTask()
     }
 
     private func tick(_ time: CMTime) {
@@ -257,6 +273,63 @@ final class PlayerController {
         #if os(iOS) || os(tvOS)
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .default, policy: .longFormAudio)
         try? AVAudioSession.sharedInstance().setActive(true)
+        #endif
+    }
+
+    private func beginLoadingTask() {
+        #if os(iOS) || os(tvOS)
+        guard loadingTask == .invalid else { return }
+        loadingTask = UIApplication.shared.beginBackgroundTask(withName: "Monochrome.loadTrack") { [weak self] in
+            MainActor.assumeIsolated { self?.endLoadingTask() }
+        }
+        #endif
+    }
+
+    private func endLoadingTask() {
+        #if os(iOS) || os(tvOS)
+        guard loadingTask != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(loadingTask)
+        loadingTask = .invalid
+        #endif
+    }
+
+    /// Calls and other interruptions pause, and resume when the system allows;
+    /// headphones unplugged pause.
+    private func observeAudioSession() {
+        #if os(iOS) || os(tvOS)
+        let center = NotificationCenter.default
+        center.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { [weak self] note in
+            let info = note.userInfo ?? [:]
+            let type = (info[AVAudioSessionInterruptionTypeKey] as? UInt).flatMap(AVAudioSession.InterruptionType.init)
+            let options = AVAudioSession.InterruptionOptions(rawValue: info[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0)
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                switch type {
+                case .began:
+                    if self.phase == .playing {
+                        self.player.pause()
+                        self.phase = .paused
+                        self.pausedByInterruption = true
+                        self.updateNowPlaying()
+                    }
+                case .ended:
+                    if self.pausedByInterruption, options.contains(.shouldResume) {
+                        try? AVAudioSession.sharedInstance().setActive(true)
+                        self.togglePlayPause()
+                    }
+                    self.pausedByInterruption = false
+                default:
+                    break
+                }
+            }
+        }
+        center.addObserver(forName: AVAudioSession.routeChangeNotification, object: nil, queue: .main) { [weak self] note in
+            let reason = (note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt).flatMap(AVAudioSession.RouteChangeReason.init)
+            guard reason == .oldDeviceUnavailable else { return }
+            MainActor.assumeIsolated {
+                if self?.phase == .playing { self?.togglePlayPause() }
+            }
+        }
         #endif
     }
 

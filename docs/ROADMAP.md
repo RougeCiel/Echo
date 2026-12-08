@@ -27,7 +27,7 @@ Décisions prises :
 - [x] **Préchargement de la piste suivante** : `prefetchFileAtIndex:`, à basse priorité derrière la fenêtre, dans le vrai fichier et non dans le part file. L'app précharge la piste suivante d'un même album.
 - [x] **Métadonnée dans les données de reprise** (`save_info_dict`) : un magnet déjà joué redémarre sans DHT.
 - [x] `applyPriorities` ne remet plus à zéro les autres fichiers du torrent.
-- [x] 3 tests hors ligne : changement de fichier, préchargement, métadonnée dans la reprise. 51 tests au total, 0 échec.
+- [x] 3 tests hors ligne : changement de fichier, préchargement, métadonnée dans la reprise. 52 tests au total, 0 échec.
 - [x] **Plusieurs torrents actifs par session** : la piste suivante d'un autre album démarre sur un deuxième streamer préparé à l'avance, bridé à 512 Kio/s (`downloadRateLimit`) tant que le fichier en cours n'est pas complet, puis promu quand le titre arrive. Testé sur deux torrents en parallèle, un serveur chacun.
 - [ ] **Profil « audio »** : seuils de démarrage adaptés aux fichiers de 5 à 100 Mo, plus `moov` des M4A en fin de fichier pour le préchargement.
 - [x] **Cache persistant** :
@@ -38,7 +38,12 @@ Décisions prises :
   - réglages : taille utilisée, quota, vider.
   Politique de partage : aucun seeding en dehors de la lecture.
 - [ ] Partage pendant la lecture : limite d'envoi et coupure sur réseau mobile.
-- [ ] **Session active en arrière-plan sur iOS pendant la lecture** (pause seulement à l'arrêt).
+- [x] **Arrière-plan iOS** :
+  - les flux tournent tant que l'audio joue (iOS ne suspend pas l'app) ;
+  - un détecteur de suspension dans le moteur rouvre le réseau au réveil après une pause, par exemple pour une reprise depuis l'écran verrouillé ;
+  - une tâche d'arrière-plan couvre le chargement entre deux titres ;
+  - les interruptions (appels) et le débranchement du casque mettent en pause.
+- [ ] Vérifier l'arrière-plan sur un vrai iPhone : écran verrouillé, enchaînement de titres d'albums différents, reprise après 5 min de pause.
 - [ ] Lecture des pistes découpées par CUE (plage de temps dans une image FLAC).
 - [ ] Remettre `project.yml` sur l'URL GitHub une fois la branche fusionnée et poussée.
 
