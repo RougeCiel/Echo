@@ -72,7 +72,7 @@ Décisions prises :
 - [ ] VLCKit (optionnel) pour l'Ogg/Opus.
 
 ## Phase 5 — Hors ligne
-- [x] **Albums téléchargés** (onglet Téléchargements, bouton sur la page d'un album) :
+- [x] **Albums téléchargés** (onglet Bibliothèque, bouton sur la page d'un album) :
   - un album à la fois, par un `PTTorrentStreamer` (le `PTTorrentDownloadManager` ne prend qu'un fichier vidéo par torrent) : le premier titre « streamé », les autres préchargés (`DownloadPlan`), images et feuilles CUE comprises ;
   - dans le dossier du cache (ce qui a déjà été écouté resservira), puis chaque fichier complet est lié en dur dans Application Support/Monochrome/Downloads/<info-hash>/ : il reste quand le cache libère le torrent, sans seconde copie ;
   - lecture hors ligne depuis les fichiers (plages des images CUE comprises), enchaînement sans blanc entre titres téléchargés ;

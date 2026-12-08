@@ -8,7 +8,7 @@ enum AppSection: Hashable, CaseIterable {
     var title: String {
         switch self {
         case .search: return "Rechercher"
-        case .downloads: return "Téléchargements"
+        case .downloads: return "Bibliothèque"
         case .nowPlaying: return "À l'écoute"
         case .settings: return "Réglages"
         }
@@ -17,7 +17,7 @@ enum AppSection: Hashable, CaseIterable {
     var symbol: String {
         switch self {
         case .search: return "magnifyingglass"
-        case .downloads: return "arrow.down.circle"
+        case .downloads: return "books.vertical"
         case .nowPlaying: return "play.circle"
         case .settings: return "gearshape"
         }

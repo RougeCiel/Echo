@@ -21,7 +21,7 @@ struct DownloadsView: View {
                 }
                 Section {
                     if downloads.library.releases.isEmpty {
-                        Text("Rien pour l'instant. Sur la page d'un album, touchez Télécharger pour l'écouter sans réseau.")
+                        Text("Ta bibliothèque est vide. Sur la page d'un album, touche Télécharger pour l'écouter sans réseau.")
                             .foregroundStyle(Mono.mutedForeground)
                             .monoRow()
                     }
@@ -58,7 +58,7 @@ struct DownloadsView: View {
             .scrollContentBackground(.hidden)
             #endif
             .background(Mono.background.ignoresSafeArea())
-            .navigationTitle("Téléchargements")
+            .navigationTitle("Bibliothèque")
             .confirmationDialog("Supprimer tous les téléchargements ?", isPresented: $confirmRemoveAll, titleVisibility: .visible) {
                 Button("Tout supprimer", role: .destructive) { downloads.removeAll() }
             } message: {
