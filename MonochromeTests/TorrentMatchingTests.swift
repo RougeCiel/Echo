@@ -96,6 +96,26 @@ final class ReleaseMatchingTests: XCTestCase {
         XCTAssertFalse(TextNormalizer.artistPartHasOtherName("justice", rawName: "Justice & Simian - We Are Your Friends [FLAC]"))
     }
 
+    func testSoundtrackAttributionIsEditionNoise() {
+        let single = "Flower In A Hurricane (feat. Tame Impala, SZA, King Gizzard & the Lizard Wizard) [From GTAVI: Original Score]"
+        XCTAssertEqual(TextNormalizer.songKey(title: single, artist: "Justice"),
+                       TextNormalizer.songKey(title: "Flower In A Hurricane", artist: "Justice"))
+        XCTAssertEqual(TextNormalizer.strippingEditionNoise("Theme (From \"Jaws\")"), "Theme")
+        // A title that only starts with "From" is kept.
+        XCTAssertEqual(TextNormalizer.strippingEditionNoise("(From) Here"), "(From) Here")
+    }
+
+    func testSoundtrackCreditedToTheGameFindsTheVariousArtistsTorrent() {
+        let album = Release(id: "1", title: "Grand Theft Auto VI: The Album",
+                            artists: [ArtistRef(id: "g", name: "Grand Theft Auto VI")],
+                            releaseDate: Date(timeIntervalSince1970: 1_780_000_000))
+        let ranked = ReleaseMatching.rank([
+            TorrentCandidate(name: "Various Artists - Grand Theft Auto VI_ The Album (2026) [FLAC 24-44]",
+                             infoHash: String(repeating: "A", count: 40), size: 900_000_000, seeders: 50, leechers: 0, provider: "t"),
+        ], for: album)
+        XCTAssertEqual(ranked.count, 1)
+    }
+
     func testMagnetCarriesHashNameAndTrackers() {
         let m = MagnetLink.make(infoHash: "805f621e868a4faf9856ccf7860a176aa0ec17b3", name: "Daft Punk - Discovery [FLAC]")
         XCTAssertTrue(m.hasPrefix("magnet:?xt=urn:btih:805F621E868A4FAF9856CCF7860A176AA0EC17B3&dn=Daft%20Punk"))

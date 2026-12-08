@@ -248,8 +248,10 @@ public enum TextNormalizer {
         if let colon = t.firstIndex(of: ":") {
             let prefix = normalize(String(t[..<colon]))
             let credited = artists.map(normalize)
-            if !prefix.isEmpty, prefix.split(separator: " ").count <= 3,
-               credited.contains(where: { $0 == prefix || $0.hasSuffix(" " + prefix) }) {
+            // The whole credit at any length ("Grand Theft Auto VI: The Album" by Grand Theft
+            // Auto VI), a composer's surname up to three words.
+            if !prefix.isEmpty, credited.contains(prefix)
+                || (prefix.split(separator: " ").count <= 3 && credited.contains(where: { $0.hasSuffix(" " + prefix) })) {
                 t = String(t[t.index(after: colon)...])
             }
         }
@@ -270,12 +272,14 @@ public enum TextNormalizer {
         return "\(normalize(artist ?? ""))|\(t)"
     }
 
-    /// Drops "(Deluxe Edition)", "[Remastered 2011]", "(feat. X)", "- Single"… for matching.
+    /// Drops "(Deluxe Edition)", "[Remastered 2011]", "(feat. X)", "- Single", "[From X]"… for matching.
     public static func strippingEditionNoise(_ s: String) -> String {
         var t = s
         let patterns = [
             #"\s*[\(\[][^\)\]]*(deluxe|edition|remaster|expanded|anniversary|bonus|version|feat\.?|featuring|with )[^\)\]]*[\)\]]"#,
             #"\s+-\s+(single|ep)$"#,
+            // Soundtrack attribution: "[From GTAVI: Original Score]", "(From \"Jaws\")".
+            #"\s*[\(\[]\s*from\s+[^\)\]]+[\)\]]"#,
         ]
         for p in patterns {
             t = t.replacingOccurrences(of: p, with: "", options: [.regularExpression, .caseInsensitive])

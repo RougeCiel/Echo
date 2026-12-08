@@ -226,7 +226,8 @@ struct NowPlayingView: View {
                     Image(systemName: "chevron.down").font(.system(size: 17, weight: .semibold))
                         .foregroundStyle(Mono.foreground)
                         .frame(width: 44, height: 44)
-                        .glassSurface(Circle(), interactive: true)
+                        .glassSurface(Circle())
+                        .contentShape(Circle())
                 }
                 .buttonStyle(.plain)
                 .padding(.leading, 16)
@@ -326,7 +327,6 @@ struct NowPlayingView: View {
                 repeatButton
             }
             HStack(spacing: 16 * Metrics.scale) {
-                speedMenu
                 sleepMenu
                 radioButton
             }
@@ -367,19 +367,6 @@ struct NowPlayingView: View {
         .accessibilityLabel("Lancer la radio de ce titre")
     }
 
-    private var speedMenu: some View {
-        Menu {
-            Picker("Vitesse", selection: Bindable(player).rate) {
-                ForEach(PlayerController.rateChoices, id: \.self) { Text(Self.rateLabel($0)).tag($0) }
-            }
-        } label: {
-            Label(Self.rateLabel(player.rate), systemImage: "gauge.with.dots.needle.67percent")
-                .font(MonoFont.caption)
-                .foregroundStyle(player.rate == 1 ? Mono.mutedForeground : Mono.foreground)
-        }
-        .accessibilityLabel("Vitesse de lecture")
-    }
-
     private var sleepMenu: some View {
         Menu {
             ForEach(PlayerController.sleepChoices, id: \.self) { minutes in
@@ -403,10 +390,6 @@ struct NowPlayingView: View {
             .foregroundStyle(player.sleepTimerActive ? Mono.foreground : Mono.mutedForeground)
         }
         .accessibilityLabel("Minuteur de sommeil")
-    }
-
-    static func rateLabel(_ rate: Float) -> String {
-        rate == 1 ? "1×" : String(format: "%g×", rate).replacingOccurrences(of: ".", with: ",")
     }
 
     private var transportButtons: some View {

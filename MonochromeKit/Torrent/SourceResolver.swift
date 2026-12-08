@@ -71,8 +71,17 @@ public actor SourceResolver {
         let ownTrack = own.tracks.first { $0.id == track.id } ?? track
         let ownBest = await candidates(for: own).map(\.candidate.seeders).max() ?? 0
         if ownBest >= Self.weakSeeders { return (own, ownTrack) }
-        let ids = ((try? await catalog.releaseIds(containing: track)) ?? []).filter { $0 != own.id }.prefix(5)
-        guard !ids.isEmpty else { return (own, ownTrack) }
+        guard let pick = await alternatives(for: track, excluding: [own.id]).first,
+              pick.seeders > ownBest else { return (own, ownTrack) }
+        return (pick.release, pick.track)
+    }
+
+    /// Other releases of the artist holding the same song, with a torrent, most seeded
+    /// first (catalog order breaks ties): tried when the track's own release has none
+    /// healthy, or none of its torrents holds the song.
+    public func alternatives(for track: Track, excluding: Set<String>) async -> [(release: Release, track: Track, seeders: Int)] {
+        let ids = ((try? await catalog.releaseIds(containing: track)) ?? []).filter { !excluding.contains($0) }.prefix(8)
+        guard !ids.isEmpty else { return [] }
         let key = TextNormalizer.songKey(title: track.title, artist: track.artists.first?.name)
         let artistName = track.artists.first?.name
         let catalog = self.catalog
@@ -88,13 +97,12 @@ public actor SourceResolver {
                 }
             }
             var out: [(Int, Release, Track, Int)] = []
-            for await r in group { if let r { out.append(r) } }
+            for await r in group { if let r, r.3 > 0 { out.append(r) } }
             return out
         }
-        // The most seeded; catalog order breaks ties.
-        guard let pick = found.filter({ $0.3 > ownBest }).max(by: { ($0.3, -$0.0) < ($1.3, -$1.0) }) else { return (own, ownTrack) }
-        releases[pick.1.id] = pick.1
-        return (pick.1, pick.2)
+        let sorted = found.sorted { ($0.3, -$0.0) > ($1.3, -$1.0) }
+        for r in sorted { releases[r.1.id] = r.1 }
+        return sorted.map { (release: $0.1, track: $0.2, seeders: $0.3) }
     }
 
     /// Ranked torrents for a release; empty when nothing usable was found.

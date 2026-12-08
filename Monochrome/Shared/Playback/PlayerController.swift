@@ -79,17 +79,6 @@ final class PlayerController {
     private(set) var isStartingRadio = false
     /// The queue is in shuffled order; `originalQueue` keeps the order to go back to.
     private(set) var isShuffled = false
-    /// Playback speed, pitch kept (0.5 to 2).
-    var rate: Float = {
-        let saved = UserDefaults.standard.float(forKey: "playback.rate")
-        return saved > 0 ? saved : 1
-    }() {
-        didSet {
-            UserDefaults.standard.set(rate, forKey: "playback.rate")
-            applyRate()
-        }
-    }
-    static let rateChoices: [Float] = [0.5, 0.75, 1, 1.25, 1.5, 2]
     /// Sleep timer: playback pauses at this time…
     private(set) var sleepDeadline: Date?
     /// …or at the end of the current track.
@@ -171,7 +160,7 @@ final class PlayerController {
         self.resolver = resolver
         self.catalog = catalog
         attach(player)
-        player.defaultRate = rate
+        UserDefaults.standard.removeObject(forKey: "playback.rate")
         configureAudioSession()
         observeAudioSession()
         configureRemoteCommands()
@@ -436,45 +425,24 @@ final class PlayerController {
         do {
             let (release, listed) = try await resolver.playableRelease(for: track)
             try Task.checkCancellation()
-            var candidates = await resolver.candidates(for: release).map(\.candidate)
-            if let chosen = chosenTorrent[release.id] {
-                candidates.removeAll { $0.infoHash == chosen.infoHash }
-                candidates.insert(chosen, at: 0)
+            var lastError: Error
+            do {
+                try await play(track, at: i, from: release, listed: listed)
+                return
+            } catch is CancellationError {
+                return
+            } catch {
+                lastError = error
             }
-            try Task.checkCancellation()
-            guard !candidates.isEmpty else { throw SourceError.noTorrent(release.title) }
-
-            let wanted = TrackFileMatcher.Wanted(listed)
-            let matcher = TrackFileMatcher(wanted: wanted, discCount: release.discCount ?? 1)
-            var lastError: Error = SourceError.noTorrent(release.title)
-            for candidate in candidates.prefix(6) {
+            // None of its torrents plays the song (a pack without it, dead ones): the other
+            // releases holding it (a single's album, a soundtrack).
+            for alt in await resolver.alternatives(for: track, excluding: Set([release.id] + [track.releaseId].compactMap { $0 })).prefix(3) {
                 try Task.checkCancellation()
-                phase = .connecting(peers: 0)
-                sourceName = candidate.name
                 do {
-                    let url = try await session.start(magnet: candidate.magnet, infoHash: candidate.infoHash, matcher: matcher) { [weak self] status in
-                        self?.streamStatus = status
-                        guard let self, self.phase.isLoading else { return }
-                        self.phase = status.hasMetadata ? .buffering(Double(status.bufferingProgress)) : .connecting(peers: status.peers)
-                    }
-                    try Task.checkCancellation()
-                    chosenTorrent[release.id] = candidate
-                    currentSource = (release, candidate)
-                    let range = await clipRange(for: track, matcher: matcher, release: release)
-                    try Task.checkCancellation()
-                    // A file already complete on disk (the cache, a prefetch) plays from it:
-                    // AVPlayer sees its end, which a stream from the local server does not
-                    // always post (watchEnd), so the next track follows without a gap.
-                    let local = range == nil ? session.localFileURL(for: matcher, infoHash: candidate.infoHash) : nil
-                    startPlayback(local ?? url, track: track, range: range)
-                    prefetchNext(after: i, release: release)
+                    try await play(track, at: i, from: alt.release, listed: alt.track)
                     return
                 } catch is CancellationError {
                     return
-                } catch TorrentStreamSession.StreamError.notInTorrent {
-                    await resolver.discard(candidate.infoHash, for: release.id)
-                    if chosenTorrent[release.id]?.infoHash == candidate.infoHash { chosenTorrent[release.id] = nil }
-                    lastError = TorrentStreamSession.StreamError.notInTorrent
                 } catch {
                     lastError = error
                 }
@@ -491,6 +459,55 @@ final class PlayerController {
             try? await Task.sleep(nanoseconds: 1_500_000_000)
             if !Task.isCancelled, index == i, hasNext { next() }
         }
+    }
+
+    /// Plays `track` from one of `release`'s torrents (`listed`: the track as the release
+    /// lists it); throws when none of them plays it.
+    private func play(_ track: Track, at i: Int, from release: Release, listed: Track) async throws {
+        var candidates = await resolver.candidates(for: release).map(\.candidate)
+        if let chosen = chosenTorrent[release.id] {
+            candidates.removeAll { $0.infoHash == chosen.infoHash }
+            candidates.insert(chosen, at: 0)
+        }
+        try Task.checkCancellation()
+        guard !candidates.isEmpty else { throw SourceError.noTorrent(release.title) }
+
+        let wanted = TrackFileMatcher.Wanted(listed)
+        let matcher = TrackFileMatcher(wanted: wanted, discCount: release.discCount ?? 1)
+        var lastError: Error = SourceError.noTorrent(release.title)
+        for candidate in candidates.prefix(6) {
+            try Task.checkCancellation()
+            phase = .connecting(peers: 0)
+            sourceName = candidate.name
+            do {
+                let url = try await session.start(magnet: candidate.magnet, infoHash: candidate.infoHash, matcher: matcher) { [weak self] status in
+                    self?.streamStatus = status
+                    guard let self, self.phase.isLoading else { return }
+                    self.phase = status.hasMetadata ? .buffering(Double(status.bufferingProgress)) : .connecting(peers: status.peers)
+                }
+                try Task.checkCancellation()
+                chosenTorrent[release.id] = candidate
+                currentSource = (release, candidate)
+                let range = await clipRange(for: track, matcher: matcher, release: release)
+                try Task.checkCancellation()
+                // A file already complete on disk (the cache, a prefetch) plays from it:
+                // AVPlayer sees its end, which a stream from the local server does not
+                // always post (watchEnd), so the next track follows without a gap.
+                let local = range == nil ? session.localFileURL(for: matcher, infoHash: candidate.infoHash) : nil
+                startPlayback(local ?? url, track: track, range: range)
+                prefetchNext(after: i, release: release)
+                return
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch TorrentStreamSession.StreamError.notInTorrent {
+                await resolver.discard(candidate.infoHash, for: release.id)
+                if chosenTorrent[release.id]?.infoHash == candidate.infoHash { chosenTorrent[release.id] = nil }
+                lastError = TorrentStreamSession.StreamError.notInTorrent
+            } catch {
+                lastError = error
+            }
+        }
+        throw lastError
     }
 
     /// Prepares the next track while this one plays: its file prefetched when
@@ -632,7 +649,7 @@ final class PlayerController {
         let url = alreadyHandled ? nil : upcoming.offlineURL
             ?? upcoming.torrent.flatMap { session.localFileURL(for: $0.matcher, infoHash: $0.candidate.infoHash) }
         // In seconds of real time: the fade runs on the wall clock.
-        let remaining = duration > 0 ? max(0, duration - elapsed) / Double(max(rate, 0.1)) : nil
+        let remaining = duration > 0 ? max(0, duration - elapsed) : nil
         switch TransitionPolicy.plan(crossfade: crossfade, remaining: remaining, duration: duration,
                                      nextReady: url != nil, alreadyHandled: alreadyHandled) {
         case .wait:
@@ -651,7 +668,6 @@ final class PlayerController {
     private func startCrossfade(to upcoming: Upcoming, url: URL, over seconds: TimeInterval) {
         let incoming = AVQueuePlayer()
         let item = makeItem(url)
-        incoming.defaultRate = rate
         incoming.volume = 0
         incoming.insert(item, after: nil)
         incoming.play()
@@ -778,17 +794,8 @@ final class PlayerController {
     /// An item for `url`, pitch kept when the speed changes, through the equalizer.
     private func makeItem(_ url: URL) -> AVPlayerItem {
         let item = AVPlayerItem(url: url)
-        item.audioTimePitchAlgorithm = .spectral
         EqualizerTap.attach(to: item, url: url, box: EqualizerStore.shared.box)
         return item
-    }
-
-    private func applyRate() {
-        for p in [player, fadingOut].compactMap({ $0 }) {
-            p.defaultRate = rate
-            if p.rate > 0 { p.rate = rate }
-        }
-        updateNowPlaying()
     }
 
     /// Prepares the next track again after repeat, shuffle or the sleep timer
@@ -946,8 +953,8 @@ final class PlayerController {
             MPMediaItemPropertyAlbumTitle: track.releaseTitle ?? "",
             MPMediaItemPropertyPlaybackDuration: duration,
             MPNowPlayingInfoPropertyElapsedPlaybackTime: elapsed,
-            MPNowPlayingInfoPropertyPlaybackRate: phase == .playing ? Double(rate) : 0.0,
-            MPNowPlayingInfoPropertyDefaultPlaybackRate: Double(rate),
+            MPNowPlayingInfoPropertyPlaybackRate: phase == .playing ? 1.0 : 0.0,
+            MPNowPlayingInfoPropertyDefaultPlaybackRate: 1.0,
         ]
         ArtworkLoader.shared.nowPlayingArtwork(for: track.artworkURL) { artwork in
             guard self.current?.id == track.id, let artwork else { return }
