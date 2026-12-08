@@ -149,7 +149,7 @@ struct SettingsView: View {
                     HStack(spacing: 14 * Metrics.scale) {
                         MonochromeLogo(size: 28 * Metrics.scale)
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(verbatim: "Monochrome").font(MonoFont.body.weight(.semibold))
+                            Text(verbatim: "Echo").font(MonoFont.body.weight(.semibold))
                             Text("Version \(version)")
                                 .font(MonoFont.secondary)
                                 .foregroundStyle(Mono.mutedForeground)

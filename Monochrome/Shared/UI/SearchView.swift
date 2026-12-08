@@ -56,7 +56,7 @@ struct SearchView: View {
         VStack(spacing: 18 * Metrics.scale) {
             MonochromeLogo(size: 56 * Metrics.scale)
                 .padding(.bottom, 8)
-            Text("Bienvenue sur Monochrome")
+            Text("Bienvenue sur Echo")
                 .font(MonoFont.pageTitle)
                 .foregroundStyle(Mono.foreground)
                 .multilineTextAlignment(.center)

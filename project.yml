@@ -52,13 +52,13 @@ targets:
     info:
       path: Monochrome/iOS/Info.plist
       properties:
-        CFBundleDisplayName: Monochrome
+        CFBundleDisplayName: Echo
         UILaunchScreen: {}
         UIBackgroundModes: [audio]
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true
-        NSLocalNetworkUsageDescription: Monochrome lit la musique depuis un serveur local sur cet appareil et peut interroger votre serveur Jackett ou Prowlarr.
+        NSLocalNetworkUsageDescription: Echo lit la musique depuis un serveur local sur cet appareil et peut interroger votre serveur Jackett ou Prowlarr.
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.monochrome.ios
@@ -77,7 +77,8 @@ targets:
     info:
       path: Monochrome/macOS/Info.plist
       properties:
-        CFBundleDisplayName: Monochrome
+        CFBundleDisplayName: Echo
+        CFBundleName: Echo
         LSApplicationCategoryType: public.app-category.music
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true
@@ -98,7 +99,7 @@ targets:
     info:
       path: Monochrome/tvOS/Info.plist
       properties:
-        CFBundleDisplayName: Monochrome
+        CFBundleDisplayName: Echo
         UILaunchScreen: {}
         UIBackgroundModes: [audio]
         NSAppTransportSecurity:

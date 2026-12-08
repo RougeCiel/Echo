@@ -116,12 +116,12 @@ struct MonochromeWordmark: View {
     var body: some View {
         HStack(spacing: 8 * Metrics.scale) {
             MonochromeLogo(size: 15 * Metrics.scale)
-            Text(verbatim: "Monochrome")
+            Text(verbatim: "Echo")
                 .font(.system(size: 17 * Metrics.scale, weight: .semibold))
                 .foregroundStyle(Mono.foreground)
         }
         .accessibilityElement(children: .combine)
-        .accessibilityLabel(Text(verbatim: "Monochrome"))
+        .accessibilityLabel(Text(verbatim: "Echo"))
     }
 }
 
