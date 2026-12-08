@@ -43,6 +43,14 @@ struct SettingsView: View {
                     .monoRow()
                     Toggle("Sans perte uniquement", isOn: $quality.losslessOnly)
                         .monoRow()
+                    NavigationLink {
+                        SourcesView()
+                    } label: {
+                        LabeledContent("Sources") {
+                            Text(SourceSettings.shared.provider != nil ? "4 + Torznab" : "4 intégrées").foregroundStyle(Mono.mutedForeground)
+                        }
+                    }
+                    .monoRow()
                 } header: {
                     sectionTitle("Qualité audio")
                 } footer: {

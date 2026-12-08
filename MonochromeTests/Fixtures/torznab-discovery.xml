@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom" xmlns:torznab="http://torznab.com/schemas/2015/feed">
+  <channel>
+    <title>Jackett</title>
+    <item>
+      <title>Daft Punk - Discovery (2001) [FLAC]</title>
+      <guid>https://tracker.example/details/1</guid>
+      <link>https://jackett.local/dl/1.torrent</link>
+      <size>412000000</size>
+      <torznab:attr name="category" value="3040" />
+      <torznab:attr name="seeders" value="42" />
+      <torznab:attr name="peers" value="45" />
+      <torznab:attr name="infohash" value="cb40ee0a2fb0867684aec8b51178faa5e15e01f8" />
+      <torznab:attr name="files" value="16" />
+    </item>
+    <item>
+      <title>Daft Punk - Discovery [MP3 320]</title>
+      <guid>magnet:?xt=urn:btih:AB40EE0A2FB0867684AEC8B51178FAA5E15E01F8&amp;dn=x</guid>
+      <size>150000000</size>
+      <torznab:attr name="seeders" value="7" />
+    </item>
+    <item>
+      <title>Only a torrent file, no hash</title>
+      <link>https://jackett.local/dl/3.torrent</link>
+      <torznab:attr name="seeders" value="3" />
+    </item>
+  </channel>
+</rss>

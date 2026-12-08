@@ -72,9 +72,6 @@ public enum Autoplay {
     }
 
     static func key(_ track: Track) -> String {
-        let title = TextNormalizer.normalize(TextNormalizer.strippingEditionNoise(track.title))
-            .replacingOccurrences(of: #"\b(radio edit|original mix|remaster(ed)?( \d{4})?)\b"#, with: "", options: .regularExpression)
-            .trimmingCharacters(in: .whitespaces)
-        return "\(TextNormalizer.normalize(track.artists.first?.name ?? ""))|\(title)"
+        TextNormalizer.songKey(title: track.title, artist: track.artists.first?.name)
     }
 }

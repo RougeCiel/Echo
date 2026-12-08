@@ -8,10 +8,14 @@ public protocol MusicCatalog: Sendable {
     func artist(id: String) async throws -> Artist
     /// Tracks of the artist and of similar artists, in a new order on each call.
     func radio(artistId: String) async throws -> [Track]
+    /// Ids of the artist's releases holding the same song as `track` (the
+    /// album of a single, a best-of…), its own release included.
+    func releaseIds(containing track: Track) async throws -> [String]
 }
 
 public extension MusicCatalog {
     func radio(artistId: String) async throws -> [Track] { [] }
+    func releaseIds(containing track: Track) async throws -> [String] { [] }
 }
 
 extension CatalogClient: MusicCatalog {}
@@ -85,6 +89,20 @@ public actor DeezerCatalog: MusicCatalog {
         // Most listened to first: they are the likeliest to be found in a torrent.
         let page: Page<DTrack> = try await get("artist/\(artistId)/radio", ["limit": "50"], cached: false)
         return page.data.sorted { ($0.rank ?? 0) > ($1.rank ?? 0) }.map { $0.track() }
+    }
+
+    public func releaseIds(containing track: Track) async throws -> [String] {
+        guard let artist = track.artists.first else { return [] }
+        let title = TextNormalizer.strippingEditionNoise(track.title).replacingOccurrences(of: "\"", with: "")
+        let page: Page<DTrack> = try await get("search/track", ["q": "artist:\"\(artist.name)\" track:\"\(title)\"", "limit": "50"])
+        let key = TextNormalizer.songKey(title: track.title, artist: artist.name)
+        var seen = Set<String>()
+        return page.data.compactMap { t -> String? in
+            guard t.artist.map({ String($0.id) }) == artist.id || t.artist?.name.map(TextNormalizer.normalize) == TextNormalizer.normalize(artist.name),
+                  TextNormalizer.songKey(title: t.title ?? "", artist: artist.name) == key,
+                  let id = t.album.map({ String($0.id) }), seen.insert(id).inserted else { return nil }
+            return id
+        }
     }
 
     /// Deezer lists the same release several times (explicit and clean,

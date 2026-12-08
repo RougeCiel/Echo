@@ -18,7 +18,10 @@ public enum SourceError: Error, LocalizedError, Sendable {
 public actor SourceResolver {
     public static let shared = SourceResolver()
 
-    private let providers: [MusicTorrentProvider]
+    private let builtInProviders: [MusicTorrentProvider]
+    /// The user's own sources (`TorznabProvider`), searched with the built-in ones.
+    private var extraProviders: [MusicTorrentProvider] = []
+    private var providers: [MusicTorrentProvider] { builtInProviders + extraProviders }
     private let catalog: any MusicCatalog
     private var rankings: [String: [ReleaseMatching.Ranked]] = [:]
     private var releases: [String: Release] = [:]
@@ -26,14 +29,19 @@ public actor SourceResolver {
     public let providerDeadline: TimeInterval
 
     /// Every built-in provider, searched concurrently.
-    public static let defaultProviders: [MusicTorrentProvider] = [ApibayProvider(), KnabenProvider(), TorrentsCSVProvider()]
+    public static let defaultProviders: [MusicTorrentProvider] = [ApibayProvider(), KnabenProvider(), TorrentsCSVProvider(), BitsearchProvider()]
 
     public init(providers: [MusicTorrentProvider] = SourceResolver.defaultProviders,
                 catalog: any MusicCatalog = Catalog.shared,
                 providerDeadline: TimeInterval = 3) {
-        self.providers = providers
+        self.builtInProviders = providers
         self.catalog = catalog
         self.providerDeadline = providerDeadline
+    }
+
+    public func setExtraProviders(_ list: [MusicTorrentProvider]) {
+        extraProviders = list
+        rankings.removeAll()
     }
 
     public func setPreferences(_ p: ReleaseMatching.Preferences) {
@@ -48,6 +56,45 @@ public actor SourceResolver {
         let r = try await catalog.release(id: id)
         releases[id] = r
         return r
+    }
+
+    /// Below this many seeders, a release's best torrent may not connect:
+    /// other releases of the song are looked at too.
+    public static let weakSeeders = 3
+
+    /// The release to play `track` from, and the track as that release lists
+    /// it: its own release when a healthy torrent has it, else another release
+    /// of the artist holding the same song (a single's album, the album of a
+    /// soundtrack cut, a best-of) whose torrents have more seeders.
+    public func playableRelease(for track: Track) async throws -> (release: Release, track: Track) {
+        let own = try await release(for: track)
+        let ownTrack = own.tracks.first { $0.id == track.id } ?? track
+        let ownBest = await candidates(for: own).map(\.candidate.seeders).max() ?? 0
+        if ownBest >= Self.weakSeeders { return (own, ownTrack) }
+        let ids = ((try? await catalog.releaseIds(containing: track)) ?? []).filter { $0 != own.id }.prefix(5)
+        guard !ids.isEmpty else { return (own, ownTrack) }
+        let key = TextNormalizer.songKey(title: track.title, artist: track.artists.first?.name)
+        let artistName = track.artists.first?.name
+        let catalog = self.catalog
+        // Every alternative fetched and searched at once.
+        let found = await withTaskGroup(of: (Int, Release, Track, Int)?.self) { group in
+            for (n, id) in ids.enumerated() {
+                group.addTask {
+                    guard let r = try? await catalog.release(id: id),
+                          let t = r.tracks.first(where: { TextNormalizer.songKey(title: $0.title, artist: artistName) == key })
+                    else { return nil }
+                    let best = await self.candidates(for: r).map(\.candidate.seeders).max() ?? 0
+                    return (n, r, t, best)
+                }
+            }
+            var out: [(Int, Release, Track, Int)] = []
+            for await r in group { if let r { out.append(r) } }
+            return out
+        }
+        // The most seeded; catalog order breaks ties.
+        guard let pick = found.filter({ $0.3 > ownBest }).max(by: { ($0.3, -$0.0) < ($1.3, -$1.0) }) else { return (own, ownTrack) }
+        releases[pick.1.id] = pick.1
+        return (pick.1, pick.2)
     }
 
     /// Ranked torrents for a release; empty when nothing usable was found.

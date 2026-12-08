@@ -58,7 +58,7 @@ targets:
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true
-        NSLocalNetworkUsageDescription: Monochrome lit la musique depuis un serveur local sur cet appareil.
+        NSLocalNetworkUsageDescription: Monochrome lit la musique depuis un serveur local sur cet appareil et peut interroger votre serveur Jackett ou Prowlarr.
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.monochrome.ios

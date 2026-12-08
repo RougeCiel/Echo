@@ -422,7 +422,7 @@ final class PlayerController {
 
     private func stream(_ track: Track, at i: Int) async {
         do {
-            let release = try await resolver.release(for: track)
+            let (release, listed) = try await resolver.playableRelease(for: track)
             try Task.checkCancellation()
             var candidates = await resolver.candidates(for: release).map(\.candidate)
             if let chosen = chosenTorrent[release.id] {
@@ -432,7 +432,7 @@ final class PlayerController {
             try Task.checkCancellation()
             guard !candidates.isEmpty else { throw SourceError.noTorrent(release.title) }
 
-            let wanted = TrackFileMatcher.Wanted(release.tracks.first { $0.id == track.id } ?? track)
+            let wanted = TrackFileMatcher.Wanted(listed)
             let matcher = TrackFileMatcher(wanted: wanted, discCount: release.discCount ?? 1)
             var lastError: Error = SourceError.noTorrent(release.title)
             for candidate in candidates.prefix(6) {
@@ -493,7 +493,9 @@ final class PlayerController {
         prepareTask = Task { [weak self] in
             guard let self else { return }
             do {
-                let nextRelease = next.releaseId == release.id ? release : try await self.resolver.release(for: next)
+                let (nextRelease, listed) = next.releaseId == release.id
+                    ? (release, release.tracks.first { $0.id == next.id } ?? next)
+                    : try await self.resolver.playableRelease(for: next)
                 let candidate: TorrentCandidate
                 if let chosen = self.chosenTorrent[nextRelease.id] {
                     candidate = chosen
@@ -503,7 +505,7 @@ final class PlayerController {
                     return
                 }
                 guard !Task.isCancelled, self.index == i else { return }
-                let wanted = TrackFileMatcher.Wanted(nextRelease.tracks.first { $0.id == next.id } ?? next)
+                let wanted = TrackFileMatcher.Wanted(listed)
                 let matcher = TrackFileMatcher(wanted: wanted, discCount: nextRelease.discCount ?? 1)
                 self.upcoming = Upcoming(index: n, track: next, release: nextRelease, candidate: candidate, matcher: matcher)
                 self.session.prepare(magnet: candidate.magnet, infoHash: candidate.infoHash, matcher: matcher)

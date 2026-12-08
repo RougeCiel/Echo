@@ -50,6 +50,7 @@ Décisions prises :
 
 ## Phase 3 — Sources
 - [x] **Fournisseurs Knaben et torrents-csv** en parallèle d'apibay, fusionnés par info-hash. Requêtes courtes (titre nettoyé, deux premiers artistes, sans accents, artiste seul, « discography » pour les singles). Correspondance d'artiste et de titre par mots entiers, noms HTML décodés. Sur 90 sorties tirées au hasard, 64 ont un torrent accepté au lieu de 33. Le lecteur essaie 6 torrents au lieu de 4.
+- [x] **Bitsearch** (index DHT, catégorie musique) en 4e fournisseur. **Autres sorties du même morceau** : quand l'album d'un titre n'a pas de torrent, ou seulement avec moins de 3 seeders, l'app cherche le morceau sur d'autres disques de l'artiste (album d'un single, best-of) via Deezer et prend la sortie la mieux partagée. **Source Torznab** optionnelle (Jackett, Prowlarr) dans Réglages › Sources, clé d'API dans le trousseau. Sur 47 albums de radios, 39 ont maintenant une source au lieu de 37 ; 3 des 9 titres restants se lisent depuis une autre sortie. Les autres sites publics testés (1337x, TorrentGalaxy, LimeTorrents, BTDigg, TheRARBG…) sont bloqués par DNS ou Cloudflare.
 - [x] Catalogue : la recherche ajoute `/search/releases`, et la page artiste complète sa discographie (l'API la limite à 10 albums et 10 singles).
 - [ ] Singles récents et sorties de niche sans torrent public. Comparer les durées des pistes pour écarter un autre enregistrement (live, réédition).
 - [ ] Interface : pagination de la recherche, tri et regroupement des longues discographies.

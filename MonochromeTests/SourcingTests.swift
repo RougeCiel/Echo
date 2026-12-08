@@ -33,6 +33,18 @@ private struct StubProvider: MusicTorrentProvider {
     }
 }
 
+private struct StubCatalog: MusicCatalog {
+    let releases: [String: Release]
+    let containing: [String]
+    func search(_ query: String) async throws -> SearchResults { .empty }
+    func release(id: String) async throws -> Release {
+        guard let r = releases[id] else { throw CatalogError.http(404) }
+        return r
+    }
+    func artist(id: String) async throws -> Artist { throw CatalogError.http(404) }
+    func releaseIds(containing track: Track) async throws -> [String] { containing }
+}
+
 private func candidate(_ name: String, hash: Character = "A", seeders: Int = 50, provider: String = "t") -> TorrentCandidate {
     TorrentCandidate(name: name, infoHash: String(repeating: hash, count: 40), size: 300_000_000,
                      seeders: seeders, leechers: 0, provider: provider)
@@ -103,6 +115,34 @@ final class ProviderParsingTests: XCTestCase {
         XCTAssertEqual(json["categories"] as? [Int], KnabenProvider.audioCategories)
     }
 
+    func testBitsearchParsesResultCards() throws {
+        let html = String(decoding: try Fixture.data("bitsearch-discovery.html"), as: UTF8.self)
+        let found = BitsearchProvider.parse(html)
+        XCTAssertGreaterThan(found.count, 10)
+        let first = try XCTUnwrap(found.first)
+        XCTAssertEqual(first.name, "Daft Punk - Discovery")
+        XCTAssertEqual(first.infoHash.count, 40)
+        XCTAssertGreaterThan(first.seeders, 0)
+        XCTAssertGreaterThan(first.size, 100_000_000)
+        XCTAssertFalse(ReleaseMatching.rank(found, for: try JSONDecoder().decode(Release.self, from: Fixture.data("release-discovery.json"))).isEmpty)
+        XCTAssertEqual(BitsearchProvider.parseSize("1.5 GB"), 1_610_612_736)
+    }
+
+    func testTorznabParsesHashesFromAttributesOrMagnets() throws {
+        let found = try TorznabProvider.parse(Fixture.data("torznab-discovery.xml"))
+        XCTAssertEqual(found.count, 2)
+        XCTAssertEqual(found[0].infoHash, "CB40EE0A2FB0867684AEC8B51178FAA5E15E01F8")
+        XCTAssertEqual(found[0].seeders, 42)
+        XCTAssertEqual(found[0].leechers, 3)
+        XCTAssertEqual(found[0].size, 412_000_000)
+        XCTAssertEqual(found[0].fileCount, 16)
+        XCTAssertEqual(found[1].infoHash, "AB40EE0A2FB0867684AEC8B51178FAA5E15E01F8")
+        let error = Data(#"<?xml version="1.0"?><error code="100" description="Invalid API Key" />"#.utf8)
+        XCTAssertThrowsError(try TorznabProvider.parse(error))
+        XCTAssertEqual(TorznabProvider.apiURL(URL(string: "http://h:9696/1/")!).absoluteString, "http://h:9696/1/api")
+        XCTAssertEqual(TorznabProvider.apiURL(URL(string: "http://h:9117/torznab/api")!).absoluteString, "http://h:9117/torznab/api")
+    }
+
     func testTorrentsCSVParsesAndDropsVideo() throws {
         let found = try TorrentsCSVProvider.parse(Fixture.data("torrents-csv-discovery.json"))
         XCTAssertFalse(found.isEmpty)
@@ -152,6 +192,26 @@ final class SourceResolverTests: XCTestCase {
         XCTAssertEqual(ranked.map(\.candidate.infoHash), [String(repeating: "C", count: 40), String(repeating: "D", count: 40)])
         XCTAssertEqual(ranked.first?.candidate.seeders, 40)
         XCTAssertEqual(ranked.first?.candidate.name, "Daft Punk - Discovery (2001) [FLAC] 88")
+    }
+
+    /// A single no torrent has plays from the artist's album holding the song.
+    func testFallsBackToAnotherReleaseOfTheSong() async throws {
+        let artist = ArtistRef(id: "9", name: "The Supermen Lovers")
+        let single = Track(id: "s1", title: "Starlight (Radio Edit)", artists: [artist], releaseId: "single")
+        let albumTrack = Track(id: "a3", title: "Starlight", artists: [artist], releaseId: "album", trackNumber: 3)
+        let catalog = StubCatalog(releases: [
+            "single": Release(id: "single", title: "Starlight", artists: [artist], kind: .single, tracks: [single]),
+            "album": Release(id: "album", title: "The Player", artists: [artist], tracks: [albumTrack]),
+        ], containing: ["single", "album"])
+        let provider = StubProvider(name: "p", results: [candidate("The Supermen Lovers - The Player (2001) [FLAC]")])
+        let resolver = SourceResolver(providers: [provider], catalog: catalog)
+        let (release, track) = try await resolver.playableRelease(for: single)
+        XCTAssertEqual(release.id, "album")
+        XCTAssertEqual(track.id, "a3")
+        XCTAssertEqual(track.trackNumber, 3)
+        // Its own release when it has a torrent.
+        let own = try await resolver.playableRelease(for: albumTrack)
+        XCTAssertEqual(own.release.id, "album")
     }
 
     func testSlowProviderIsIgnored() async {

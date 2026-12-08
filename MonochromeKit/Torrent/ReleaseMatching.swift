@@ -244,6 +244,17 @@ public enum TextNormalizer {
         return cleaned.isEmpty ? title : cleaned
     }
 
+    /// One song across its releases: artist and title without edition noise,
+    /// "Radio Edit", "Original Mix" or "Remastered" ("Starlight (Radio Edit)"
+    /// on the single = "Starlight" on the album).
+    public static func songKey(title: String, artist: String?) -> String {
+        let t = normalize(strippingEditionNoise(title))
+            .replacingOccurrences(of: #"\b(radio edit|radio version|original mix|single version|album version|remaster(ed)?( \d{4})?)\b"#,
+                                  with: "", options: .regularExpression)
+            .split(separator: " ").joined(separator: " ")
+        return "\(normalize(artist ?? ""))|\(t)"
+    }
+
     /// Drops "(Deluxe Edition)", "[Remastered 2011]", "(feat. X)", "- Single"… for matching.
     public static func strippingEditionNoise(_ s: String) -> String {
         var t = s
