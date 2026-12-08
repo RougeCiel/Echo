@@ -166,7 +166,7 @@ struct SearchView: View {
         model.isSearching = true
         defer { model.isSearching = false }
         do {
-            let r = try await CatalogClient.shared.search(q)
+            let r = try await Catalog.shared.search(q)
             guard !Task.isCancelled else { return }
             model.results = r
             model.error = nil

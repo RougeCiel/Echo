@@ -1,0 +1,88 @@
+import XCTest
+@testable import MonochromeKit
+
+/// Replays Deezer fixtures by exact URL path (offline).
+private struct DeezerFixtures: HTTPTransport {
+    let routes: [String: String]
+    func get(_ url: URL, headers: [String: String]) async throws -> (Data, Int) {
+        guard let file = routes[url.path] else { return (Data(), 404) }
+        return (try Fixture.data(file), 200)
+    }
+}
+
+final class DeezerCatalogTests: XCTestCase {
+    private func catalog() -> DeezerCatalog {
+        DeezerCatalog(transport: DeezerFixtures(routes: [
+            "/search/track": "deezer-search-track-pusher.json",
+            "/search/album": "deezer-search-album-pusher.json",
+            "/search/artist": "deezer-search-artist-pusher.json",
+            "/album/302127": "deezer-album-discovery.json",
+            "/album/302127/tracks": "deezer-album-discovery-tracks.json",
+            "/artist/27": "deezer-artist-daft-punk.json",
+            "/artist/27/top": "deezer-artist-daft-punk-top.json",
+            "/artist/27/albums": "deezer-artist-daft-punk-albums.json",
+        ]))
+    }
+
+    /// The catalog this replaced had no trace of it a month after release.
+    func testSearchFindsARecentSingle() async throws {
+        let r = try await catalog().search("justice pusher")
+        let pusher = try XCTUnwrap(r.tracks.first)
+        XCTAssertTrue(pusher.title.hasPrefix("Pusher"))
+        XCTAssertEqual(pusher.primaryArtist, "Justice")
+        XCTAssertNotNil(pusher.releaseId)
+        XCTAssertNotNil(pusher.artworkURL)
+        XCTAssertGreaterThan(pusher.duration, 60)
+        XCTAssertFalse(r.releases.isEmpty)
+    }
+
+    func testReleaseHasNumberedTracksAndDetails() async throws {
+        let r = try await catalog().release(id: "302127")
+        XCTAssertEqual(r.title, "Discovery")
+        XCTAssertEqual(r.artists.first?.name, "Daft Punk")
+        XCTAssertEqual(r.kind, .album)
+        XCTAssertEqual(r.year, 2001)
+        XCTAssertEqual(r.tracks.count, 14)
+        XCTAssertEqual(r.discCount, 1)
+        let first = try XCTUnwrap(r.tracks.first)
+        XCTAssertEqual(first.title, "One More Time")
+        XCTAssertEqual(first.trackNumber, 1)
+        XCTAssertEqual(first.discNumber, 1)
+        XCTAssertEqual(first.isrc, "GBDUW0000053")
+        XCTAssertEqual(first.duration, 320)
+        XCTAssertEqual(first.releaseId, "302127")
+        XCTAssertEqual(first.releaseTitle, "Discovery")
+        XCTAssertNotNil(first.artworkURL)
+    }
+
+    func testArtistPageSortsReleasesByKindAndDropsDuplicates() async throws {
+        let a = try await catalog().artist(id: "27")
+        XCTAssertEqual(a.name, "Daft Punk")
+        XCTAssertNotNil(a.avatarURL)
+        XCTAssertFalse(a.topTracks.isEmpty)
+        XCTAssertTrue(a.albums.contains { $0.title == "Discovery" })
+        XCTAssertTrue(a.albums.allSatisfy { $0.kind == .album || $0.kind == .other })
+        XCTAssertTrue(a.singles.allSatisfy { $0.kind == .single || $0.kind == .ep })
+        let all = a.albums + a.singles + a.compilations
+        let keys = all.map { "\(TextNormalizer.normalize($0.title))|\($0.kind)" }
+        XCTAssertEqual(Set(keys).count, keys.count)
+        // Newest first.
+        let dates = a.albums.compactMap(\.releaseDate)
+        XCTAssertEqual(dates, dates.sorted(by: >))
+    }
+
+    func testQuotaErrorIsRetriedThenSurfaced() async {
+        struct Quota: HTTPTransport {
+            func get(_ url: URL, headers: [String: String]) async throws -> (Data, Int) {
+                (Data(#"{"error":{"type":"Exception","message":"Quota limit exceeded","code":4}}"#.utf8), 200)
+            }
+        }
+        let c = DeezerCatalog(transport: Quota())
+        do {
+            _ = try await c.release(id: "1")
+            XCTFail("expected an error")
+        } catch {
+            XCTAssertTrue("\(error)".contains("4"))
+        }
+    }
+}

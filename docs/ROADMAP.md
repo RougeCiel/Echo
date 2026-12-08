@@ -9,6 +9,7 @@ Décisions prises :
 ## Phase 1 — Squelette ✅ (v0.1.0)
 - [x] Projet XcodeGen : 3 apps, `MonochromeKit` ×3, tests macOS hors ligne.
 - [x] Client catalogue (`search`, `releases/:id`, `artists/:id`) : retry 502/503/504, cache mémoire, fusion des requêtes identiques en cours.
+- [x] **Catalogue Deezer** (`DeezerCatalog`, derrière le protocole `MusicCatalog`) à la place de tracks.monochrome.st, qui avait des semaines de retard (le single « Pusher » de Justice manquait encore un mois après sa sortie). Recherche titres, albums et artistes, numéros de piste et de disque, ISRC, labels, discographie complète, doublons d'éditions retirés, nouvelle tentative sur l'erreur de quota.
 - [x] Fournisseur apibay (catégories 101/104/199).
 - [x] Analyse des noms de releases (format, 24 bits, bitrate, année, collection, 5.1, vinyle, image + CUE).
 - [x] Classement des releases (artiste requis, titre, année, format, seeders, taille).

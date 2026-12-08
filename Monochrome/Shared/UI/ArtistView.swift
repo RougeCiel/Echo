@@ -45,7 +45,7 @@ struct ArtistView: View {
         #endif
         .task {
             guard artist == nil else { return }
-            do { artist = try await CatalogClient.shared.artist(id: artistId) }
+            do { artist = try await Catalog.shared.artist(id: artistId) }
             catch { self.error = error.localizedDescription }
         }
     }

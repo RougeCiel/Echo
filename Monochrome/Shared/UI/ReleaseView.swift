@@ -168,7 +168,7 @@ struct ReleaseView: View {
 
     private func load() async {
         do {
-            let r = try await CatalogClient.shared.release(id: releaseId)
+            let r = try await Catalog.shared.release(id: releaseId)
             release = r
             sources = await SourceResolver.shared.candidates(for: r)
         } catch {

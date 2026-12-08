@@ -19,7 +19,7 @@ public actor SourceResolver {
     public static let shared = SourceResolver()
 
     private let providers: [MusicTorrentProvider]
-    private let catalog: CatalogClient
+    private let catalog: any MusicCatalog
     private var rankings: [String: [ReleaseMatching.Ranked]] = [:]
     private var releases: [String: Release] = [:]
     public var preferences = ReleaseMatching.Preferences()
@@ -29,7 +29,7 @@ public actor SourceResolver {
     public static let defaultProviders: [MusicTorrentProvider] = [ApibayProvider(), KnabenProvider(), TorrentsCSVProvider()]
 
     public init(providers: [MusicTorrentProvider] = SourceResolver.defaultProviders,
-                catalog: CatalogClient = .shared,
+                catalog: any MusicCatalog = Catalog.shared,
                 providerDeadline: TimeInterval = 3) {
         self.providers = providers
         self.catalog = catalog

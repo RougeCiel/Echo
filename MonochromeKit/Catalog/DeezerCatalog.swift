@@ -1,0 +1,217 @@
+import Foundation
+
+/// The metadata the app reads: search, release pages, artist pages. Audio
+/// never comes from a catalog (see `SourceResolver`).
+public protocol MusicCatalog: Sendable {
+    func search(_ query: String) async throws -> SearchResults
+    func release(id: String) async throws -> Release
+    func artist(id: String) async throws -> Artist
+}
+
+extension CatalogClient: MusicCatalog {}
+
+public enum Catalog {
+    /// The catalog the app uses. Deezer: up to date (new releases the day they
+    /// come out, which tracks.monochrome.st lagged behind on), well ranked,
+    /// full tracklists with disc and track numbers.
+    public static let shared: any MusicCatalog = DeezerCatalog.shared
+}
+
+/// Deezer's public API (api.deezer.com, no key): metadata only, previews unused.
+/// Same plumbing as `CatalogClient`: memory cache, identical requests merged,
+/// retries on 5xx, network errors and Deezer's quota error (50 requests / 5 s).
+public actor DeezerCatalog: MusicCatalog {
+    public static let shared = DeezerCatalog()
+
+    private let baseURL: URL
+    private let transport: HTTPTransport
+    private let cacheTTL: TimeInterval
+    private var cache: [URL: (date: Date, data: Data)] = [:]
+    private var inFlight: [URL: Task<Data, Error>] = [:]
+
+    public init(baseURL: URL = URL(string: "https://api.deezer.com")!,
+                transport: HTTPTransport = URLSessionTransport(),
+                cacheTTL: TimeInterval = 30 * 60) {
+        self.baseURL = baseURL
+        self.transport = transport
+        self.cacheTTL = cacheTTL
+    }
+
+    // MARK: MusicCatalog
+
+    public func search(_ query: String) async throws -> SearchResults {
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !q.isEmpty else { return .empty }
+        async let tracks: Page<DTrack> = get("search/track", ["q": q, "limit": "25"])
+        async let albums: Page<DAlbum> = get("search/album", ["q": q, "limit": "25"])
+        async let artists: Page<DArtist> = get("search/artist", ["q": q, "limit": "10"])
+        let t = try await tracks.data.map { $0.track() }
+        let r = Self.distinctReleases((try? await albums.data.map { $0.release() }) ?? [])
+        let a = ((try? await artists.data) ?? []).map(\.summary)
+        return SearchResults(tracks: t, releases: r, artists: a)
+    }
+
+    public func release(id: String) async throws -> Release {
+        async let album: DAlbum = get("album/\(id)")
+        async let listing: Page<DTrack> = get("album/\(id)/tracks", ["limit": "500"])
+        let a = try await album
+        let tracks = ((try? await listing.data) ?? a.tracks?.data ?? []).map { $0.track(in: a) }
+        return a.release(tracks: tracks)
+    }
+
+    public func artist(id: String) async throws -> Artist {
+        async let info: DArtist = get("artist/\(id)")
+        async let top: Page<DTrack> = get("artist/\(id)/top", ["limit": "10"])
+        async let albums: Page<DAlbum> = get("artist/\(id)/albums", ["limit": "200"])
+        let a = try await info
+        let releases = Self.distinctReleases(((try? await albums.data) ?? []).map { $0.release(artist: a.ref) })
+            .sorted { ($0.releaseDate ?? .distantPast) > ($1.releaseDate ?? .distantPast) }
+        return Artist(id: a.idString, name: a.name ?? "", avatarURL: a.pictureURL, bannerURL: nil, bio: nil,
+                      topTracks: ((try? await top.data) ?? []).map { $0.track() },
+                      albums: releases.filter { $0.kind == .album || $0.kind == .other },
+                      singles: releases.filter { $0.kind == .single || $0.kind == .ep },
+                      compilations: releases.filter { $0.kind == .compilation })
+    }
+
+    /// Deezer lists the same release several times (explicit and clean,
+    /// reissues under the same title): one per title, artist and kind.
+    static func distinctReleases(_ releases: [Release]) -> [Release] {
+        var seen = Set<String>()
+        return releases.filter {
+            let key = "\(TextNormalizer.normalize($0.title))|\($0.artists.first?.id ?? "")|\($0.kind.rawValue)"
+            return seen.insert(key).inserted
+        }
+    }
+
+    // MARK: Plumbing
+
+    private func get<T: Decodable>(_ path: String, _ query: [String: String] = [:]) async throws -> T {
+        var comps = URLComponents(url: baseURL.appendingPathComponent(path), resolvingAgainstBaseURL: false)!
+        if !query.isEmpty {
+            comps.queryItems = query.sorted { $0.key < $1.key }.map { URLQueryItem(name: $0.key, value: $0.value) }
+        }
+        let data = try await data(for: comps.url!)
+        if let failure = try? JSONDecoder().decode(DError.self, from: data) {
+            throw CatalogError.decoding("Deezer \(failure.error.code ?? 0): \(failure.error.message ?? "")")
+        }
+        do {
+            return try JSONDecoder().decode(T.self, from: data)
+        } catch {
+            throw CatalogError.decoding("\(T.self)")
+        }
+    }
+
+    private func data(for url: URL) async throws -> Data {
+        if let hit = cache[url], Date().timeIntervalSince(hit.date) < cacheTTL { return hit.data }
+        if let running = inFlight[url] { return try await running.value }
+        let transport = self.transport
+        let task = Task { try await Self.fetch(url, transport: transport) }
+        inFlight[url] = task
+        defer { inFlight[url] = nil }
+        let data = try await task.value
+        cache[url] = (Date(), data)
+        return data
+    }
+
+    /// Retries Deezer's quota error (code 4, sent with a 200) after a pause.
+    static func fetch(_ url: URL, transport: HTTPTransport, retries: Int = 2) async throws -> Data {
+        var attempt = 0
+        while true {
+            let data = try await CatalogClient.fetchWithRetry(url, transport: transport)
+            guard let failure = try? JSONDecoder().decode(DError.self, from: data),
+                  failure.error.code == 4, attempt < retries else { return data }
+            attempt += 1
+            try await Task.sleep(nanoseconds: UInt64(1_000_000_000 * attempt))
+        }
+    }
+}
+
+// MARK: - Deezer shapes
+
+private struct Page<T: Decodable>: Decodable {
+    let data: [T]
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: Key.self)
+        data = (try c.decodeIfPresent(LossyArray<T>.self, forKey: .data))?.elements ?? []
+    }
+    enum Key: String, CodingKey { case data }
+}
+
+struct DError: Decodable {
+    struct Body: Decodable { let code: Int?; let message: String? }
+    let error: Body
+}
+
+struct DArtist: Decodable {
+    let id: Int64
+    let name: String?
+    let picture_xl: String?
+
+    var idString: String { String(id) }
+    var ref: ArtistRef { ArtistRef(id: idString, name: name ?? "") }
+    var pictureURL: URL? { picture_xl.flatMap(URL.init(string:)) }
+    var summary: ArtistSummary { ArtistSummary(id: idString, name: name ?? "", avatarURL: pictureURL) }
+}
+
+struct DAlbum: Decodable {
+    struct Tracks: Decodable { let data: [DTrack] }
+
+    let id: Int64
+    let title: String?
+    let cover_xl: String?
+    let record_type: String?
+    let release_date: String?
+    let label: String?
+    let nb_tracks: Int?
+    let artist: DArtist?
+    let contributors: [DArtist]?
+    let tracks: Tracks?
+
+    var coverURL: URL? { cover_xl.flatMap(URL.init(string:)) }
+
+    var kind: Release.Kind {
+        switch record_type?.lowercased() {
+        case "album": return .album
+        case "single": return .single
+        case "ep": return .ep
+        case "compile", "compilation": return .compilation
+        default: return .album
+        }
+    }
+
+    /// Credits: the contributors (main artist first), else the album artist.
+    func artists(fallback: ArtistRef? = nil) -> [ArtistRef] {
+        var refs = (contributors ?? []).map(\.ref)
+        if let main = artist?.ref ?? fallback, !refs.contains(where: { $0.id == main.id }) { refs.insert(main, at: 0) }
+        return refs
+    }
+
+    func release(artist fallback: ArtistRef? = nil, tracks: [Track] = []) -> Release {
+        let discs = tracks.compactMap(\.discNumber).max()
+        return Release(id: String(id), title: title ?? "", artists: artists(fallback: fallback), kind: kind,
+                       releaseDate: release_date.flatMap(CatalogDate.parse), label: label, artworkURL: coverURL,
+                       trackCount: nb_tracks ?? (tracks.isEmpty ? nil : tracks.count), discCount: discs,
+                       tracks: tracks)
+    }
+}
+
+struct DTrack: Decodable {
+    let id: Int64
+    let title: String?
+    let duration: Double?
+    let isrc: String?
+    let explicit_lyrics: Bool?
+    let track_position: Int?
+    let disk_number: Int?
+    let artist: DArtist?
+    let album: DAlbum?
+
+    /// A track as search results and top tracks list it, with its album.
+    func track(in release: DAlbum? = nil) -> Track {
+        let album = release ?? self.album
+        return Track(id: String(id), title: title ?? "", artists: artist.map { [$0.ref] } ?? [],
+                     releaseId: album.map { String($0.id) }, artworkURL: album?.coverURL,
+                     duration: duration ?? 0, isrc: isrc, explicit: explicit_lyrics ?? false,
+                     trackNumber: track_position, discNumber: disk_number, releaseTitle: album?.title)
+    }
+}

@@ -1,6 +1,6 @@
 import Foundation
 
-/// An artist credit as the catalog (tracks.monochrome.st) returns it.
+/// An artist credit.
 public struct ArtistRef: Codable, Hashable, Sendable, Identifiable {
     public let id: String
     public let name: String
@@ -201,6 +201,19 @@ public struct Artist: Codable, Hashable, Sendable, Identifiable {
         case id, artistId, name, displayName, avatar, banner, bio, topTracks, albums, singles, compilations
     }
 
+    public init(id: String, name: String, avatarURL: URL? = nil, bannerURL: URL? = nil, bio: String? = nil,
+                topTracks: [Track] = [], albums: [Release] = [], singles: [Release] = [], compilations: [Release] = []) {
+        self.id = id
+        self.name = name
+        self.avatarURL = avatarURL
+        self.bannerURL = bannerURL
+        self.bio = bio
+        self.topTracks = topTracks
+        self.albums = albums
+        self.singles = singles
+        self.compilations = compilations
+    }
+
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         guard let decodedId = try c.decodeLossyString(.artistId) ?? c.decodeLossyString(.id) else {
@@ -281,6 +294,12 @@ public struct ArtistSummary: Decodable, Hashable, Sendable, Identifiable {
     public let avatarURL: URL?
 
     enum CodingKeys: String, CodingKey { case id, artistId, name, displayName, avatar }
+
+    public init(id: String, name: String, avatarURL: URL? = nil) {
+        self.id = id
+        self.name = name
+        self.avatarURL = avatarURL
+    }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
