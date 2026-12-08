@@ -11,6 +11,7 @@ struct MonochromeApp: App {
         UploadControl.shared.start()
         SourceSettings.shared.apply()
         DownloadManager.shared.resume()
+        ScrobbleCenter.shared.flush()
         _player = State(initialValue: PlayerController())
     }
 

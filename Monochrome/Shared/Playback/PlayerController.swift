@@ -577,6 +577,7 @@ final class PlayerController {
         if let end = clipEnd { duration = end - clipStart }
         playing = (url, track)
         LibraryStore.shared.update { $0.recordPlay(self.current ?? track) }
+        ScrobbleCenter.shared.trackStarted(self.current ?? track)
         phase = startPaused ? .paused : .playing
         startPaused = false
         openItem(at: 0)
@@ -736,6 +737,7 @@ final class PlayerController {
         duration = upcoming.track.duration
         if let url = (item.asset as? AVURLAsset)?.url { playing = (url, upcoming.track) }
         LibraryStore.shared.update { $0.recordPlay(self.current ?? upcoming.track) }
+        ScrobbleCenter.shared.trackStarted(self.current ?? upcoming.track)
         stall.reset()
         observe(item)
         phase = .playing
@@ -826,7 +828,11 @@ final class PlayerController {
 
     private func tick(_ time: CMTime) {
         guard player.currentItem != nil, time.seconds.isFinite else { return }
-        elapsed = max(0, time.seconds - clipStart)
+        let position = max(0, time.seconds - clipStart)
+        // Heard time for scrobbling: small steps forward only, not seeks.
+        let step = position - elapsed
+        if phase == .playing, step > 0, step < 1.5 { ScrobbleCenter.shared.heard(step) }
+        elapsed = position
     }
 
     // MARK: System integration

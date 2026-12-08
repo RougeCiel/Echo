@@ -72,6 +72,14 @@ struct SettingsView: View {
                     Toggle("Lecture automatique", isOn: Bindable(player).autoplay)
                         .monoRow()
                     NavigationLink {
+                        ScrobblingView()
+                    } label: {
+                        LabeledContent("Scrobbling") {
+                            Text(scrobbleSummary).foregroundStyle(Mono.mutedForeground)
+                        }
+                    }
+                    .monoRow()
+                    NavigationLink {
                         EqualizerView()
                     } label: {
                         LabeledContent("Égaliseur") {
@@ -182,6 +190,11 @@ struct SettingsView: View {
             .font(MonoFont.eyebrow)
             .textCase(.uppercase)
             .foregroundStyle(Mono.mutedForeground)
+    }
+
+    private var scrobbleSummary: String {
+        let names = ScrobbleCenter.Kind.allCases.filter { ScrobbleCenter.shared.users[$0] != nil }.map(\.name)
+        return names.isEmpty ? "Désactivé" : names.joined(separator: ", ")
     }
 
     private var equalizerSummary: String {
