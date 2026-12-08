@@ -65,13 +65,28 @@ struct ArtistCard: View {
 struct Shelf<Item: Identifiable, Card: View>: View {
     let title: String
     let items: [Item]
+    /// Opened by « Tout afficher » in the header.
+    var seeAll: AnyView? = nil
     @ViewBuilder var card: (Item) -> Card
 
     var body: some View {
         if !items.isEmpty {
             VStack(alignment: .leading, spacing: 14 * Metrics.scale) {
-                SectionHeader(title)
-                    .padding(.horizontal, Metrics.pagePadding)
+                SectionHeader(title: title) {
+                    if let seeAll {
+                        NavigationLink { seeAll } label: {
+                            Text("Tout afficher")
+                                .font(MonoFont.secondary.weight(.semibold))
+                                .foregroundStyle(Mono.mutedForeground)
+                        }
+                        #if os(tvOS)
+                        .buttonStyle(.bordered)
+                        #else
+                        .buttonStyle(.plain)
+                        #endif
+                    }
+                }
+                .padding(.horizontal, Metrics.pagePadding)
                 ScrollView(.horizontal, showsIndicators: false) {
                     LazyHStack(alignment: .top, spacing: 16 * Metrics.scale) {
                         ForEach(items) { card($0) }

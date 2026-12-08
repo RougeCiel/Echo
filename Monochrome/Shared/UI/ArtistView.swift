@@ -26,9 +26,9 @@ struct ArtistView: View {
                     header(a)
                         .padding(.horizontal, Metrics.pagePadding)
                     popular(a)
-                    releasesShelf("Albums", a.albums)
-                    releasesShelf("Singles et EP", a.singles)
-                    releasesShelf("Compilations", a.compilations)
+                    releasesShelf("Albums", a.albums, artist: a, filter: .albums)
+                    releasesShelf("Singles et EP", a.singles, artist: a, filter: .singles)
+                    releasesShelf("Compilations", a.compilations, artist: a, filter: .compilations)
                 } else if let error {
                     MonoMessage(symbol: "exclamationmark.triangle", title: "Artiste indisponible", message: error)
                 } else {
@@ -183,8 +183,10 @@ struct ArtistView: View {
         }
     }
 
-    private func releasesShelf(_ title: String, _ releases: [Release]) -> some View {
-        Shelf(title: title, items: releases) { r in
+    private func releasesShelf(_ title: String, _ releases: [Release], artist: Artist, filter: Discography.Filter) -> some View {
+        // A shelf longer than a screen gets the full, sortable page.
+        let seeAll = releases.count > 6 ? AnyView(DiscographyView(artist: artist, filter: filter)) : nil
+        return Shelf(title: title, items: releases, seeAll: seeAll) { r in
             NavigationLink(value: r) { ReleaseCard(release: r, showsArtist: false) }
                 .buttonStyle(MonoCardButtonStyle())
         }
