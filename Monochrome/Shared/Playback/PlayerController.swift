@@ -643,10 +643,11 @@ final class PlayerController {
         }
     }
 
-    /// An item for `url`, pitch kept when the speed changes.
+    /// An item for `url`, pitch kept when the speed changes, through the equalizer.
     private func makeItem(_ url: URL) -> AVPlayerItem {
         let item = AVPlayerItem(url: url)
         item.audioTimePitchAlgorithm = .spectral
+        EqualizerTap.attach(to: item, box: EqualizerStore.shared.box)
         return item
     }
 

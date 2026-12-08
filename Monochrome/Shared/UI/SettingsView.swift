@@ -40,6 +40,14 @@ struct SettingsView: View {
                         }
                     }
                     .monoRow()
+                    NavigationLink {
+                        EqualizerView()
+                    } label: {
+                        LabeledContent("Égaliseur") {
+                            Text(equalizerSummary).foregroundStyle(Mono.mutedForeground)
+                        }
+                    }
+                    .monoRow()
                 } header: {
                     sectionTitle("Lecture")
                 } footer: {
@@ -106,6 +114,12 @@ struct SettingsView: View {
             .foregroundStyle(Mono.mutedForeground)
     }
 
+    private var equalizerSummary: String {
+        let s = EqualizerStore.shared.settings
+        guard s.enabled else { return "Désactivé" }
+        return EqualizerPreset.named(s.preset)?.name ?? "Personnalisé"
+    }
+
     private var version: String {
         let info = Bundle.main.infoDictionary
         let short = info?["CFBundleShortVersionString"] as? String ?? "–"
@@ -122,7 +136,7 @@ struct SettingsView: View {
     }
 }
 
-private extension View {
+extension View {
     /// Rows on --card (iOS / macOS; tvOS keeps its focusable system rows).
     @ViewBuilder
     func monoRow() -> some View {
