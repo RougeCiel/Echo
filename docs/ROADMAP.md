@@ -61,7 +61,8 @@ Décisions prises :
 - [x] **Enchaînement sans blanc et fondu enchaîné** (`TransitionPolicy`) : le titre suivant est mis en file dans l'`AVQueuePlayer` dès que son fichier est prêt (lu depuis le disque s'il est complet). Le fondu enchaîné (réglage de 1 à 12 s) passe par un second lecteur avec une courbe à puissance égale. Reste à faire : l'élément HTTP du moteur ne signale pas sa fin, donc un repli (temps ≥ durée + 0,3 s) laisse un court blanc après une piste diffusée ; à corriger côté PopcornTorrent (fin de la réponse à porte).
 - [x] **Reprise sur blocage** (`StallPolicy`) : un élément en échec ou bloqué 12 s (36 s si des octets arrivent encore) est rouvert à la même position, au plus 2 fois par minute. Au-delà, la source est abandonnée et le titre suivant démarre. Reste à faire : diagnostic via `firstMissingOffset` et bascule vers un autre torrent.
 - [ ] Égaliseur par `MTAudioProcessingTap` : biquads de 3 à 32 bandes, préampli, AutoEQ, ReplayGain, mono, crossfeed.
-- [ ] Aléatoire, répétition, radio et lecture automatique, minuteur de sommeil, vitesse de lecture.
+- [x] **Aléatoire et répétition** (`QueueOrder`) : la file est mélangée autour du titre en cours et reprend son ordre quand on désactive l'aléatoire. Répétition de la file ou du titre, préparée sans blanc. **Minuteur de sommeil** (5 à 90 min ou fin du titre) et **vitesse de lecture** (0,5× à 2×, hauteur conservée). Commandes de répétition et d'aléatoire sur l'écran verrouillé.
+- [ ] Radio et lecture automatique (titres similaires à la fin de la file).
 - [ ] VLCKit (optionnel) pour l'Ogg/Opus.
 
 ## Phase 5 — Hors ligne

@@ -98,7 +98,7 @@ struct ArtistView: View {
                 Button { player.play(a.topTracks) } label: { Label("Lire", systemImage: "play.fill") }
                     .buttonStyle(MonoPrimaryButtonStyle())
                     .disabled(a.topTracks.isEmpty)
-                Button { player.play(a.topTracks.shuffled()) } label: { Label("Aléatoire", systemImage: "shuffle") }
+                Button { player.playShuffled(a.topTracks) } label: { Label("Aléatoire", systemImage: "shuffle") }
                     .monoSecondaryButtonStyle()
                     .disabled(a.topTracks.count < 2)
             }

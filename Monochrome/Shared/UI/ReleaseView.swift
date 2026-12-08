@@ -120,8 +120,7 @@ struct ReleaseView: View {
                 .buttonStyle(MonoPrimaryButtonStyle())
                 .disabled(tracks.isEmpty)
             Button {
-                let shuffled = tracks.shuffled()
-                if !shuffled.isEmpty { player.play(shuffled) }
+                player.playShuffled(tracks)
             } label: { Label("Aléatoire", systemImage: "shuffle") }
                 .monoSecondaryButtonStyle()
                 .disabled(tracks.count < 2)

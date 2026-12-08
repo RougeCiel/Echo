@@ -4,7 +4,10 @@ import SwiftUI
 private extension PlayerController {
     var canSeek: Bool { phase == .playing || phase == .paused }
     var isFailed: Bool { if case .failed = phase { return true } else { return false } }
-    var upNext: Track? { index.flatMap { queue.indices.contains($0 + 1) ? queue[$0 + 1] : nil } }
+    /// The track that follows when this one ends, by the repeat mode.
+    var upNext: Track? {
+        index.flatMap { QueueOrder.next(after: $0, count: queue.count, repeat: repeatMode) }.map { queue[$0] }
+    }
 }
 
 // MARK: - Mini player
@@ -311,6 +314,83 @@ struct NowPlayingView: View {
     }
 
     private var transport: some View {
+        VStack(spacing: 14 * Metrics.scale) {
+            HStack(spacing: 20 * Metrics.scale) {
+                shuffleButton
+                transportButtons
+                repeatButton
+            }
+            HStack(spacing: 16 * Metrics.scale) {
+                speedMenu
+                sleepMenu
+            }
+        }
+    }
+
+    private var shuffleButton: some View {
+        Button { player.toggleShuffle() } label: {
+            Image(systemName: "shuffle").font(.system(size: 16 * Metrics.scale, weight: .semibold))
+                .foregroundStyle(player.isShuffled ? Mono.foreground : Mono.mutedForeground.opacity(0.7))
+        }
+        .buttonStyle(MonoIconButtonStyle(diameter: 40 * Metrics.scale))
+        .accessibilityLabel("Aléatoire")
+        .accessibilityValue(player.isShuffled ? "Activé" : "Désactivé")
+    }
+
+    private var repeatButton: some View {
+        Button { player.cycleRepeat() } label: {
+            Image(systemName: player.repeatMode == .one ? "repeat.1" : "repeat")
+                .font(.system(size: 16 * Metrics.scale, weight: .semibold))
+                .foregroundStyle(player.repeatMode == .off ? Mono.mutedForeground.opacity(0.7) : Mono.foreground)
+        }
+        .buttonStyle(MonoIconButtonStyle(diameter: 40 * Metrics.scale))
+        .accessibilityLabel("Répéter")
+        .accessibilityValue(player.repeatMode == .off ? "Désactivé" : player.repeatMode == .all ? "Toute la file" : "Ce titre")
+    }
+
+    private var speedMenu: some View {
+        Menu {
+            Picker("Vitesse", selection: Bindable(player).rate) {
+                ForEach(PlayerController.rateChoices, id: \.self) { Text(Self.rateLabel($0)).tag($0) }
+            }
+        } label: {
+            Label(Self.rateLabel(player.rate), systemImage: "gauge.with.dots.needle.67percent")
+                .font(MonoFont.caption)
+                .foregroundStyle(player.rate == 1 ? Mono.mutedForeground : Mono.foreground)
+        }
+        .accessibilityLabel("Vitesse de lecture")
+    }
+
+    private var sleepMenu: some View {
+        Menu {
+            ForEach(PlayerController.sleepChoices, id: \.self) { minutes in
+                Button("\(minutes) min") { player.setSleepTimer(minutes: minutes) }
+            }
+            Button("Fin du titre") { player.sleepAfterCurrentTrack() }
+            if player.sleepTimerActive {
+                Divider()
+                Button("Désactiver", role: .destructive) { player.setSleepTimer(minutes: nil) }
+            }
+        } label: {
+            Label {
+                if let deadline = player.sleepDeadline {
+                    Text(deadline, style: .timer)
+                } else {
+                    Text(player.sleepAtTrackEnd ? "Fin du titre" : "Minuteur")
+                }
+            } icon: { Image(systemName: player.sleepTimerActive ? "moon.fill" : "moon") }
+            .font(MonoFont.caption)
+            .monospacedDigit()
+            .foregroundStyle(player.sleepTimerActive ? Mono.foreground : Mono.mutedForeground)
+        }
+        .accessibilityLabel("Minuteur de sommeil")
+    }
+
+    static func rateLabel(_ rate: Float) -> String {
+        rate == 1 ? "1×" : String(format: "%g×", rate).replacingOccurrences(of: ".", with: ",")
+    }
+
+    private var transportButtons: some View {
         HStack(spacing: 28 * Metrics.scale) {
             Button { player.previous() } label: { Image(systemName: "backward.fill").font(.system(size: 22 * Metrics.scale)) }
                 .buttonStyle(MonoIconButtonStyle(diameter: 52 * Metrics.scale))

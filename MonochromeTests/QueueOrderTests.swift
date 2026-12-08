@@ -1,0 +1,61 @@
+import XCTest
+@testable import MonochromeKit
+
+final class QueueOrderTests: XCTestCase {
+    func testNextFollowsTheRepeatMode() {
+        XCTAssertEqual(QueueOrder.next(after: 0, count: 3, repeat: .off), 1)
+        XCTAssertNil(QueueOrder.next(after: 2, count: 3, repeat: .off))
+        XCTAssertEqual(QueueOrder.next(after: 2, count: 3, repeat: .all), 0)
+        XCTAssertEqual(QueueOrder.next(after: 1, count: 3, repeat: .one), 1)
+        XCTAssertNil(QueueOrder.next(after: 0, count: 0, repeat: .all))
+    }
+
+    func testSkipIgnoresRepeatOne() {
+        XCTAssertEqual(QueueOrder.skip(after: 1, count: 3, repeat: .one), 2)
+        XCTAssertEqual(QueueOrder.skip(after: 2, count: 3, repeat: .one), 0)
+        XCTAssertNil(QueueOrder.skip(after: 2, count: 3, repeat: .off))
+    }
+
+    func testRepeatModeCycles() {
+        XCTAssertEqual(RepeatMode.off.next, .all)
+        XCTAssertEqual(RepeatMode.all.next, .one)
+        XCTAssertEqual(RepeatMode.one.next, .off)
+    }
+
+    func testShuffleKeepsTheCurrentItemFirst() {
+        var generator = SeededGenerator(seed: 7)
+        let items = Array(0..<20)
+        let result = QueueOrder.shuffled(items, keeping: 5, using: &generator)
+        XCTAssertEqual(result.items.first, 5)
+        XCTAssertEqual(result.current, 0)
+        XCTAssertEqual(result.items.sorted(), items)
+        XCTAssertNotEqual(result.items, [5] + items.filter { $0 != 5 })
+    }
+
+    func testUnshuffleRestoresTheOrderAndFollowsTheCurrentItem() {
+        let original = ["a", "b", "c", "d"]
+        let shuffled = ["c", "a", "d", "b", "e"] // "e" queued after shuffling
+        let result = QueueOrder.unshuffled(shuffled, original: original, current: 0) { $0 }
+        XCTAssertEqual(result.items, ["a", "b", "c", "d", "e"])
+        XCTAssertEqual(result.current, 2)
+    }
+
+    func testUnshuffleDropsItemsNoLongerQueued() {
+        let result = QueueOrder.unshuffled(["b", "a"], original: ["a", "b", "c"], current: 1) { $0 }
+        XCTAssertEqual(result.items, ["a", "b"])
+        XCTAssertEqual(result.current, 0)
+    }
+}
+
+/// A deterministic generator for shuffle tests (SplitMix64).
+struct SeededGenerator: RandomNumberGenerator {
+    var state: UInt64
+    init(seed: UInt64) { state = seed }
+    mutating func next() -> UInt64 {
+        state &+= 0x9E3779B97F4A7C15
+        var z = state
+        z = (z ^ (z >> 30)) &* 0xBF58476D1CE4E5B9
+        z = (z ^ (z >> 27)) &* 0x94D049BB133111EB
+        return z ^ (z >> 31)
+    }
+}

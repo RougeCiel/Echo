@@ -57,9 +57,37 @@ final class PlayerController {
         didSet { UserDefaults.standard.set(crossfade, forKey: "playback.crossfade") }
     }
 
+    /// Repeat off, the whole queue, or the current track (`QueueOrder`).
+    var repeatMode: RepeatMode = RepeatMode(rawValue: UserDefaults.standard.string(forKey: "playback.repeat") ?? "") ?? .off {
+        didSet {
+            UserDefaults.standard.set(repeatMode.rawValue, forKey: "playback.repeat")
+            if repeatMode != oldValue { refreshUpcoming() }
+            updateRemoteModes()
+        }
+    }
+    /// The queue is in shuffled order; `originalQueue` keeps the order to go back to.
+    private(set) var isShuffled = false
+    /// Playback speed, pitch kept (0.5 to 2).
+    var rate: Float = {
+        let saved = UserDefaults.standard.float(forKey: "playback.rate")
+        return saved > 0 ? saved : 1
+    }() {
+        didSet {
+            UserDefaults.standard.set(rate, forKey: "playback.rate")
+            applyRate()
+        }
+    }
+    static let rateChoices: [Float] = [0.5, 0.75, 1, 1.25, 1.5, 2]
+    /// Sleep timer: playback pauses at this time…
+    private(set) var sleepDeadline: Date?
+    /// …or at the end of the current track.
+    private(set) var sleepAtTrackEnd = false
+    static let sleepChoices = [5, 10, 15, 30, 45, 60, 90]
+
     var current: Track? { index.flatMap { queue.indices.contains($0) ? queue[$0] : nil } }
     var isPlaying: Bool { phase == .playing }
-    var hasNext: Bool { index.map { $0 + 1 < queue.count } ?? false }
+    var hasNext: Bool { index.flatMap { QueueOrder.skip(after: $0, count: queue.count, repeat: repeatMode) } != nil }
+    var sleepTimerActive: Bool { sleepDeadline != nil || sleepAtTrackEnd }
 
     /// The player of the current track. A crossfade starts the next track on a
     /// second player, which then becomes this one.
@@ -81,6 +109,12 @@ final class PlayerController {
     @ObservationIgnored private var statusObservation: NSKeyValueObservation?
     /// The torrent picked per release, so the rest of the album stays on it.
     @ObservationIgnored private var chosenTorrent: [String: TorrentCandidate] = [:]
+    /// The current track's release and torrent, to prepare the next track again
+    /// when repeat or shuffle changes which one it is.
+    @ObservationIgnored private var currentSource: (release: Release, torrent: TorrentCandidate)?
+    @ObservationIgnored private var originalQueue: [Track] = []
+    /// The next track to load starts paused (sleep timer at the end of a track).
+    @ObservationIgnored private var startPaused = false
     /// The track's range in the file played: a CUE track of a disc image plays
     /// from `clipStart` to `clipEnd` (nil: the end of the file).
     @ObservationIgnored private var clipStart: TimeInterval = 0
@@ -111,6 +145,7 @@ final class PlayerController {
     init(resolver: SourceResolver = .shared) {
         self.resolver = resolver
         attach(player)
+        player.defaultRate = rate
         configureAudioSession()
         observeAudioSession()
         configureRemoteCommands()
@@ -123,8 +158,58 @@ final class PlayerController {
 
     func play(_ tracks: [Track], startAt start: Int = 0) {
         guard tracks.indices.contains(start) else { return }
-        queue = tracks
-        load(start)
+        if isShuffled {
+            originalQueue = tracks
+            var generator = SystemRandomNumberGenerator()
+            queue = QueueOrder.shuffled(tracks, keeping: start, using: &generator).items
+            load(0)
+        } else {
+            queue = tracks
+            load(start)
+        }
+    }
+
+    /// Plays `tracks` in shuffled order, and leaves shuffle on.
+    func playShuffled(_ tracks: [Track]) {
+        guard !tracks.isEmpty else { return }
+        isShuffled = true
+        updateRemoteModes()
+        play(tracks, startAt: Int.random(in: tracks.indices))
+    }
+
+    /// Shuffles the queue around the current track, or puts back its order.
+    func toggleShuffle() {
+        if isShuffled {
+            let restored = QueueOrder.unshuffled(queue, original: originalQueue, current: index) { $0.id }
+            queue = restored.items
+            index = restored.current
+            originalQueue = []
+        } else {
+            originalQueue = queue
+            var generator = SystemRandomNumberGenerator()
+            let shuffled = QueueOrder.shuffled(queue, keeping: index, using: &generator)
+            queue = shuffled.items
+            if index != nil { index = shuffled.current }
+        }
+        isShuffled.toggle()
+        refreshUpcoming()
+        updateRemoteModes()
+    }
+
+    func cycleRepeat() { repeatMode = repeatMode.next }
+
+    /// Pauses after `minutes`; nil turns the sleep timer off.
+    func setSleepTimer(minutes: Int?) {
+        sleepAtTrackEnd = false
+        sleepDeadline = minutes.map { Date().addingTimeInterval(TimeInterval($0) * 60) }
+        refreshUpcoming()
+    }
+
+    /// Pauses when the current track ends.
+    func sleepAfterCurrentTrack() {
+        sleepDeadline = nil
+        sleepAtTrackEnd = true
+        refreshUpcoming()
     }
 
     func togglePlayPause() {
@@ -139,12 +224,34 @@ final class PlayerController {
 
     func next() {
         guard let i = index else { return }
-        if i + 1 < queue.count { load(i + 1) } else { stop() }
+        if let n = QueueOrder.skip(after: i, count: queue.count, repeat: repeatMode) { load(n) } else { stop() }
+    }
+
+    /// The track ended by itself: the next one by the repeat mode, the same one
+    /// again for repeat one, or a pause for the sleep timer.
+    private func advance() {
+        guard let i = index else { return }
+        if sleepAtTrackEnd {
+            sleepAtTrackEnd = false
+            startPaused = true
+        }
+        guard let n = QueueOrder.next(after: i, count: queue.count, repeat: repeatMode) else { stop(); return }
+        if n == i, playing != nil {
+            if startPaused { startPaused = false; player.pause(); phase = .paused }
+            elapsed = 0
+            openItem(at: 0)
+            updateNowPlaying()
+        } else {
+            load(n)
+        }
     }
 
     func previous() {
         guard let i = index else { return }
-        if elapsed > 3 || i == 0 { seek(to: 0) } else { load(i - 1) }
+        if elapsed > 3 { seek(to: 0) }
+        else if i > 0 { load(i - 1) }
+        else if repeatMode == .all, queue.count > 1 { load(queue.count - 1) }
+        else { seek(to: 0) }
     }
 
     func playAt(_ i: Int) {
@@ -188,6 +295,7 @@ final class PlayerController {
         stall.reset()
         duration = queue[i].duration
         sourceName = nil
+        currentSource = nil
         streamStatus = .init()
         phase = .findingSources
         pausedByInterruption = false
@@ -224,6 +332,7 @@ final class PlayerController {
                     }
                     try Task.checkCancellation()
                     chosenTorrent[release.id] = candidate
+                    currentSource = (release, candidate)
                     let range = await clipRange(for: track, matcher: matcher, release: release)
                     try Task.checkCancellation()
                     // A file already complete on disk (the cache, a prefetch) plays from it:
@@ -261,9 +370,11 @@ final class PlayerController {
     /// it is in the same torrent, else its own torrent started ahead of time
     /// (rate-limited until the current file is complete).
     private func prefetchNext(after i: Int, release: Release, torrent: TorrentCandidate) {
-        guard queue.indices.contains(i + 1) else { return }
-        let next = queue[i + 1]
         prepareTask?.cancel()
+        // Repeat one replays the file playing: nothing to prepare. Nor when the
+        // sleep timer stops at the end of this track.
+        guard !sleepAtTrackEnd, let n = QueueOrder.next(after: i, count: queue.count, repeat: repeatMode), n != i else { return }
+        let next = queue[n]
         prepareTask = Task { [weak self] in
             guard let self else { return }
             do {
@@ -279,7 +390,7 @@ final class PlayerController {
                 guard !Task.isCancelled, self.index == i else { return }
                 let wanted = TrackFileMatcher.Wanted(nextRelease.tracks.first { $0.id == next.id } ?? next)
                 let matcher = TrackFileMatcher(wanted: wanted, discCount: nextRelease.discCount ?? 1)
-                self.upcoming = Upcoming(index: i + 1, track: next, release: nextRelease, candidate: candidate, matcher: matcher)
+                self.upcoming = Upcoming(index: n, track: next, release: nextRelease, candidate: candidate, matcher: matcher)
                 self.session.prepare(magnet: candidate.magnet, infoHash: candidate.infoHash, matcher: matcher)
             } catch {
                 // Nothing prepared: the track starts from scratch when it comes up.
@@ -315,8 +426,9 @@ final class PlayerController {
         clipEnd = range?.end
         if let end = clipEnd { duration = end - clipStart }
         playing = (url, track)
+        phase = startPaused ? .paused : .playing
+        startPaused = false
         openItem(at: 0)
-        phase = .playing
         updateNowPlaying()
         endLoadingTask()
     }
@@ -324,7 +436,7 @@ final class PlayerController {
     /// A new item for the track playing, `offset` seconds into it.
     private func openItem(at offset: TimeInterval) {
         guard let url = playing?.url else { return }
-        let item = AVPlayerItem(url: url)
+        let item = makeItem(url)
         if let end = clipEnd { item.forwardPlaybackEndTime = CMTime(seconds: end, preferredTimescale: 600) }
         observe(item)
         player.replaceCurrentItem(with: item)
@@ -368,7 +480,7 @@ final class PlayerController {
                 return
             }
         }
-        next()
+        advance()
     }
 
     /// AVPlayer does not always post the end of a streamed file: the local
@@ -390,18 +502,21 @@ final class PlayerController {
     /// is complete on disk. Not for CUE tracks (ranges of one image).
     private func watchTransition() {
         guard phase == .playing, playing != nil, clipStart == 0, clipEnd == nil, fadingOut == nil,
-              let i = index, let upcoming, upcoming.index == i + 1, queue.indices.contains(upcoming.index),
+              !sleepAtTrackEnd, let i = index, let upcoming,
+              upcoming.index == QueueOrder.next(after: i, count: queue.count, repeat: repeatMode),
+              upcoming.index != i, queue.indices.contains(upcoming.index),
               queue[upcoming.index].id == upcoming.track.id else { return }
         let alreadyHandled = queuedItem != nil
         let url = alreadyHandled ? nil : session.localFileURL(for: upcoming.matcher, infoHash: upcoming.candidate.infoHash)
-        let remaining = duration > 0 ? max(0, duration - elapsed) : nil
+        // In seconds of real time: the fade runs on the wall clock.
+        let remaining = duration > 0 ? max(0, duration - elapsed) / Double(max(rate, 0.1)) : nil
         switch TransitionPolicy.plan(crossfade: crossfade, remaining: remaining, duration: duration,
                                      nextReady: url != nil, alreadyHandled: alreadyHandled) {
         case .wait:
             break
         case .enqueue:
             guard let url else { return }
-            let item = AVPlayerItem(url: url)
+            let item = makeItem(url)
             player.insert(item, after: player.currentItem)
             queuedItem = item
         case .crossfade(let seconds):
@@ -412,7 +527,8 @@ final class PlayerController {
 
     private func startCrossfade(to upcoming: Upcoming, url: URL, over seconds: TimeInterval) {
         let incoming = AVQueuePlayer()
-        let item = AVPlayerItem(url: url)
+        let item = makeItem(url)
+        incoming.defaultRate = rate
         incoming.volume = 0
         incoming.insert(item, after: nil)
         incoming.play()
@@ -471,6 +587,7 @@ final class PlayerController {
         stall.reset()
         sourceName = upcoming.candidate.name
         chosenTorrent[upcoming.release.id] = upcoming.candidate
+        currentSource = (upcoming.release, upcoming.candidate)
         observe(item)
         phase = .playing
         updateNowPlaying()
@@ -498,6 +615,10 @@ final class PlayerController {
     }
 
     private func watchStall() {
+        if let deadline = sleepDeadline, Date() >= deadline {
+            sleepDeadline = nil
+            if phase == .playing { togglePlayPause() }
+        }
         watchEnd()
         watchTransition()
         guard playing != nil, let i = index else { return }
@@ -520,6 +641,34 @@ final class PlayerController {
                 self.next()
             }
         }
+    }
+
+    /// An item for `url`, pitch kept when the speed changes.
+    private func makeItem(_ url: URL) -> AVPlayerItem {
+        let item = AVPlayerItem(url: url)
+        item.audioTimePitchAlgorithm = .spectral
+        return item
+    }
+
+    private func applyRate() {
+        for p in [player, fadingOut].compactMap({ $0 }) {
+            p.defaultRate = rate
+            if p.rate > 0 { p.rate = rate }
+        }
+        updateNowPlaying()
+    }
+
+    /// Prepares the next track again after repeat, shuffle or the sleep timer
+    /// changed which one follows: a queued item that no longer comes next is dropped.
+    private func refreshUpcoming() {
+        prepareTask?.cancel()
+        if let queuedItem {
+            player.remove(queuedItem)
+            self.queuedItem = nil
+        }
+        upcoming = nil
+        guard let i = index, let source = currentSource, playing != nil else { return }
+        prefetchNext(after: i, release: source.release, torrent: source.torrent)
     }
 
     private func tick(_ time: CMTime) {
@@ -615,11 +764,42 @@ final class PlayerController {
             MainActor.assumeIsolated { self?.previous() }
             return .success
         }
+        center.changeRepeatModeCommand.addTarget { [weak self] event in
+            guard let e = event as? MPChangeRepeatModeCommandEvent else { return .commandFailed }
+            MainActor.assumeIsolated {
+                switch e.repeatType {
+                case .off: self?.repeatMode = .off
+                case .one: self?.repeatMode = .one
+                case .all: self?.repeatMode = .all
+                @unknown default: break
+                }
+            }
+            return .success
+        }
+        center.changeShuffleModeCommand.addTarget { [weak self] event in
+            guard let e = event as? MPChangeShuffleModeCommandEvent else { return .commandFailed }
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                if (e.shuffleType != .off) != self.isShuffled { self.toggleShuffle() }
+            }
+            return .success
+        }
+        updateRemoteModes()
         center.changePlaybackPositionCommand.addTarget { [weak self] event in
             guard let e = event as? MPChangePlaybackPositionCommandEvent else { return .commandFailed }
             MainActor.assumeIsolated { self?.seek(to: e.positionTime) }
             return .success
         }
+    }
+
+    private func updateRemoteModes() {
+        let center = MPRemoteCommandCenter.shared()
+        switch repeatMode {
+        case .off: center.changeRepeatModeCommand.currentRepeatType = .off
+        case .all: center.changeRepeatModeCommand.currentRepeatType = .all
+        case .one: center.changeRepeatModeCommand.currentRepeatType = .one
+        }
+        center.changeShuffleModeCommand.currentShuffleType = isShuffled ? .items : .off
     }
 
     private func updateNowPlaying() {
@@ -633,7 +813,8 @@ final class PlayerController {
             MPMediaItemPropertyAlbumTitle: track.releaseTitle ?? "",
             MPMediaItemPropertyPlaybackDuration: duration,
             MPNowPlayingInfoPropertyElapsedPlaybackTime: elapsed,
-            MPNowPlayingInfoPropertyPlaybackRate: phase == .playing ? 1.0 : 0.0,
+            MPNowPlayingInfoPropertyPlaybackRate: phase == .playing ? Double(rate) : 0.0,
+            MPNowPlayingInfoPropertyDefaultPlaybackRate: Double(rate),
         ]
         ArtworkLoader.shared.nowPlayingArtwork(for: track.artworkURL) { artwork in
             guard self.current?.id == track.id, let artwork else { return }
