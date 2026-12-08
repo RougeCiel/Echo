@@ -29,7 +29,7 @@ Décisions prises :
 - [x] `applyPriorities` ne remet plus à zéro les autres fichiers du torrent.
 - [x] 3 tests hors ligne : changement de fichier, préchargement, métadonnée dans la reprise. 52 tests au total, 0 échec.
 - [x] **Plusieurs torrents actifs par session** : la piste suivante d'un autre album démarre sur un deuxième streamer préparé à l'avance, bridé à 512 Kio/s (`downloadRateLimit`) tant que le fichier en cours n'est pas complet, puis promu quand le titre arrive. Testé sur deux torrents en parallèle, un serveur chacun.
-- [ ] **Profil « audio »** : seuils de démarrage adaptés aux fichiers de 5 à 100 Mo, plus `moov` des M4A en fin de fichier pour le préchargement.
+- [x] **Profil « audio »** (`PTStreamProfileAudio`) : tête prête de 512 Kio, fenêtre de 8 Mio devant le lecteur (seule la tête en priorité maximale), dernière pièce attendue seulement pour M4A/MP4/ALAC (`moov` en fin), ni FLAC ni MP3.
 - [x] **Cache persistant** :
   - un dossier par torrent, nommé par son info-hash (`directoryName`) ;
   - les données de reprise sont gardées après la lecture ;

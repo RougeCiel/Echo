@@ -191,6 +191,8 @@ extension TorrentStreamSession {
             // One folder per torrent whatever magnet names it: the cache finds it again.
             streamer.directoryName = StreamCache.folderName(for: infoHash)
             streamer.downloadRateLimit = rateLimit
+            // Audio: a small ready head, the tail only where the format keeps its index there.
+            streamer.streamProfile = .audio
 
             DispatchQueue.main.asyncAfter(deadline: .now() + metadataTimeout) { [weak self] in
                 guard let self, self.readyURL == nil, self.failure == nil, !self.streamer.hasMetadata else { return }
