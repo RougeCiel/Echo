@@ -70,6 +70,13 @@ final class PlayerController {
     /// from `clipStart` to `clipEnd` (nil: the end of the file).
     @ObservationIgnored private var clipStart: TimeInterval = 0
     @ObservationIgnored private var clipEnd: TimeInterval?
+    /// Stall recovery (`StallPolicy`): the item playing, reopened at the same
+    /// position when AVPlayer gave up on it or stays stuck.
+    @ObservationIgnored private var stall = StallPolicy()
+    @ObservationIgnored private var stallTimer: Timer?
+    @ObservationIgnored private var playing: (url: URL, track: Track)?
+    @ObservationIgnored private var itemFailed = false
+    @ObservationIgnored private var itemFailure: String?
     /// Paused by an audio interruption (a call): resumed when it ends, if the system says so.
     @ObservationIgnored private var pausedByInterruption = false
     #if os(iOS) || os(tvOS)
@@ -88,6 +95,9 @@ final class PlayerController {
         configureAudioSession()
         observeAudioSession()
         configureRemoteCommands()
+        stallTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.watchStall() }
+        }
     }
 
     // MARK: Queue
@@ -138,6 +148,7 @@ final class PlayerController {
         elapsed = 0
         duration = 0
         sourceName = nil
+        playing = nil
         updateNowPlaying()
         endLoadingTask()
     }
@@ -151,6 +162,8 @@ final class PlayerController {
         elapsed = 0
         clipStart = 0
         clipEnd = nil
+        playing = nil
+        stall.reset()
         duration = queue[i].duration
         sourceName = nil
         streamStatus = .init()
@@ -274,6 +287,18 @@ final class PlayerController {
         clipStart = range?.start ?? 0
         clipEnd = range?.end
         if let end = clipEnd { duration = end - clipStart }
+        playing = (url, track)
+        openItem(at: 0)
+        phase = .playing
+        updateNowPlaying()
+        endLoadingTask()
+    }
+
+    /// A new item for the track playing, `offset` seconds into it.
+    private func openItem(at offset: TimeInterval) {
+        guard let url = playing?.url else { return }
+        itemFailed = false
+        itemFailure = nil
         let item = AVPlayerItem(url: url)
         if let end = clipEnd { item.forwardPlaybackEndTime = CMTime(seconds: end, preferredTimescale: 600) }
         statusObservation = item.observe(\.status) { [weak self] item, _ in
@@ -282,7 +307,8 @@ final class PlayerController {
             let seconds = item.duration.seconds
             Task { @MainActor in
                 guard let self else { return }
-                if failed { self.phase = .failed(message ?? "Lecture impossible.") }
+                // Reopened by the stall watch (watchStall), up to twice a minute.
+                if failed { self.itemFailed = true; self.itemFailure = message }
                 else if seconds.isFinite, seconds > 0 {
                     self.duration = (self.clipEnd.map { min($0, seconds) } ?? seconds) - self.clipStart
                     self.updateNowPlaying()
@@ -294,13 +320,32 @@ final class PlayerController {
             MainActor.assumeIsolated { self?.next() }
         }
         player.replaceCurrentItem(with: item)
-        if clipStart > 0 {
-            item.seek(to: CMTime(seconds: clipStart, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero, completionHandler: nil)
+        if clipStart + offset > 0 {
+            item.seek(to: CMTime(seconds: clipStart + offset, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero, completionHandler: nil)
         }
-        player.play()
-        phase = .playing
-        updateNowPlaying()
-        endLoadingTask()
+        if phase != .paused { player.play() }
+    }
+
+    private func watchStall() {
+        guard playing != nil, let i = index else { return }
+        let waiting = phase == .playing && player.timeControlStatus == .waitingToPlayAtSpecifiedRate
+        let action = stall.tick(now: ProcessInfo.processInfo.systemUptime, waiting: waiting, failed: itemFailed,
+                                downloading: streamStatus.downloadSpeed > 0)
+        switch action {
+        case .none:
+            break
+        case .reopen:
+            openItem(at: elapsed)
+        case .fail:
+            playing = nil
+            player.replaceCurrentItem(with: nil)
+            unavailable.insert(queue[i].id)
+            phase = .failed(itemFailure ?? "Lecture bloquée : la source ne répond plus.")
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
+                guard let self, self.index == i, self.hasNext else { return }
+                self.next()
+            }
+        }
     }
 
     private func tick(_ time: CMTime) {

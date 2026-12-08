@@ -56,7 +56,7 @@ Décisions prises :
 
 ## Phase 4 — Lecteur
 - [ ] AVQueuePlayer pour enchaîner sans blanc, fondu enchaîné à deux lecteurs (courbe à puissance égale, 1 à 12 s).
-- [ ] Reprise sur blocage : surveillance de 12 s, 2 essais par minute, diagnostic via `firstMissingOffset`.
+- [x] **Reprise sur blocage** (`StallPolicy`) : un élément en échec ou bloqué 12 s (36 s si des octets arrivent encore) est rouvert à la même position, au plus 2 fois par minute. Au-delà, la source est abandonnée et le titre suivant démarre. Reste à faire : diagnostic via `firstMissingOffset` et bascule vers un autre torrent.
 - [ ] Égaliseur par `MTAudioProcessingTap` : biquads de 3 à 32 bandes, préampli, AutoEQ, ReplayGain, mono, crossfeed.
 - [ ] Aléatoire, répétition, radio et lecture automatique, minuteur de sommeil, vitesse de lecture.
 - [ ] VLCKit (optionnel) pour l'Ogg/Opus.
