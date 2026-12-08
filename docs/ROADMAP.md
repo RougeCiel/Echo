@@ -91,7 +91,8 @@ Décisions prises :
   - les téléchargements deviennent une page de la Bibliothèque.
 - [ ] Dossiers et épingles de playlists, import du JSON de la version web.
 - [ ] Comptes Better Auth (`api.monochrome.st`) et `/api/sync`.
-- [ ] Paroles (LRCLIB, synchronisées), scrobbling (Last.fm, Libre.fm, ListenBrainz, Maloja).
+- [x] **Paroles** (LRCLIB) : bouton à côté du titre sur l'écran de lecture. Sur iPhone elles prennent la place de la pochette, sur grand écran celle de la file d'attente. Synchronisées : la ligne chantée est surlignée et centrée, un toucher sur une ligne y saute. Sinon texte brut, ou « Instrumental ». Recherche exacte (titre sans « feat. » ni mention de bande originale, artiste, album, durée), puis recherche libre à 5 s près, synchronisées d'abord. Cache disque (une absence est recherchée à nouveau après une semaine).
+- [ ] Scrobbling (Last.fm, Libre.fm, ListenBrainz, Maloja).
 - [ ] Recommandations (Apple Music, Deezer), explore, sélection éditoriale, playlists communautaires.
 - [ ] Profils (code PIN, enfant) repris de PopcornTimeTV.
 - [ ] Intégrations Apple : CarPlay, widgets, App Intents, TopShelf, liens profonds `monochrome://`.

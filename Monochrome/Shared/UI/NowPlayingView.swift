@@ -1,8 +1,11 @@
 import MonochromeKit
 import SwiftUI
 
-private extension PlayerController {
+extension PlayerController {
     var canSeek: Bool { phase == .playing || phase == .paused }
+}
+
+private extension PlayerController {
     var isFailed: Bool { if case .failed = phase { return true } else { return false } }
     /// The track that follows when this one ends, by the repeat mode.
     var upNext: Track? {
@@ -185,6 +188,7 @@ struct NowPlayingView: View {
     /// Set when presented modally (iOS): shows the dismiss button.
     var onDismiss: (() -> Void)?
     @State private var scrubbing: TimeInterval?
+    @AppStorage("player.showsLyrics") private var showsLyrics = false
 
     var body: some View {
         ZStack {
@@ -193,16 +197,24 @@ struct NowPlayingView: View {
                     let wide = geo.size.width > 760
                     if wide {
                         HStack(alignment: .center, spacing: 64 * Metrics.scale) {
-                            mediaColumn(track, width: min(geo.size.height * 0.5, 440 * Metrics.scale))
-                            queuePane(scrolls: true)
-                                .frame(maxWidth: 620 * Metrics.scale, maxHeight: geo.size.height * 0.8)
+                            mediaColumn(track, width: min(geo.size.height * 0.5, 440 * Metrics.scale), lyricsInPlace: false)
+                            Group {
+                                if showsLyrics {
+                                    LyricsPanel(track: track)
+                                        .padding(.horizontal, 24 * Metrics.scale)
+                                        .glassPanel(cornerRadius: 20 * Metrics.scale)
+                                } else {
+                                    queuePane(scrolls: true)
+                                }
+                            }
+                            .frame(maxWidth: 620 * Metrics.scale, maxHeight: geo.size.height * 0.8)
                         }
                         .padding(.horizontal, 56 * Metrics.scale)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                     } else {
                         ScrollView {
                             VStack(spacing: 28) {
-                                mediaColumn(track, width: min(geo.size.width - 48, 420))
+                                mediaColumn(track, width: min(geo.size.width - 48, 420), lyricsInPlace: true)
                                 queuePane(scrolls: false)
                             }
                             .padding(.horizontal, 24)
@@ -264,14 +276,25 @@ struct NowPlayingView: View {
             .accessibilityHidden(true)
     }
 
-    private func mediaColumn(_ track: Track, width: CGFloat) -> some View {
+    /// `lyricsInPlace`: on a narrow screen the lyrics take the cover's place.
+    private func mediaColumn(_ track: Track, width: CGFloat, lyricsInPlace: Bool) -> some View {
         VStack(alignment: .leading, spacing: 18 * Metrics.scale) {
-            ArtworkView(url: track.artworkURL, cornerRadius: 18 * Metrics.scale)
-                .frame(width: width, height: width)
-                .shadow(color: .black.opacity(0.4), radius: 40, y: 24)
-                .scaleEffect(player.isPlaying || player.phase.isLoading ? 1 : 0.94)
-                .animation(.spring(response: 0.45, dampingFraction: 0.8), value: player.isPlaying)
+            if lyricsInPlace && showsLyrics {
+                LyricsPanel(track: track)
+                    .padding(.horizontal, 20)
+                    .frame(width: width, height: width)
+                    .glassPanel(cornerRadius: 18 * Metrics.scale)
+                    .transition(.opacity)
+            } else {
+                ArtworkView(url: track.artworkURL, cornerRadius: 18 * Metrics.scale)
+                    .frame(width: width, height: width)
+                    .shadow(color: .black.opacity(0.4), radius: 40, y: 24)
+                    .scaleEffect(player.isPlaying || player.phase.isLoading ? 1 : 0.94)
+                    .animation(.spring(response: 0.45, dampingFraction: 0.8), value: player.isPlaying)
+                    .transition(.opacity)
+            }
 
+            HStack(alignment: .top, spacing: 12) {
             VStack(alignment: .leading, spacing: 4 * Metrics.scale) {
                 HStack(spacing: 8) {
                     Text(track.title)
@@ -291,6 +314,9 @@ struct NowPlayingView: View {
                         .foregroundStyle(Color.white.opacity(0.5))
                         .lineLimit(1)
                 }
+            }
+                Spacer(minLength: 0)
+                lyricsButton
             }
 
             VStack(spacing: 4) {
@@ -355,6 +381,18 @@ struct NowPlayingView: View {
         .buttonStyle(MonoIconButtonStyle(diameter: 40 * Metrics.scale))
         .accessibilityLabel("Répéter")
         .accessibilityValue(player.repeatMode == .off ? "Désactivé" : player.repeatMode == .all ? "Toute la file" : "Ce titre")
+    }
+
+    private var lyricsButton: some View {
+        Button {
+            withAnimation(.easeInOut(duration: 0.25)) { showsLyrics.toggle() }
+        } label: {
+            Image(systemName: showsLyrics ? "quote.bubble.fill" : "quote.bubble")
+                .font(.system(size: 16 * Metrics.scale, weight: .semibold))
+                .foregroundStyle(showsLyrics ? Mono.foreground : Mono.mutedForeground)
+        }
+        .buttonStyle(MonoIconButtonStyle(diameter: 40 * Metrics.scale))
+        .accessibilityLabel(showsLyrics ? "Masquer les paroles" : "Paroles")
     }
 
     private var likeButton: some View {

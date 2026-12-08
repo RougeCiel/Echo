@@ -44,7 +44,18 @@ final class PlayerController {
     private(set) var queue: [Track] = []
     private(set) var index: Int?
     private(set) var phase: Phase = .idle
-    private(set) var elapsed: TimeInterval = 0
+    private(set) var elapsed: TimeInterval = 0 {
+        didSet { elapsedStamp = Date() }
+    }
+    /// When `elapsed` was last set (every half second while playing).
+    @ObservationIgnored private var elapsedStamp = Date()
+
+    /// The position at `date`, between two updates of `elapsed` (synced lyrics).
+    func position(at date: Date) -> TimeInterval {
+        guard phase == .playing else { return elapsed }
+        let p = elapsed + min(max(0, date.timeIntervalSince(elapsedStamp)), 1)
+        return duration > 0 ? min(p, duration) : p
+    }
     private(set) var duration: TimeInterval = 0
     /// The torrent the current track streams from.
     private(set) var sourceName: String?
