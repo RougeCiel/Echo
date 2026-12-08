@@ -154,12 +154,17 @@ final class PlayerController {
     @ObservationIgnored private var loadingTask: UIBackgroundTaskIdentifier = .invalid
     #endif
 
+    static let offlineSourceName = "Sur l'appareil"
+    /// The track playing comes from a download.
+    var isOffline: Bool { sourceName == Self.offlineSourceName }
+
     struct Upcoming {
         let index: Int
         let track: Track
-        let release: Release
-        let candidate: TorrentCandidate
-        let matcher: TrackFileMatcher
+        /// From a torrent: its release, torrent and file.
+        var torrent: (release: Release, candidate: TorrentCandidate, matcher: TrackFileMatcher)?
+        /// Downloaded: its file (never a range of an image, which loads as usual).
+        var offlineURL: URL?
     }
 
     init(resolver: SourceResolver = .shared, catalog: any MusicCatalog = Catalog.shared) {
@@ -421,6 +426,13 @@ final class PlayerController {
     }
 
     private func stream(_ track: Track, at i: Int) async {
+        // Downloaded: from the device, no torrent.
+        if let offline = DownloadManager.shared.localTrack(id: track.id) {
+            sourceName = Self.offlineSourceName
+            startPlayback(offline.url, track: track, range: offline.range)
+            prefetchNext(after: i, release: nil)
+            return
+        }
         do {
             let (release, listed) = try await resolver.playableRelease(for: track)
             try Task.checkCancellation()
@@ -455,7 +467,7 @@ final class PlayerController {
                     // always post (watchEnd), so the next track follows without a gap.
                     let local = range == nil ? session.localFileURL(for: matcher, infoHash: candidate.infoHash) : nil
                     startPlayback(local ?? url, track: track, range: range)
-                    prefetchNext(after: i, release: release, torrent: candidate)
+                    prefetchNext(after: i, release: release)
                     return
                 } catch is CancellationError {
                     return
@@ -484,18 +496,25 @@ final class PlayerController {
     /// Prepares the next track while this one plays: its file prefetched when
     /// it is in the same torrent, else its own torrent started ahead of time
     /// (rate-limited until the current file is complete).
-    private func prefetchNext(after i: Int, release: Release, torrent: TorrentCandidate) {
+    private func prefetchNext(after i: Int, release: Release?) {
         prepareTask?.cancel()
         // Repeat one replays the file playing: nothing to prepare. Nor when the
         // sleep timer stops at the end of this track.
         guard !sleepAtTrackEnd, let n = QueueOrder.next(after: i, count: queue.count, repeat: repeatMode), n != i else { return }
         let next = queue[n]
+        if let offline = DownloadManager.shared.localTrack(id: next.id) {
+            if offline.range == nil { upcoming = Upcoming(index: n, track: next, offlineURL: offline.url) }
+            return
+        }
         prepareTask = Task { [weak self] in
             guard let self else { return }
             do {
-                let (nextRelease, listed) = next.releaseId == release.id
-                    ? (release, release.tracks.first { $0.id == next.id } ?? next)
-                    : try await self.resolver.playableRelease(for: next)
+                let nextRelease: Release, listed: Track
+                if let release, next.releaseId == release.id {
+                    (nextRelease, listed) = (release, release.tracks.first { $0.id == next.id } ?? next)
+                } else {
+                    (nextRelease, listed) = try await self.resolver.playableRelease(for: next)
+                }
                 let candidate: TorrentCandidate
                 if let chosen = self.chosenTorrent[nextRelease.id] {
                     candidate = chosen
@@ -507,7 +526,7 @@ final class PlayerController {
                 guard !Task.isCancelled, self.index == i else { return }
                 let wanted = TrackFileMatcher.Wanted(listed)
                 let matcher = TrackFileMatcher(wanted: wanted, discCount: nextRelease.discCount ?? 1)
-                self.upcoming = Upcoming(index: n, track: next, release: nextRelease, candidate: candidate, matcher: matcher)
+                self.upcoming = Upcoming(index: n, track: next, torrent: (nextRelease, candidate, matcher))
                 self.session.prepare(magnet: candidate.magnet, infoHash: candidate.infoHash, matcher: matcher)
             } catch {
                 // Nothing prepared: the track starts from scratch when it comes up.
@@ -520,22 +539,8 @@ final class PlayerController {
     /// nil for a track in its own file.
     private func clipRange(for track: Track, matcher: TrackFileMatcher, release: Release) async -> (start: TimeInterval, end: TimeInterval?)? {
         guard case .image(_, let cueIndex)? = session.location(of: matcher) else { return nil }
-        let wanted = matcher.wanted
-        if let sheet = await session.cueSheet(at: cueIndex) {
-            var number = wanted.trackNumber
-            // A sheet numbered differently from the catalog: by title.
-            if let n = number, let title = sheet.range(ofTrack: n)?.file.tracks.first(where: { $0.number == n })?.title,
-               TextNormalizer.normalize(title) != TextNormalizer.normalize(TextNormalizer.strippingEditionNoise(wanted.title)),
-               let byTitle = sheet.trackNumber(matching: wanted.title) {
-                number = byTitle
-            }
-            if number == nil { number = sheet.trackNumber(matching: wanted.title) }
-            if let n = number, let range = sheet.range(ofTrack: n) { return (range.start, range.end) }
-        }
-        let disc = wanted.discNumber ?? 1
-        let before = release.tracks.filter { ($0.discNumber ?? 1) == disc && ($0.trackNumber ?? 0) < (wanted.trackNumber ?? 0) }
-        let start = before.reduce(0) { $0 + $1.duration }
-        return (start, wanted.duration > 0 ? start + wanted.duration : nil)
+        let sheet = await session.cueSheet(at: cueIndex)
+        return TrackRange.inImage(wanted: matcher.wanted, sheet: sheet, releaseTracks: release.tracks)
     }
 
     private func startPlayback(_ url: URL, track: Track, range: (start: TimeInterval, end: TimeInterval?)? = nil) {
@@ -624,7 +629,8 @@ final class PlayerController {
               upcoming.index != i, queue.indices.contains(upcoming.index),
               queue[upcoming.index].id == upcoming.track.id else { return }
         let alreadyHandled = queuedItem != nil
-        let url = alreadyHandled ? nil : session.localFileURL(for: upcoming.matcher, infoHash: upcoming.candidate.infoHash)
+        let url = alreadyHandled ? nil : upcoming.offlineURL
+            ?? upcoming.torrent.flatMap { session.localFileURL(for: $0.matcher, infoHash: $0.candidate.infoHash) }
         // In seconds of real time: the fade runs on the wall clock.
         let remaining = duration > 0 ? max(0, duration - elapsed) / Double(max(rate, 0.1)) : nil
         switch TransitionPolicy.plan(crossfade: crossfade, remaining: remaining, duration: duration,
@@ -702,21 +708,30 @@ final class PlayerController {
         duration = upcoming.track.duration
         if let url = (item.asset as? AVURLAsset)?.url { playing = (url, upcoming.track) }
         stall.reset()
-        sourceName = upcoming.candidate.name
-        chosenTorrent[upcoming.release.id] = upcoming.candidate
-        currentSource = (upcoming.release, upcoming.candidate)
         observe(item)
         phase = .playing
-        updateNowPlaying()
         loadTask?.cancel()
+        guard let torrent = upcoming.torrent else {
+            // Downloaded: nothing to stream.
+            sourceName = Self.offlineSourceName
+            currentSource = nil
+            streamStatus = .init()
+            updateNowPlaying()
+            prefetchNext(after: i, release: nil)
+            return
+        }
+        sourceName = torrent.candidate.name
+        chosenTorrent[torrent.release.id] = torrent.candidate
+        currentSource = (torrent.release, torrent.candidate)
+        updateNowPlaying()
         loadTask = Task { [weak self] in
             guard let self else { return }
-            _ = try? await self.session.start(magnet: upcoming.candidate.magnet, infoHash: upcoming.candidate.infoHash,
-                                              matcher: upcoming.matcher) { [weak self] status in
+            _ = try? await self.session.start(magnet: torrent.candidate.magnet, infoHash: torrent.candidate.infoHash,
+                                              matcher: torrent.matcher) { [weak self] status in
                 self?.streamStatus = status
             }
             guard !Task.isCancelled, self.index == i else { return }
-            self.prefetchNext(after: i, release: upcoming.release, torrent: upcoming.candidate)
+            self.prefetchNext(after: i, release: torrent.release)
         }
     }
 
@@ -785,8 +800,8 @@ final class PlayerController {
             self.queuedItem = nil
         }
         upcoming = nil
-        guard let i = index, let source = currentSource, playing != nil else { return }
-        prefetchNext(after: i, release: source.release, torrent: source.torrent)
+        guard let i = index, playing != nil else { return }
+        prefetchNext(after: i, release: currentSource?.release)
     }
 
     private func tick(_ time: CMTime) {

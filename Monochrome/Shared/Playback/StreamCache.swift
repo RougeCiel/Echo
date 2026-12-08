@@ -39,6 +39,8 @@ final class StreamCache {
 
     /// Info-hashes of the torrents playing or prepared: never deleted.
     @ObservationIgnored var inUse: Set<String> = []
+    /// The torrent an offline download fills (DownloadManager): never deleted either.
+    @ObservationIgnored var downloading: Set<String> = []
 
     private init() {
         #if os(macOS)
@@ -83,7 +85,7 @@ final class StreamCache {
     func prune(inUse: Set<String>) {
         let quota = self.quota
         let dates = UserDefaults.standard.dictionary(forKey: Self.lastUsedKey) as? [String: Double] ?? [:]
-        let busy = Set(inUse.map(Self.folderName(for:)))
+        let busy = Set(inUse.union(downloading).map(Self.folderName(for:)))
         DispatchQueue.global(qos: .utility).async {
             let entries = Self.scan(dates: dates)
             let doomed = StreamCachePolicy.evictions(entries: entries, quota: quota, inUse: busy)
@@ -103,7 +105,7 @@ final class StreamCache {
 
     /// Empties the cache, except the torrents in use.
     func clear() {
-        let busy = Set(inUse.map(Self.folderName(for:)))
+        let busy = Set(inUse.union(downloading).map(Self.folderName(for:)))
         DispatchQueue.global(qos: .utility).async {
             let entries = Self.scan(dates: [:])
             for e in entries where !busy.contains(e.infoHash) { Self.delete(folder: e.infoHash) }
@@ -135,6 +137,9 @@ final class StreamCache {
         var total: Int64 = 0
         for case let url as URL in walker {
             guard let values = try? url.resourceValues(forKeys: Set(keys)), values.isRegularFile == true else { continue }
+            // A file also linked into the downloads is counted there: deleting it here frees nothing.
+            var info = stat()
+            if stat(url.path, &info) == 0, info.st_nlink > 1 { continue }
             total += Int64(values.totalFileAllocatedSize ?? 0)
         }
         return total

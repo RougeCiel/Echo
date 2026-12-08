@@ -1,0 +1,93 @@
+import XCTest
+@testable import MonochromeKit
+
+final class OfflineLibraryTests: XCTestCase {
+    private let artist = ArtistRef(id: "27", name: "Daft Punk")
+
+    private func track(_ n: Int, _ title: String, disc: Int? = nil, duration: TimeInterval = 200) -> Track {
+        Track(id: "t\(n)", title: title, artists: [artist], releaseId: "r1", duration: duration, trackNumber: n, discNumber: disc)
+    }
+
+    private var release: Release {
+        Release(id: "r1", title: "Discovery", artists: [artist], releaseDate: Date(timeIntervalSince1970: 978_307_200),
+                discCount: 1, tracks: [track(1, "One More Time"), track(2, "Aerodynamic"), track(3, "Digital Love")])
+    }
+
+    func testPlanFetchesEachTracksFile() {
+        let names = ["Discovery/01 - One More Time.flac", "Discovery/02 - Aerodynamic.flac",
+                     "Discovery/03 - Digital Love.flac", "Discovery/cover.jpg", "Discovery/log.txt"]
+        let plan = DownloadPlan(release: release, fileNames: names, fileSizes: [30, 20, 25, 1, 1])
+        XCTAssertEqual(plan.entries.map(\.trackId), ["t1", "t2", "t3"])
+        XCTAssertEqual(Set(plan.fileIndices), [0, 1, 2])
+        XCTAssertEqual(plan.totalBytes, 75)
+        XCTAssertEqual(plan.firstFile, 0)
+        XCTAssertTrue(plan.missing.isEmpty)
+    }
+
+    func testPlanReportsTracksTheTorrentLacks() {
+        let names = ["Discovery/01 - One More Time.flac", "Discovery/03 - Digital Love.flac"]
+        let plan = DownloadPlan(release: release, fileNames: names, fileSizes: [30, 25])
+        XCTAssertEqual(plan.missing, ["t2"])
+        XCTAssertEqual(plan.entries.count, 2)
+    }
+
+    func testPlanFetchesImageAndSheetOnce() {
+        let names = ["Discovery/Daft Punk - Discovery.flac", "Discovery/Daft Punk - Discovery.cue", "Discovery/cover.jpg"]
+        let plan = DownloadPlan(release: release, fileNames: names, fileSizes: [400, 1, 1])
+        XCTAssertEqual(plan.entries.count, 3)
+        XCTAssertEqual(plan.entries.first?.location, .image(audio: 0, cue: 1))
+        XCTAssertEqual(plan.fileIndices, [0, 1])
+        XCTAssertEqual(plan.totalBytes, 401)
+    }
+
+    func testRangeInImageFromSheetOrDurations() throws {
+        let sheet = try XCTUnwrap(CueSheet.parse("""
+        FILE "Discovery.flac" WAVE
+          TRACK 01 AUDIO
+            TITLE "One More Time"
+            INDEX 01 00:00:00
+          TRACK 02 AUDIO
+            TITLE "Aerodynamic"
+            INDEX 01 05:20:00
+          TRACK 03 AUDIO
+            TITLE "Digital Love"
+            INDEX 01 08:52:00
+        """))
+        let fromSheet = TrackRange.inImage(wanted: .init(release.tracks[1]), sheet: sheet, releaseTracks: release.tracks)
+        XCTAssertEqual(fromSheet.start, 320)
+        XCTAssertEqual(fromSheet.end, 532)
+        let estimated = TrackRange.inImage(wanted: .init(release.tracks[2]), sheet: nil, releaseTracks: release.tracks)
+        XCTAssertEqual(estimated.start, 400)
+        XCTAssertEqual(estimated.end, 600)
+    }
+
+    func testLibraryFindsSavesAndRemoves() throws {
+        var library = OfflineLibrary()
+        let offline = OfflineRelease(release: release, infoHash: String(repeating: "A", count: 40), torrentName: "Daft Punk - Discovery",
+                                     tracks: [OfflineTrack(track: release.tracks[2], path: "AAAA/03.flac"),
+                                              OfflineTrack(track: release.tracks[0], path: "AAAA/01.flac", start: 10, end: 20)],
+                                     bytes: 55)
+        library.upsert(offline)
+        XCTAssertEqual(library.track(id: "t3")?.path, "AAAA/03.flac")
+        XCTAssertNil(library.track(id: "t3")?.range)
+        XCTAssertEqual(library.track(id: "t1")?.range?.start, 10)
+        XCTAssertEqual(library.release(id: "r1")?.playableTracks.map(\.id), ["t1", "t3"], "in the album's order")
+        XCTAssertEqual(library.totalBytes, 55)
+
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("offline-\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: url) }
+        try library.save(to: url)
+        let loaded = OfflineLibrary.load(from: url)
+        // Decoding a release fills in its tracks' album title.
+        XCTAssertEqual(loaded.releases.map(\.id), ["r1"])
+        XCTAssertEqual(loaded.track(id: "t1")?.range?.end, 20)
+        XCTAssertEqual(loaded.releases.first?.tracks.map(\.path), ["AAAA/03.flac", "AAAA/01.flac"])
+        XCTAssertEqual(loaded.releases.first?.addedAt.timeIntervalSince1970 ?? 0, offline.addedAt.timeIntervalSince1970, accuracy: 0.001)
+        XCTAssertEqual(loaded.releases.first?.release.year, 2001)
+
+        XCTAssertFalse(library.isFolderShared(String(repeating: "A", count: 40), except: "r1"))
+        library.remove(id: "r1")
+        XCTAssertNil(library.track(id: "t3"))
+        XCTAssertEqual(OfflineLibrary.load(from: url.appendingPathExtension("missing")), OfflineLibrary())
+    }
+}

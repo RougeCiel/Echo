@@ -3,11 +3,12 @@ import SwiftUI
 
 /// The app's sections (the web sidebar's Home / Settings, plus the player).
 enum AppSection: Hashable, CaseIterable {
-    case search, nowPlaying, settings
+    case search, downloads, nowPlaying, settings
 
     var title: String {
         switch self {
         case .search: return "Rechercher"
+        case .downloads: return "Téléchargements"
         case .nowPlaying: return "À l'écoute"
         case .settings: return "Réglages"
         }
@@ -16,6 +17,7 @@ enum AppSection: Hashable, CaseIterable {
     var symbol: String {
         switch self {
         case .search: return "magnifyingglass"
+        case .downloads: return "arrow.down.circle"
         case .nowPlaying: return "play.circle"
         case .settings: return "gearshape"
         }
@@ -59,6 +61,10 @@ private struct PhoneRoot: View {
                 .modifier(MiniPlayerInset { showsPlayer = true })
                 .tabItem { Label(AppSection.search.title, systemImage: AppSection.search.symbol) }
                 .tag(AppSection.search)
+            DownloadsView()
+                .modifier(MiniPlayerInset { showsPlayer = true })
+                .tabItem { Label(AppSection.downloads.title, systemImage: AppSection.downloads.symbol) }
+                .tag(AppSection.downloads)
             SettingsView()
                 .modifier(MiniPlayerInset { showsPlayer = true })
                 .tabItem { Label(AppSection.settings.title, systemImage: AppSection.settings.symbol) }
@@ -123,6 +129,9 @@ private struct MacRoot: View {
         switch section {
         case .search:
             NavigationStack(path: $path) { SearchView(model: search) }
+                .modifier(MiniPlayerInset { section = .nowPlaying })
+        case .downloads:
+            DownloadsView()
                 .modifier(MiniPlayerInset { section = .nowPlaying })
         case .nowPlaying:
             NowPlayingView()
@@ -228,6 +237,7 @@ private struct TVRoot: View {
     private func page(_ section: AppSection) -> some View {
         switch section {
         case .search: NavigationStack { SearchView(model: search) }
+        case .downloads: DownloadsView()
         case .nowPlaying: NowPlayingView()
         case .settings: SettingsView()
         }

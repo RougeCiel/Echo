@@ -52,6 +52,7 @@ Décisions prises :
 - [x] **Fournisseurs Knaben et torrents-csv** en parallèle d'apibay, fusionnés par info-hash. Requêtes courtes (titre nettoyé, deux premiers artistes, sans accents, artiste seul, « discography » pour les singles). Correspondance d'artiste et de titre par mots entiers, noms HTML décodés. Sur 90 sorties tirées au hasard, 64 ont un torrent accepté au lieu de 33. Le lecteur essaie 6 torrents au lieu de 4.
 - [x] **Bitsearch** (index DHT, catégorie musique) en 4e fournisseur. **Autres sorties du même morceau** : quand l'album d'un titre n'a pas de torrent, ou seulement avec moins de 3 seeders, l'app cherche le morceau sur d'autres disques de l'artiste (album d'un single, best-of) via Deezer et prend la sortie la mieux partagée. **Source Torznab** optionnelle (Jackett, Prowlarr) dans Réglages › Sources, clé d'API dans le trousseau. Sur 47 albums de radios, 39 ont maintenant une source au lieu de 37 ; 3 des 9 titres restants se lisent depuis une autre sortie. Les autres sites publics testés (1337x, TorrentGalaxy, LimeTorrents, BTDigg, TheRARBG…) sont bloqués par DNS ou Cloudflare.
 - [x] Catalogue : la recherche ajoute `/search/releases`, et la page artiste complète sa discographie (l'API la limite à 10 albums et 10 singles).
+- [x] Correspondance plus stricte : un torrent « Lone Justice - … » n'est plus pris pour un album de Justice (dans « Artiste - Album », pas d'autres mots avant le nom, « The » excepté) ; les sigles (« D.A.N.C.E. ») et les mots courts se comparent en mots entiers dans les noms de fichiers.
 - [ ] Singles récents et sorties de niche sans torrent public. Comparer les durées des pistes pour écarter un autre enregistrement (live, réédition).
 - [ ] Interface : pagination de la recherche, tri et regroupement des longues discographies.
 - [ ] Résoudre la file d'attente à l'avance (2 ou 3 pistes) et récupérer leurs métadonnées en avance.
@@ -71,7 +72,15 @@ Décisions prises :
 - [ ] VLCKit (optionnel) pour l'Ogg/Opus.
 
 ## Phase 5 — Hors ligne
-- [ ] `PTTorrentDownloadManager` pour un album, une playlist ou une discographie ; `DownloadsStore` repris de PopcornTimeTV.
+- [x] **Albums téléchargés** (onglet Téléchargements, bouton sur la page d'un album) :
+  - un album à la fois, par un `PTTorrentStreamer` (le `PTTorrentDownloadManager` ne prend qu'un fichier vidéo par torrent) : le premier titre « streamé », les autres préchargés (`DownloadPlan`), images et feuilles CUE comprises ;
+  - dans le dossier du cache (ce qui a déjà été écouté resservira), puis chaque fichier complet est lié en dur dans Application Support/Monochrome/Downloads/<info-hash>/ : il reste quand le cache libère le torrent, sans seconde copie ;
+  - lecture hors ligne depuis les fichiers (plages des images CUE comprises), enchaînement sans blanc entre titres téléchargés ;
+  - file d'attente reprise au lancement ; un torrent tenu par le lecteur attend la fin de la lecture ;
+  - un torrent fini avant que les autres fichiers soient demandés est relancé sur un fichier manquant (le moteur ne reprend pas un torrent fini mis en pause : voir plus bas).
+- [ ] Moteur : `prefetchFileAtIndex:` sur un torrent fini (mis en pause par `finishTorrent:`) ne télécharge rien, même après `resume()` (la priorité du fichier ne prend pas). Touche aussi la lecture : piste en cache complète, puis préchargement de la suivante. Contourné pour les téléchargements : l'app demande les autres fichiers à chaque seconde dès que le flux a choisi son fichier (avant que celui-ci ne se termine), et repart sans données de reprise (`resumeData.fastresume`, part file) : reprise, le moteur remet à « ne pas télécharger » les fichiers demandés avant, ce qui déplace leurs données dans le part file et échoue (`partfile_read`, `file_open`) sur un fichier pas encore écrit.
+- [ ] Téléchargements en arrière-plan sur iOS (ils s'arrêtent quand l'app est suspendue).
+- [ ] Playlists et discographies.
 - [ ] Étiquetage (métadonnées du catalogue et pochette), export vers Fichiers / Finder.
 
 ## Phase 6 — Fonctions

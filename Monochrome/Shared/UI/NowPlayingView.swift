@@ -153,7 +153,12 @@ struct NowPlayingBar: View {
 
     @ViewBuilder
     private var streamBadge: some View {
-        if player.sourceName != nil {
+        if player.isOffline {
+            Image(systemName: "arrow.down.circle.fill")
+                .font(.caption)
+                .foregroundStyle(Mono.mutedForeground)
+                .accessibilityLabel("Téléchargé")
+        } else if player.sourceName != nil {
             let s = player.streamStatus
             Label("\(s.peers)", systemImage: "antenna.radiowaves.left.and.right")
                 .font(.caption.monospacedDigit())
@@ -431,7 +436,14 @@ struct NowPlayingView: View {
 
     @ViewBuilder
     private var sourceInfo: some View {
-        if let source = player.sourceName {
+        if player.isOffline {
+            HStack(spacing: 10 * Metrics.scale) {
+                Image(systemName: "arrow.down.circle.fill").foregroundStyle(Mono.foreground)
+                Text("Téléchargé, lu depuis l'appareil").foregroundStyle(Mono.foreground)
+                Spacer(minLength: 0)
+            }
+            .font(MonoFont.caption)
+        } else if let source = player.sourceName {
             let s = player.streamStatus
             HStack(spacing: 10 * Metrics.scale) {
                 Image(systemName: "antenna.radiowaves.left.and.right")

@@ -124,6 +124,9 @@ struct ReleaseView: View {
             } label: { Label("Aléatoire", systemImage: "shuffle") }
                 .monoSecondaryButtonStyle()
                 .disabled(tracks.count < 2)
+            if let release {
+                DownloadButton(release: release, iconOnly: compact)
+            }
         }
     }
 
