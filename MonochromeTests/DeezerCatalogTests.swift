@@ -22,6 +22,8 @@ final class DeezerCatalogTests: XCTestCase {
             "/artist/27/top": "deezer-artist-daft-punk-top.json",
             "/artist/27/albums": "deezer-artist-daft-punk-albums.json",
             "/artist/27/radio": "deezer-artist-daft-punk-radio.json",
+            "/chart/0": "deezer-chart.json",
+            "/editorial/0/selection": "deezer-editorial-selection.json",
         ]))
     }
 
@@ -35,6 +37,34 @@ final class DeezerCatalogTests: XCTestCase {
         XCTAssertNotNil(pusher.artworkURL)
         XCTAssertGreaterThan(pusher.duration, 60)
         XCTAssertFalse(r.releases.isEmpty)
+    }
+
+    func testHomeHasChartsAndSelection() async throws {
+        let feed = try await catalog().home()
+        XCTAssertEqual(feed.topTracks.count, 10)
+        XCTAssertEqual(feed.topTracks.first?.title, "Dai Dai")
+        XCTAssertTrue(feed.topTracks.allSatisfy { $0.releaseId != nil && !$0.artists.isEmpty && $0.duration > 0 })
+        XCTAssertFalse(feed.topReleases.isEmpty)
+        XCTAssertTrue(feed.topReleases.allSatisfy { $0.artworkURL != nil && !$0.artists.isEmpty })
+        XCTAssertEqual(feed.topArtists.count, 10)
+        XCTAssertEqual(feed.selection.first?.title, "Wrath")
+        XCTAssertFalse(feed.isEmpty)
+    }
+
+    func testHomeFailsOnlyWhenEverythingFails() async {
+        let offline = DeezerCatalog(transport: DeezerFixtures(routes: [:]))
+        do {
+            _ = try await offline.home()
+            XCTFail("expected an error")
+        } catch {}
+    }
+
+    func testLatestReleasesAreNewestFirstAndCredited() async throws {
+        let releases = try await catalog().latestReleases(of: ArtistRef(id: "27", name: "Daft Punk"))
+        XCTAssertFalse(releases.isEmpty)
+        XCTAssertTrue(releases.allSatisfy { $0.artists.first?.name == "Daft Punk" })
+        let dates = releases.compactMap(\.releaseDate)
+        XCTAssertEqual(dates, dates.sorted(by: >))
     }
 
     func testRadioMixesTheArtistWithSimilarOnes() async throws {

@@ -230,7 +230,7 @@ struct ArtistLinks: View {
 }
 
 /// Icon only on a phone's narrow header, icon and title elsewhere.
-private struct CompactLabelStyle: LabelStyle {
+struct CompactLabelStyle: LabelStyle {
     let iconOnly: Bool
     func makeBody(configuration: Configuration) -> some View {
         if iconOnly { Label(configuration).labelStyle(.iconOnly) } else { Label(configuration).lineLimit(1) }

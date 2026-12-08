@@ -11,11 +11,37 @@ public protocol MusicCatalog: Sendable {
     /// Ids of the artist's releases holding the same song as `track` (the
     /// album of a single, a best-of…), its own release included.
     func releaseIds(containing track: Track) async throws -> [String]
+    /// What the home page shows: charts and an editorial selection.
+    func home() async throws -> HomeFeed
+    /// The artist's releases, newest first.
+    func latestReleases(of artist: ArtistRef) async throws -> [Release]
 }
 
 public extension MusicCatalog {
     func radio(artistId: String) async throws -> [Track] { [] }
     func releaseIds(containing track: Track) async throws -> [String] { [] }
+    func home() async throws -> HomeFeed { .empty }
+    func latestReleases(of artist: ArtistRef) async throws -> [Release] { [] }
+}
+
+/// The home page's catalog shelves.
+public struct HomeFeed: Sendable {
+    public var topTracks: [Track]
+    public var topReleases: [Release]
+    public var topArtists: [ArtistSummary]
+    /// Recent releases picked by the catalog's editors.
+    public var selection: [Release]
+
+    public static let empty = HomeFeed(topTracks: [], topReleases: [], topArtists: [], selection: [])
+
+    public init(topTracks: [Track], topReleases: [Release], topArtists: [ArtistSummary], selection: [Release]) {
+        self.topTracks = topTracks
+        self.topReleases = topReleases
+        self.topArtists = topArtists
+        self.selection = selection
+    }
+
+    public var isEmpty: Bool { topTracks.isEmpty && topReleases.isEmpty && topArtists.isEmpty && selection.isEmpty }
 }
 
 extension CatalogClient: MusicCatalog {}
@@ -105,6 +131,24 @@ public actor DeezerCatalog: MusicCatalog {
         }
     }
 
+    public func home() async throws -> HomeFeed {
+        async let chart: DChart = get("chart/0", ["limit": "20"])
+        async let selection: Page<DAlbum> = get("editorial/0/selection", ["limit": "20"])
+        let c = try? await chart
+        let picks = Self.distinctReleases(((try? await selection.data) ?? []).map { $0.release() })
+        guard c != nil || !picks.isEmpty else { throw CatalogError.decoding("Deezer chart") }
+        return HomeFeed(topTracks: (c?.tracks?.data ?? []).map { $0.track() },
+                        topReleases: Self.distinctReleases((c?.albums?.data ?? []).map { $0.release() }),
+                        topArtists: (c?.artists?.data ?? []).map(\.summary),
+                        selection: picks)
+    }
+
+    public func latestReleases(of artist: ArtistRef) async throws -> [Release] {
+        let page: Page<DAlbum> = try await get("artist/\(artist.id)/albums", ["limit": "200"])
+        return Self.distinctReleases(page.data.map { $0.release(artist: artist) })
+            .sorted { ($0.releaseDate ?? .distantPast) > ($1.releaseDate ?? .distantPast) }
+    }
+
     /// Deezer lists the same release several times (explicit and clean,
     /// reissues under the same title): one per title, artist and kind.
     static func distinctReleases(_ releases: [Release]) -> [Release] {
@@ -167,6 +211,12 @@ private struct Page<T: Decodable>: Decodable {
         data = (try c.decodeIfPresent(LossyArray<T>.self, forKey: .data))?.elements ?? []
     }
     enum Key: String, CodingKey { case data }
+}
+
+private struct DChart: Decodable {
+    let tracks: Page<DTrack>?
+    let albums: Page<DAlbum>?
+    let artists: Page<DArtist>?
 }
 
 struct DError: Decodable {

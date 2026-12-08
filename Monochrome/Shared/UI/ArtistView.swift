@@ -96,22 +96,26 @@ struct ArtistView: View {
                 bioView(bio)
             }
             HStack(spacing: 10 * Metrics.scale) {
-                Button { player.play(a.topTracks) } label: { Label("Lire", systemImage: "play.fill") }
+                Button { player.play(a.topTracks) } label: { Label("Lire", systemImage: "play.fill").lineLimit(1).fixedSize() }
                     .buttonStyle(MonoPrimaryButtonStyle())
                     .disabled(a.topTracks.isEmpty)
-                Button { player.playShuffled(a.topTracks) } label: { Label("Aléatoire", systemImage: "shuffle") }
+                Button { player.playShuffled(a.topTracks) } label: {
+                    Label("Aléatoire", systemImage: "shuffle").labelStyle(CompactLabelStyle(iconOnly: compact))
+                }
                     .monoSecondaryButtonStyle()
+                    .accessibilityLabel("Aléatoire")
                     .disabled(a.topTracks.count < 2)
                 Button { player.startRadio(artist: ArtistRef(id: a.id, name: a.name)) } label: {
-                    Label("Radio", systemImage: "dot.radiowaves.left.and.right")
+                    Label("Radio", systemImage: "dot.radiowaves.left.and.right").labelStyle(CompactLabelStyle(iconOnly: compact))
                 }
                 .monoSecondaryButtonStyle()
+                .accessibilityLabel("Radio")
                 .disabled(player.isStartingRadio)
                 let following = library.library.isFollowing(a.id)
                 Button {
                     library.update { $0.toggleFollow(FollowedArtist(id: a.id, name: a.name, avatarURL: a.avatarURL)) }
                 } label: {
-                    Label(following ? "Suivi" : "Suivre", systemImage: following ? "checkmark" : "plus")
+                    Label(following ? "Suivi" : "Suivre", systemImage: following ? "checkmark" : "plus").lineLimit(1).fixedSize()
                 }
                 .monoSecondaryButtonStyle()
             }

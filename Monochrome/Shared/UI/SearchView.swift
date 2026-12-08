@@ -2,8 +2,7 @@ import MonochromeKit
 import SwiftUI
 
 /// Home and search: the web's search page (title, Tracks / Albums / Artists
-/// tabs, track list and card grids). With no query, a welcome like the web's
-/// first-run home.
+/// tabs, track list and card grids). With no query, the home page.
 struct SearchView: View {
     typealias Filter = SearchModel.Filter
     @Bindable var model: SearchModel
@@ -36,7 +35,7 @@ struct SearchView: View {
                     // Debounce or request in flight.
                     ProgressView().controlSize(.large).frame(maxWidth: .infinity).padding(.top, 120)
                 } else {
-                    welcome
+                    HomeView()
                 }
             }
             .padding(.vertical, 16 * Metrics.scale)
@@ -48,26 +47,6 @@ struct SearchView: View {
         .task(id: query) { await search() }
         .navigationDestination(for: Release.self) { ReleaseView(releaseId: $0.id, preview: $0) }
         .navigationDestination(for: ArtistLink.self) { ArtistView(artistId: $0.id) }
-    }
-
-    // MARK: Welcome
-
-    private var welcome: some View {
-        VStack(spacing: 18 * Metrics.scale) {
-            EchoLogo(size: 56 * Metrics.scale)
-                .padding(.bottom, 8)
-            Text("Bienvenue sur Echo")
-                .font(MonoFont.pageTitle)
-                .foregroundStyle(Mono.foreground)
-                .multilineTextAlignment(.center)
-            Text("Cherche un artiste, un album ou un titre pour commencer.")
-                .font(MonoFont.secondary)
-                .foregroundStyle(Mono.mutedForeground)
-                .multilineTextAlignment(.center)
-        }
-        .padding(.horizontal, Metrics.pagePadding)
-        .padding(.top, 80 * Metrics.scale)
-        .frame(maxWidth: .infinity)
     }
 
     // MARK: Results
