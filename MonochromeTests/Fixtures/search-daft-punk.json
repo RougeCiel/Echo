@@ -1,0 +1,490 @@
+{
+ "tracks": [
+  {
+   "id": "155102878162227200",
+   "trackId": "155102878162227200",
+   "title": "Digital Love",
+   "artistIds": [
+    "153542153123926016"
+   ],
+   "artistNames": [
+    "Daft Punk"
+   ],
+   "releaseId": "155102851176075264",
+   "artwork": "https://tracks.monochrome.st/proxy/mi/155102851176075264-1A01.jpg",
+   "explicit": false,
+   "playable": true,
+   "duration": 301373,
+   "isrc": "GBDUW0000058",
+   "recordingId": "156636383111286784",
+   "searchPriority": 0
+  },
+  {
+   "id": "155102871061270528",
+   "trackId": "155102871061270528",
+   "title": "One More Time",
+   "artistIds": [
+    "153542153123926016"
+   ],
+   "artistNames": [
+    "Daft Punk"
+   ],
+   "releaseId": "155102851176075264",
+   "artwork": "https://tracks.monochrome.st/proxy/mi/155102851176075264-1A01.jpg",
+   "explicit": false,
+   "playable": true,
+   "duration": 320357,
+   "isrc": "GBDUW0000053",
+   "recordingId": "156636455916015616",
+   "searchPriority": 0
+  },
+  {
+   "id": "155102906377310208",
+   "trackId": "155102906377310208",
+   "title": "Veridis Quo",
+   "artistIds": [
+    "153542153123926016"
+   ],
+   "artistNames": [
+    "Daft Punk"
+   ],
+   "releaseId": "155102851176075264",
+   "artwork": "https://tracks.monochrome.st/proxy/mi/155102851176075264-1A01.jpg",
+   "explicit": false,
+   "playable": true,
+   "duration": 345186,
+   "isrc": "GBDUW0000066",
+   "recordingId": "156636896351490048",
+   "searchPriority": 0
+  },
+  {
+   "id": "155102881689636864",
+   "trackId": "155102881689636864",
+   "title": "Harder, Better, Faster, Stronger",
+   "artistIds": [
+    "153542153123926016"
+   ],
+   "artistNames": [
+    "Daft Punk"
+   ],
+   "releaseId": "155102851176075264",
+   "artwork": "https://tracks.monochrome.st/proxy/mi/155102851176075264-1A01.jpg",
+   "explicit": false,
+   "playable": true,
+   "duration": 226413,
+   "isrc": "GBDUW0000059",
+   "recordingId": "156636390044471296",
+   "searchPriority": 0
+  },
+  {
+   "id": "155102902854094848",
+   "trackId": "155102902854094848",
+   "title": "Voyager",
+   "artistIds": [
+    "153542153123926016"
+   ],
+   "artistNames": [
+    "Daft Punk"
+   ],
+   "releaseId": "155102851176075264",
+   "artwork": "https://tracks.monochrome.st/proxy/mi/155102851176075264-1A01.jpg",
+   "explicit": false,
+   "playable": true,
+   "duration": 227866,
+   "isrc": "GBDUW0000065",
+   "recordingId": "156636820224872448",
+   "searchPriority": 0
+  },
+  {
+   "id": "155102899326685184",
+   "trackId": "155102899326685184",
+   "title": "Something About Us",
+   "artistIds": [
+    "153542153123926016"
+   ],
+   "artistNames": [
+    "Daft Punk"
+   ],
+   "releaseId": "155102851176075264",
+   "artwork": "https://tracks.monochrome.st/proxy/mi/155102851176075264-1A01.jpg",
+   "explicit": false,
+   "playable": true,
+   "duration": 232666,
+   "isrc": "GBDUW0000064",
+   "recordingId": "156636676444131328",
+   "searchPriority": 0
+  },
+  {
+   "id": "155102888748650496",
+   "trackId": "155102888748650496",
+   "title": "Nightvision",
+   "artistIds": [
+    "153542153123926016"
+   ],
+   "artistNames": [
+    "Daft Punk"
+   ],
+   "releaseId": "155102851176075264",
+   "artwork": "https://tracks.monochrome.st/proxy/mi/155102851176075264-1A01.jpg",
+   "explicit": false,
+   "playable": true,
+   "duration": 104466,
+   "isrc": "GBDUW0000061",
+   "recordingId": "156636478787555328",
+   "searchPriority": 0
+  },
+  {
+   "id": "154008127996432384",
+   "trackId": "154008127996432384",
+   "title": "euphoria",
+   "artistIds": [
+    "153540612384100352"
+   ],
+   "artistNames": [
+    "Kendrick Lamar"
+   ],
+   "releaseId": "154007974384242688",
+   "artwork": "https://tracks.monochrome.st/proxy/mi/154007974384242688-1A01.jpg",
+   "explicit": true,
+   "playable": true,
+   "duration": 383639,
+   "isrc": "USUG12402839",
+   "recordingId": "154067767295741952",
+   "searchPriority": 0
+  },
+  {
+   "id": "155577653879902208",
+   "trackId": "155577653879902208",
+   "title": "Bad Idea (feat. Chance the Rapper)",
+   "artistIds": [
+    "154046822053056512",
+    "152963668617728000"
+   ],
+   "artistNames": [
+    "Cordae",
+    "Chance the Rapper"
+   ],
+   "releaseId": "155577621923500032",
+   "artwork": "https://tracks.monochrome.st/proxy/mi/155577621923500032-1A01.jpg",
+   "explicit": true,
+   "playable": true,
+   "duration": 234614,
+   "isrc": "USAT21903454",
+   "recordingId": "157051310967885824",
+   "searchPriority": 0
+  }
+ ],
+ "releases": [
+  {
+   "id": "155102851176075264",
+   "releaseId": "155102851176075264",
+   "title": "Discovery",
+   "artistIds": [
+    "153542153123926016"
+   ],
+   "artistNames": [
+    "Daft Punk"
+   ],
+   "releaseDate": "2001-03-12T00:00:00.000Z",
+   "releaseType": "ALBUM",
+   "label": "Daft Life Ltd./ADA France",
+   "artwork": "https://tracks.monochrome.st/proxy/mi/155102851176075264-1A01.jpg",
+   "explicit": false,
+   "searchPriority": 0
+  },
+  {
+   "id": "155143793526444032",
+   "releaseId": "155143793526444032",
+   "title": "Homework",
+   "artistIds": [
+    "153542153123926016"
+   ],
+   "artistNames": [
+    "Daft Punk"
+   ],
+   "releaseDate": "1997-01-17T00:00:00.000Z",
+   "releaseType": "ALBUM",
+   "label": "Daft Life Ltd./ADA France",
+   "artwork": "https://tracks.monochrome.st/proxy/mi/155143793526444032-1A01.jpg",
+   "explicit": false,
+   "searchPriority": 0
+  },
+  {
+   "id": "155142458219433984",
+   "releaseId": "155142458219433984",
+   "title": "Random Access Memories",
+   "artistIds": [
+    "153542153123926016"
+   ],
+   "artistNames": [
+    "Daft Punk"
+   ],
+   "releaseDate": "2013-05-20T00:00:00.000Z",
+   "releaseType": "ALBUM",
+   "label": "Columbia",
+   "artwork": "https://tracks.monochrome.st/proxy/mi/155142458219433984-1A01.jpg",
+   "explicit": false,
+   "searchPriority": 0
+  },
+  {
+   "id": "155102920692469760",
+   "releaseId": "155102920692469760",
+   "title": "Alive 2007",
+   "artistIds": [
+    "153542153123926016"
+   ],
+   "artistNames": [
+    "Daft Punk"
+   ],
+   "releaseDate": "2007-11-19T00:00:00.000Z",
+   "releaseType": "ALBUM",
+   "label": "Daft Life Ltd./ADA France",
+   "artwork": "https://tracks.monochrome.st/proxy/mi/155102920692469760-1A01.jpg",
+   "explicit": false,
+   "searchPriority": 0
+  },
+  {
+   "id": "171648260899885056",
+   "releaseId": "171648260899885056",
+   "title": "São Paulo - Brasil",
+   "artistIds": [
+    "157910795392241664"
+   ],
+   "artistNames": [
+    "Cesar Camargo Mariano"
+   ],
+   "releaseDate": "1977-04-01T00:00:00.000Z",
+   "releaseType": "ALBUM",
+   "label": "RCA Records Label",
+   "artwork": "https://tracks.monochrome.st/proxy/mi/171648260899885056-1A01.jpg",
+   "explicit": false,
+   "searchPriority": 0
+  },
+  {
+   "id": "168494875390087168",
+   "releaseId": "168494875390087168",
+   "title": "In Flight",
+   "artistIds": [
+    "153669867944284160"
+   ],
+   "artistNames": [
+    "George Benson"
+   ],
+   "releaseDate": "1977-01-01T00:00:00.000Z",
+   "releaseType": "ALBUM",
+   "label": "Rhino/Warner Records",
+   "artwork": "https://tracks.monochrome.st/proxy/mi/168494875390087168-1A01.jpg",
+   "explicit": false,
+   "searchPriority": 0
+  },
+  {
+   "id": "157107696386232320",
+   "releaseId": "157107696386232320",
+   "title": "Random Access Memories (10th Anniversary Edition)",
+   "artistIds": [
+    "153542153123926016"
+   ],
+   "artistNames": [
+    "Daft Punk"
+   ],
+   "releaseDate": "2023-05-12T00:00:00.000Z",
+   "releaseType": "ALBUM",
+   "label": "Columbia/Legacy",
+   "artwork": "https://tracks.monochrome.st/proxy/mi/157107696386232320-1A01.jpg",
+   "explicit": false,
+   "searchPriority": 0
+  },
+  {
+   "id": "166039363602829312",
+   "releaseId": "166039363602829312",
+   "title": "The Mood EP",
+   "artistIds": [
+    "154148445559459840"
+   ],
+   "artistNames": [
+    "Kerri Chandler"
+   ],
+   "releaseDate": "2010-03-15T00:00:00.000Z",
+   "releaseType": "EP",
+   "label": "Nervous Records",
+   "artwork": "https://tracks.monochrome.st/proxy/mi/166039363602829312-1A01.jpg",
+   "explicit": false,
+   "searchPriority": 0
+  },
+  {
+   "id": "155170926118309888",
+   "releaseId": "155170926118309888",
+   "title": "Discovery",
+   "artistIds": [
+    "152961992536100864"
+   ],
+   "artistNames": [
+    "Electric Light Orchestra"
+   ],
+   "releaseDate": "1979-05-31T00:00:00.000Z",
+   "releaseType": "ALBUM",
+   "label": "Epic/Legacy",
+   "artwork": "https://tracks.monochrome.st/proxy/mi/155170926118309888-1A01.jpg",
+   "explicit": false,
+   "searchPriority": 0
+  },
+  {
+   "id": "158233149664280576",
+   "releaseId": "158233149664280576",
+   "title": "Get Lucky (Radio Edit) [feat. Pharrell Williams and Nile Rodgers]",
+   "artistIds": [
+    "152963535956086784",
+    "152963777556385792",
+    "155145041059254272",
+    "158233150517608448",
+    "153542153123926016"
+   ],
+   "artistNames": [
+    "Pharrell Williams",
+    "Nile Rodgers",
+    "Thomas Bangalter",
+    "Guy-Manuel de Homem-Christo",
+    "Daft Punk"
+   ],
+   "releaseDate": "2013-04-19T00:00:00.000Z",
+   "releaseType": "SINGLE",
+   "label": "Columbia",
+   "artwork": "https://tracks.monochrome.st/proxy/mi/158233149664280576-1A01.jpg",
+   "explicit": false,
+   "searchPriority": 0
+  }
+ ],
+ "artists": [
+  {
+   "id": "153542153123926016",
+   "artistId": "153542153123926016",
+   "name": "Daft Punk",
+   "username": "daftpunk",
+   "displayName": "Daft Punk",
+   "sortName": "daft punk",
+   "avatar": "https://tracks.monochrome.st/proxy/c/media/153542153123926016-5A04.jpg",
+   "bio": "Daft Punk (1993 - 2021)",
+   "searchPriority": 0
+  },
+  {
+   "id": "169309938420604928",
+   "artistId": "169309938420604928",
+   "name": "Discovery",
+   "username": "169309938420604928",
+   "displayName": "Discovery",
+   "sortName": "discovery",
+   "avatar": "https://tracks.monochrome.st/proxy/c/media/169309938420604928-1A01.jpg",
+   "bio": null,
+   "searchPriority": 0
+  },
+  {
+   "id": "170338047794135040",
+   "artistId": "170338047794135040",
+   "name": "Discovery Zone",
+   "username": "discoveryz0ne",
+   "displayName": "Discovery Zone",
+   "sortName": "discovery zone",
+   "avatar": "https://tracks.monochrome.st/proxy/c/media/170338047794135040-5A04.jpg",
+   "bio": "LABEL 🌍  \nLABEL GSA:  \nBOOKING 🌍 :   \nBOOKING EUROPE:  \nMGMT: ",
+   "searchPriority": 0
+  },
+  {
+   "id": "152521744731607040",
+   "artistId": "152521744731607040",
+   "name": "Disclosure",
+   "username": "disclosure",
+   "displayName": "Disclosure",
+   "sortName": "disclosure",
+   "avatar": "https://tracks.monochrome.st/proxy/c/media/152521744731607040-5A04.jpg",
+   "bio": "THE SUN COMES UP TREMENDOUS OUT NOW 🌅",
+   "searchPriority": 0
+  },
+  {
+   "id": "153669518009307136",
+   "artistId": "153669518009307136",
+   "name": "MGMT",
+   "username": "whoismgmt",
+   "displayName": "MGMT",
+   "sortName": "mgmt",
+   "avatar": "https://tracks.monochrome.st/proxy/c/media/153669518009307136-5A04.jpg",
+   "bio": "“Loss Of Life” Out Now!\n(P.S. Please note, DMs go to the abyss)",
+   "searchPriority": 0
+  },
+  {
+   "id": "153665212593999872",
+   "artistId": "153665212593999872",
+   "name": "Justice",
+   "username": "etjusticepourtous",
+   "displayName": "Justice",
+   "sortName": "justice",
+   "avatar": "https://tracks.monochrome.st/proxy/c/media/153665212593999872-5A04.jpg",
+   "bio": "HYPERDRAMA OUT NOW",
+   "searchPriority": 0
+  },
+  {
+   "id": "154250128901804032",
+   "artistId": "154250128901804032",
+   "name": "M83",
+   "username": "m83music",
+   "displayName": "M83",
+   "sortName": "m83",
+   "avatar": "https://tracks.monochrome.st/proxy/c/media/154250128901804032-5A04.jpg",
+   "bio": "Resurrection 🪐",
+   "searchPriority": 0
+  },
+  {
+   "id": "152464955294093312",
+   "artistId": "152464955294093312",
+   "name": "Disco Lines",
+   "username": "discolines",
+   "displayName": "Disco Lines",
+   "sortName": "disco lines",
+   "avatar": "https://tracks.monochrome.st/proxy/c/media/152464955294093312-5A04.jpg",
+   "bio": null,
+   "searchPriority": 0
+  },
+  {
+   "id": "152464738314358784",
+   "artistId": "152464738314358784",
+   "name": "Diplo",
+   "username": "diplo",
+   "displayName": "Diplo",
+   "sortName": "diplo",
+   "avatar": "https://tracks.monochrome.st/proxy/c/media/152464738314358784-5A04.jpg",
+   "bio": "Would U Still Love Me & Saving This Bottle out now",
+   "searchPriority": 0
+  },
+  {
+   "id": "158603555364757504",
+   "artistId": "158603555364757504",
+   "name": "Stardust",
+   "username": "158603555364757504",
+   "displayName": "Stardust",
+   "sortName": "stardust",
+   "avatar": "https://tracks.monochrome.st/proxy/c/media/158603555364757504-1A01.jpg",
+   "bio": null,
+   "searchPriority": 0
+  }
+ ],
+ "topResults": [
+  {
+   "id": "155102851176075264",
+   "releaseId": "155102851176075264",
+   "title": "Discovery",
+   "artistIds": [
+    "153542153123926016"
+   ],
+   "artistNames": [
+    "Daft Punk"
+   ],
+   "releaseDate": "2001-03-12T00:00:00.000Z",
+   "releaseType": "ALBUM",
+   "label": "Daft Life Ltd./ADA France",
+   "artwork": "https://tracks.monochrome.st/proxy/mi/155102851176075264-1A01.jpg",
+   "explicit": false,
+   "searchPriority": 0,
+   "entityType": "release"
+  }
+ ],
+ "playlists": []
+}

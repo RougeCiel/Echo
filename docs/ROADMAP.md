@@ -1,0 +1,62 @@
+# Feuille de route
+
+Décisions prises :
+- **Source audio : torrent uniquement.** Le catalogue sert aux métadonnées seulement.
+- Repo séparé du fork web.
+- **SwiftUI partout**, tvOS compris.
+- Structure calquée sur PopcornTimeTV.
+
+## Phase 1 — Squelette ✅ (v0.1.0)
+- [x] Projet XcodeGen : 3 apps, `MonochromeKit` ×3, tests macOS hors ligne.
+- [x] Client catalogue (`search`, `releases/:id`, `artists/:id`) : retry 502/503/504, cache mémoire, fusion des requêtes identiques en cours.
+- [x] Fournisseur apibay (catégories 101/104/199).
+- [x] Analyse des noms de releases (format, 24 bits, bitrate, année, collection, 5.1, vinyle, image + CUE).
+- [x] Classement des releases (artiste requis, titre, année, format, seeders, taille).
+- [x] Choix du fichier d'une piste dans un torrent d'album (numéro, titre, disque).
+- [x] `TorrentStreamSession` (un streamer neuf par lecture, adresse 127.0.0.1, purge en deux temps au lancement).
+- [x] `PlayerController` :
+  - essaie jusqu'à 4 torrents par album et reste sur celui choisi ;
+  - passe automatiquement les titres sans source ;
+  - Now Playing et commandes à distance ;
+  - session audio en arrière-plan.
+- [x] Interface : recherche, album (sources disponibles), artiste, mini-lecteur, écran de lecture (santé du torrent, file d'attente).
+- [ ] **Lecture de bout en bout pas encore vérifiée sur un vrai essaim.** Il faut aussi un test sur le seeder local de PopcornTorrent.
+
+## Phase 2 — Moteur PopcornTorrent (le gros chantier)
+- [ ] **Changer de fichier dans un même torrent sans le relancer.** Aujourd'hui, la piste suivante d'un album relance le torrent et refait la récupération des métadonnées.
+- [ ] **Plusieurs torrents actifs par session**, avec des priorités : piste en cours > suivante > préchargement.
+- [ ] **Préchargement de la piste suivante** : début et fin du fichier en priorité haute, pour enchaîner sans blanc.
+- [ ] **Profil « audio »** : seuils de démarrage adaptés aux fichiers de 5 à 100 Mo (en-tête FLAC/ID3 au début, `moov` M4A éventuellement à la fin).
+- [ ] **Cache persistant** :
+  - garder les `.torrent` et les données de reprise ;
+  - LRU des pistes et albums avec quota ;
+  - politique de partage (ratio, limite d'envoi, coupure sur réseau mobile).
+- [ ] **Session active en arrière-plan sur iOS pendant la lecture** (pause seulement à l'arrêt).
+- [ ] Lecture des pistes découpées par CUE (plage de temps dans une image FLAC).
+- [ ] Tests sur le banc local 127.0.0.1.
+
+## Phase 3 — Sources
+- [ ] Ajouter Knaben et d'autres fournisseurs, avec des miroirs en concurrence.
+- [ ] Résoudre la file d'attente à l'avance (2 ou 3 pistes) et récupérer leurs métadonnées en avance.
+- [ ] Packs de discographie pour les singles et EP, avec vérification par correspondance des fichiers.
+- [ ] Qualité selon le débit mesuré (FLAC 16 bits, 24 bits ou MP3), réglages utilisateur.
+- [ ] Disponibilité affichée dans les listes (titres grisés avant lecture).
+
+## Phase 4 — Lecteur
+- [ ] AVQueuePlayer pour enchaîner sans blanc, fondu enchaîné à deux lecteurs (courbe à puissance égale, 1 à 12 s).
+- [ ] Reprise sur blocage : surveillance de 12 s, 2 essais par minute, diagnostic via `firstMissingOffset`.
+- [ ] Égaliseur par `MTAudioProcessingTap` : biquads de 3 à 32 bandes, préampli, AutoEQ, ReplayGain, mono, crossfeed.
+- [ ] Aléatoire, répétition, radio et lecture automatique, minuteur de sommeil, vitesse de lecture.
+- [ ] VLCKit (optionnel) pour l'Ogg/Opus.
+
+## Phase 5 — Hors ligne
+- [ ] `PTTorrentDownloadManager` pour un album, une playlist ou une discographie ; `DownloadsStore` repris de PopcornTimeTV.
+- [ ] Étiquetage (métadonnées du catalogue et pochette), export vers Fichiers / Finder.
+
+## Phase 6 — Fonctions
+- [ ] Bibliothèque locale (favoris, historique, playlists, dossiers, épingles) et import du JSON de la version web.
+- [ ] Comptes Better Auth (`api.monochrome.st`) et `/api/sync`.
+- [ ] Paroles (LRCLIB, synchronisées), scrobbling (Last.fm, Libre.fm, ListenBrainz, Maloja).
+- [ ] Recommandations (Apple Music, Deezer), explore, sélection éditoriale, playlists communautaires.
+- [ ] Profils (code PIN, enfant) repris de PopcornTimeTV.
+- [ ] Intégrations Apple : CarPlay, widgets, App Intents, TopShelf, liens profonds `monochrome://`.

@@ -1,0 +1,34 @@
+import MonochromeKit
+import SwiftUI
+
+@main
+struct MonochromeApp: App {
+    @State private var player: PlayerController
+
+    init() {
+        TorrentStreamSession.purgeLeftovers()
+        _player = State(initialValue: PlayerController())
+    }
+
+    var body: some Scene {
+        WindowGroup {
+            RootView()
+                .environment(player)
+                #if os(macOS)
+                .frame(minWidth: 820, minHeight: 560)
+                #endif
+        }
+        #if os(macOS)
+        .commands {
+            CommandMenu("Lecture") {
+                Button("Lecture / Pause") { player.togglePlayPause() }
+                    .keyboardShortcut(.space, modifiers: [])
+                Button("Titre suivant") { player.next() }
+                    .keyboardShortcut(.rightArrow, modifiers: .command)
+                Button("Titre précédent") { player.previous() }
+                    .keyboardShortcut(.leftArrow, modifiers: .command)
+            }
+        }
+        #endif
+    }
+}

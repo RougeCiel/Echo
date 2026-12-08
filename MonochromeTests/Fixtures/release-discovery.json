@@ -1,0 +1,345 @@
+{
+ "releaseId": "155102851176075264",
+ "title": "Discovery",
+ "artists": [
+  {
+   "artistId": "153542153123926016",
+   "name": "Daft Punk",
+   "username": "daftpunk",
+   "displayName": "Daft Punk",
+   "avatar": "https://tracks.monochrome.st/proxy/c/media/153542153123926016-5A04.jpg"
+  }
+ ],
+ "releaseType": "ALBUM",
+ "releaseDate": "2001-03-12T00:00:00.000Z",
+ "label": "Daft Life Ltd./ADA France",
+ "artwork": "https://tracks.monochrome.st/proxy/mi/155102851176075264-1A01.jpg",
+ "upc": null,
+ "discCount": 1,
+ "trackCount": 14,
+ "explicit": false,
+ "language": null,
+ "script": null,
+ "copyrights": [
+  {
+   "text": "© 2001 Daft Life Limited",
+   "type": "C"
+  },
+  {
+   "text": "℗ 2001 Daft Life Limited",
+   "type": "P"
+  }
+ ],
+ "createdAt": "2025-03-04T00:03:40.049Z",
+ "updatedAt": "2026-05-21T03:39:51.857Z",
+ "tracks": [
+  {
+   "trackId": "155102871061270528",
+   "title": "One More Time",
+   "duration": 320357,
+   "isrc": "GBDUW0000053",
+   "explicit": false,
+   "playable": true,
+   "artists": [
+    {
+     "artistId": "153542153123926016",
+     "name": "Daft Punk",
+     "username": "daftpunk",
+     "displayName": "Daft Punk",
+     "avatar": "https://tracks.monochrome.st/proxy/c/media/153542153123926016-5A04.jpg"
+    }
+   ],
+   "releaseId": "155102851176075264",
+   "recordingId": "156636455916015616",
+   "artwork": "https://tracks.monochrome.st/proxy/mi/155102851176075264-1A01.jpg",
+   "discNumber": 1,
+   "trackNumber": 1
+  },
+  {
+   "trackId": "155102874622234624",
+   "title": "Aerodynamic",
+   "duration": 212546,
+   "isrc": "GBDUW0000057",
+   "explicit": false,
+   "playable": true,
+   "artists": [
+    {
+     "artistId": "153542153123926016",
+     "name": "Daft Punk",
+     "username": "daftpunk",
+     "displayName": "Daft Punk",
+     "avatar": "https://tracks.monochrome.st/proxy/c/media/153542153123926016-5A04.jpg"
+    }
+   ],
+   "releaseId": "155102851176075264",
+   "recordingId": "156636357014327296",
+   "artwork": "https://tracks.monochrome.st/proxy/mi/155102851176075264-1A01.jpg",
+   "discNumber": 1,
+   "trackNumber": 2
+  },
+  {
+   "trackId": "155102878162227200",
+   "title": "Digital Love",
+   "duration": 301373,
+   "isrc": "GBDUW0000058",
+   "explicit": false,
+   "playable": true,
+   "artists": [
+    {
+     "artistId": "153542153123926016",
+     "name": "Daft Punk",
+     "username": "daftpunk",
+     "displayName": "Daft Punk",
+     "avatar": "https://tracks.monochrome.st/proxy/c/media/153542153123926016-5A04.jpg"
+    }
+   ],
+   "releaseId": "155102851176075264",
+   "recordingId": "156636383111286784",
+   "artwork": "https://tracks.monochrome.st/proxy/mi/155102851176075264-1A01.jpg",
+   "discNumber": 1,
+   "trackNumber": 3
+  },
+  {
+   "trackId": "155102881689636864",
+   "title": "Harder, Better, Faster, Stronger",
+   "duration": 226413,
+   "isrc": "GBDUW0000059",
+   "explicit": false,
+   "playable": true,
+   "artists": [
+    {
+     "artistId": "153542153123926016",
+     "name": "Daft Punk",
+     "username": "daftpunk",
+     "displayName": "Daft Punk",
+     "avatar": "https://tracks.monochrome.st/proxy/c/media/153542153123926016-5A04.jpg"
+    }
+   ],
+   "releaseId": "155102851176075264",
+   "recordingId": "156636390044471296",
+   "artwork": "https://tracks.monochrome.st/proxy/mi/155102851176075264-1A01.jpg",
+   "discNumber": 1,
+   "trackNumber": 4
+  },
+  {
+   "trackId": "155102885221240832",
+   "title": "Crescendolls",
+   "duration": 211640,
+   "isrc": "GBDUW0000060",
+   "explicit": false,
+   "playable": true,
+   "artists": [
+    {
+     "artistId": "153542153123926016",
+     "name": "Daft Punk",
+     "username": "daftpunk",
+     "displayName": "Daft Punk",
+     "avatar": "https://tracks.monochrome.st/proxy/c/media/153542153123926016-5A04.jpg"
+    }
+   ],
+   "releaseId": "155102851176075264",
+   "recordingId": "156636396281401344",
+   "artwork": "https://tracks.monochrome.st/proxy/mi/155102851176075264-1A01.jpg",
+   "discNumber": 1,
+   "trackNumber": 5
+  },
+  {
+   "trackId": "155102888748650496",
+   "title": "Nightvision",
+   "duration": 104466,
+   "isrc": "GBDUW0000061",
+   "explicit": false,
+   "playable": true,
+   "artists": [
+    {
+     "artistId": "153542153123926016",
+     "name": "Daft Punk",
+     "username": "daftpunk",
+     "displayName": "Daft Punk",
+     "avatar": "https://tracks.monochrome.st/proxy/c/media/153542153123926016-5A04.jpg"
+    }
+   ],
+   "releaseId": "155102851176075264",
+   "recordingId": "156636478787555328",
+   "artwork": "https://tracks.monochrome.st/proxy/mi/155102851176075264-1A01.jpg",
+   "discNumber": 1,
+   "trackNumber": 6
+  },
+  {
+   "trackId": "155102892271865856",
+   "title": "Superheroes",
+   "duration": 237800,
+   "isrc": "GBDUW0000062",
+   "explicit": false,
+   "playable": true,
+   "artists": [
+    {
+     "artistId": "153542153123926016",
+     "name": "Daft Punk",
+     "username": "daftpunk",
+     "displayName": "Daft Punk",
+     "avatar": "https://tracks.monochrome.st/proxy/c/media/153542153123926016-5A04.jpg"
+    }
+   ],
+   "releaseId": "155102851176075264",
+   "recordingId": "156636589676564480",
+   "artwork": "https://tracks.monochrome.st/proxy/mi/155102851176075264-1A01.jpg",
+   "discNumber": 1,
+   "trackNumber": 7
+  },
+  {
+   "trackId": "155102895795081216",
+   "title": "High Life",
+   "duration": 201800,
+   "isrc": "GBDUW0000063",
+   "explicit": false,
+   "playable": true,
+   "artists": [
+    {
+     "artistId": "153542153123926016",
+     "name": "Daft Punk",
+     "username": "daftpunk",
+     "displayName": "Daft Punk",
+     "avatar": "https://tracks.monochrome.st/proxy/c/media/153542153123926016-5A04.jpg"
+    }
+   ],
+   "releaseId": "155102851176075264",
+   "recordingId": "156636541521760256",
+   "artwork": "https://tracks.monochrome.st/proxy/mi/155102851176075264-1A01.jpg",
+   "discNumber": 1,
+   "trackNumber": 8
+  },
+  {
+   "trackId": "155102899326685184",
+   "title": "Something About Us",
+   "duration": 232666,
+   "isrc": "GBDUW0000064",
+   "explicit": false,
+   "playable": true,
+   "artists": [
+    {
+     "artistId": "153542153123926016",
+     "name": "Daft Punk",
+     "username": "daftpunk",
+     "displayName": "Daft Punk",
+     "avatar": "https://tracks.monochrome.st/proxy/c/media/153542153123926016-5A04.jpg"
+    }
+   ],
+   "releaseId": "155102851176075264",
+   "recordingId": "156636676444131328",
+   "artwork": "https://tracks.monochrome.st/proxy/mi/155102851176075264-1A01.jpg",
+   "discNumber": 1,
+   "trackNumber": 9
+  },
+  {
+   "trackId": "155102902854094848",
+   "title": "Voyager",
+   "duration": 227866,
+   "isrc": "GBDUW0000065",
+   "explicit": false,
+   "playable": true,
+   "artists": [
+    {
+     "artistId": "153542153123926016",
+     "name": "Daft Punk",
+     "username": "daftpunk",
+     "displayName": "Daft Punk",
+     "avatar": "https://tracks.monochrome.st/proxy/c/media/153542153123926016-5A04.jpg"
+    }
+   ],
+   "releaseId": "155102851176075264",
+   "recordingId": "156636820224872448",
+   "artwork": "https://tracks.monochrome.st/proxy/mi/155102851176075264-1A01.jpg",
+   "discNumber": 1,
+   "trackNumber": 10
+  },
+  {
+   "trackId": "155102906377310208",
+   "title": "Veridis Quo",
+   "duration": 345186,
+   "isrc": "GBDUW0000066",
+   "explicit": false,
+   "playable": true,
+   "artists": [
+    {
+     "artistId": "153542153123926016",
+     "name": "Daft Punk",
+     "username": "daftpunk",
+     "displayName": "Daft Punk",
+     "avatar": "https://tracks.monochrome.st/proxy/c/media/153542153123926016-5A04.jpg"
+    }
+   ],
+   "releaseId": "155102851176075264",
+   "recordingId": "156636896351490048",
+   "artwork": "https://tracks.monochrome.st/proxy/mi/155102851176075264-1A01.jpg",
+   "discNumber": 1,
+   "trackNumber": 11
+  },
+  {
+   "trackId": "155102909900525568",
+   "title": "Short Circuit",
+   "duration": 206866,
+   "isrc": "GBDUW0000067",
+   "explicit": false,
+   "playable": true,
+   "artists": [
+    {
+     "artistId": "153542153123926016",
+     "name": "Daft Punk",
+     "username": "daftpunk",
+     "displayName": "Daft Punk",
+     "avatar": "https://tracks.monochrome.st/proxy/c/media/153542153123926016-5A04.jpg"
+    }
+   ],
+   "releaseId": "155102851176075264",
+   "recordingId": "156636880497020928",
+   "artwork": "https://tracks.monochrome.st/proxy/mi/155102851176075264-1A01.jpg",
+   "discNumber": 1,
+   "trackNumber": 12
+  },
+  {
+   "trackId": "155102913427935232",
+   "title": "Face to Face",
+   "duration": 240173,
+   "isrc": "GBDUW0000068",
+   "explicit": false,
+   "playable": true,
+   "artists": [
+    {
+     "artistId": "153542153123926016",
+     "name": "Daft Punk",
+     "username": "daftpunk",
+     "displayName": "Daft Punk",
+     "avatar": "https://tracks.monochrome.st/proxy/c/media/153542153123926016-5A04.jpg"
+    }
+   ],
+   "releaseId": "155102851176075264",
+   "recordingId": "156636945835888640",
+   "artwork": "https://tracks.monochrome.st/proxy/mi/155102851176075264-1A01.jpg",
+   "discNumber": 1,
+   "trackNumber": 13
+  },
+  {
+   "trackId": "155102916946956288",
+   "title": "Too Long",
+   "duration": 600293,
+   "isrc": "GBDUW0000069",
+   "explicit": false,
+   "playable": true,
+   "artists": [
+    {
+     "artistId": "153542153123926016",
+     "name": "Daft Punk",
+     "username": "daftpunk",
+     "displayName": "Daft Punk",
+     "avatar": "https://tracks.monochrome.st/proxy/c/media/153542153123926016-5A04.jpg"
+    }
+   ],
+   "releaseId": "155102851176075264",
+   "recordingId": "156636924017119232",
+   "artwork": "https://tracks.monochrome.st/proxy/mi/155102851176075264-1A01.jpg",
+   "discNumber": 1,
+   "trackNumber": 14
+  }
+ ]
+}

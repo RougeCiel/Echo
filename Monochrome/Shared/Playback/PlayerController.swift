@@ -1,0 +1,278 @@
+import AVFoundation
+import Foundation
+import MediaPlayer
+import MonochromeKit
+import Observation
+
+/// The queue and the audio: resolves each track's torrent, streams its file
+/// through PopcornTorrent and plays it with AVPlayer. Main thread only.
+@MainActor
+@Observable
+final class PlayerController {
+    enum Phase: Equatable {
+        case idle
+        case findingSources
+        case connecting(peers: Int)
+        case buffering(Double)
+        case playing
+        case paused
+        case failed(String)
+
+        var label: String {
+            switch self {
+            case .idle: return ""
+            case .findingSources: return "Recherche de sources…"
+            case .connecting(let peers): return peers > 0 ? "Connexion (\(peers) pairs)…" : "Connexion aux pairs…"
+            case .buffering(let p): return "Mise en mémoire \(Int(p * 100)) %"
+            case .playing: return "Lecture"
+            case .paused: return "En pause"
+            case .failed(let message): return message
+            }
+        }
+
+        var isLoading: Bool {
+            switch self {
+            case .findingSources, .connecting, .buffering: return true
+            default: return false
+            }
+        }
+    }
+
+    private(set) var queue: [Track] = []
+    private(set) var index: Int?
+    private(set) var phase: Phase = .idle
+    private(set) var elapsed: TimeInterval = 0
+    private(set) var duration: TimeInterval = 0
+    /// The torrent the current track streams from.
+    private(set) var sourceName: String?
+    private(set) var streamStatus = TorrentStreamSession.Status()
+    /// Tracks no torrent could provide in this session.
+    private(set) var unavailable: Set<String> = []
+
+    var current: Track? { index.flatMap { queue.indices.contains($0) ? queue[$0] : nil } }
+    var isPlaying: Bool { phase == .playing }
+    var hasNext: Bool { index.map { $0 + 1 < queue.count } ?? false }
+
+    @ObservationIgnored private let player = AVPlayer()
+    @ObservationIgnored private let session = TorrentStreamSession()
+    @ObservationIgnored private let resolver: SourceResolver
+    @ObservationIgnored private var loadTask: Task<Void, Never>?
+    @ObservationIgnored private var timeObserver: Any?
+    @ObservationIgnored private var endObserver: NSObjectProtocol?
+    @ObservationIgnored private var statusObservation: NSKeyValueObservation?
+    /// The torrent picked per release, so the rest of the album stays on it.
+    @ObservationIgnored private var chosenTorrent: [String: TorrentCandidate] = [:]
+
+    init(resolver: SourceResolver = .shared) {
+        self.resolver = resolver
+        player.allowsExternalPlayback = true
+        player.automaticallyWaitsToMinimizeStalling = true
+        timeObserver = player.addPeriodicTimeObserver(forInterval: CMTime(seconds: 0.5, preferredTimescale: 600), queue: .main) { [weak self] time in
+            MainActor.assumeIsolated { self?.tick(time) }
+        }
+        configureAudioSession()
+        configureRemoteCommands()
+    }
+
+    // MARK: Queue
+
+    func play(_ tracks: [Track], startAt start: Int = 0) {
+        guard tracks.indices.contains(start) else { return }
+        queue = tracks
+        load(start)
+    }
+
+    func togglePlayPause() {
+        switch phase {
+        case .playing: player.pause(); phase = .paused
+        case .paused: player.play(); phase = .playing
+        default: break
+        }
+        updateNowPlaying()
+    }
+
+    func next() {
+        guard let i = index else { return }
+        if i + 1 < queue.count { load(i + 1) } else { stop() }
+    }
+
+    func previous() {
+        guard let i = index else { return }
+        if elapsed > 3 || i == 0 { seek(to: 0) } else { load(i - 1) }
+    }
+
+    func playAt(_ i: Int) {
+        guard queue.indices.contains(i) else { return }
+        load(i)
+    }
+
+    func seek(to seconds: TimeInterval) {
+        player.seek(to: CMTime(seconds: seconds, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
+        elapsed = seconds
+        updateNowPlaying()
+    }
+
+    func stop() {
+        loadTask?.cancel()
+        player.replaceCurrentItem(with: nil)
+        session.cancel(deleteData: false)
+        phase = .idle
+        index = nil
+        elapsed = 0
+        duration = 0
+        sourceName = nil
+        updateNowPlaying()
+    }
+
+    // MARK: Loading
+
+    private func load(_ i: Int) {
+        loadTask?.cancel()
+        player.replaceCurrentItem(with: nil)
+        index = i
+        elapsed = 0
+        duration = queue[i].duration
+        sourceName = nil
+        streamStatus = .init()
+        phase = .findingSources
+        updateNowPlaying()
+        let track = queue[i]
+        loadTask = Task { [weak self] in await self?.stream(track, at: i) }
+    }
+
+    private func stream(_ track: Track, at i: Int) async {
+        do {
+            let release = try await resolver.release(for: track)
+            try Task.checkCancellation()
+            var candidates = await resolver.candidates(for: release).map(\.candidate)
+            if let chosen = chosenTorrent[release.id] {
+                candidates.removeAll { $0.infoHash == chosen.infoHash }
+                candidates.insert(chosen, at: 0)
+            }
+            try Task.checkCancellation()
+            guard !candidates.isEmpty else { throw SourceError.noTorrent(release.title) }
+
+            let wanted = TrackFileMatcher.Wanted(release.tracks.first { $0.id == track.id } ?? track)
+            let matcher = TrackFileMatcher(wanted: wanted, discCount: release.discCount ?? 1)
+            var lastError: Error = SourceError.noTorrent(release.title)
+            for candidate in candidates.prefix(4) {
+                try Task.checkCancellation()
+                phase = .connecting(peers: 0)
+                sourceName = candidate.name
+                do {
+                    let url = try await session.start(magnet: candidate.magnet, matcher: matcher) { [weak self] status in
+                        self?.streamStatus = status
+                        guard let self, self.phase.isLoading else { return }
+                        self.phase = status.hasMetadata ? .buffering(Double(status.bufferingProgress)) : .connecting(peers: status.peers)
+                    }
+                    try Task.checkCancellation()
+                    chosenTorrent[release.id] = candidate
+                    startPlayback(url, track: track)
+                    return
+                } catch is CancellationError {
+                    return
+                } catch TorrentStreamSession.StreamError.notInTorrent {
+                    await resolver.discard(candidate.infoHash, for: release.id)
+                    if chosenTorrent[release.id]?.infoHash == candidate.infoHash { chosenTorrent[release.id] = nil }
+                    lastError = TorrentStreamSession.StreamError.notInTorrent
+                } catch {
+                    lastError = error
+                }
+            }
+            throw lastError
+        } catch is CancellationError {
+            return
+        } catch {
+            guard index == i else { return }
+            unavailable.insert(track.id)
+            phase = .failed(error.localizedDescription)
+            // Skip to the next track after a moment, like a dead link in a playlist.
+            try? await Task.sleep(nanoseconds: 1_500_000_000)
+            if !Task.isCancelled, index == i, hasNext { next() }
+        }
+    }
+
+    private func startPlayback(_ url: URL, track: Track) {
+        let item = AVPlayerItem(url: url)
+        statusObservation = item.observe(\.status) { [weak self] item, _ in
+            let failed = item.status == .failed
+            let message = item.error?.localizedDescription
+            let seconds = item.duration.seconds
+            Task { @MainActor in
+                guard let self else { return }
+                if failed { self.phase = .failed(message ?? "Lecture impossible.") }
+                else if seconds.isFinite, seconds > 0 { self.duration = seconds; self.updateNowPlaying() }
+            }
+        }
+        if let endObserver { NotificationCenter.default.removeObserver(endObserver) }
+        endObserver = NotificationCenter.default.addObserver(forName: .AVPlayerItemDidPlayToEndTime, object: item, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.next() }
+        }
+        player.replaceCurrentItem(with: item)
+        player.play()
+        phase = .playing
+        updateNowPlaying()
+    }
+
+    private func tick(_ time: CMTime) {
+        guard player.currentItem != nil, time.seconds.isFinite else { return }
+        elapsed = time.seconds
+    }
+
+    // MARK: System integration
+
+    private func configureAudioSession() {
+        #if os(iOS) || os(tvOS)
+        try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .default, policy: .longFormAudio)
+        try? AVAudioSession.sharedInstance().setActive(true)
+        #endif
+    }
+
+    private func configureRemoteCommands() {
+        let center = MPRemoteCommandCenter.shared()
+        center.playCommand.addTarget { [weak self] _ in
+            MainActor.assumeIsolated { if self?.phase == .paused { self?.togglePlayPause() } }
+            return .success
+        }
+        center.pauseCommand.addTarget { [weak self] _ in
+            MainActor.assumeIsolated { if self?.phase == .playing { self?.togglePlayPause() } }
+            return .success
+        }
+        center.togglePlayPauseCommand.addTarget { [weak self] _ in
+            MainActor.assumeIsolated { self?.togglePlayPause() }
+            return .success
+        }
+        center.nextTrackCommand.addTarget { [weak self] _ in
+            MainActor.assumeIsolated { self?.next() }
+            return .success
+        }
+        center.previousTrackCommand.addTarget { [weak self] _ in
+            MainActor.assumeIsolated { self?.previous() }
+            return .success
+        }
+        center.changePlaybackPositionCommand.addTarget { [weak self] event in
+            guard let e = event as? MPChangePlaybackPositionCommandEvent else { return .commandFailed }
+            MainActor.assumeIsolated { self?.seek(to: e.positionTime) }
+            return .success
+        }
+    }
+
+    private func updateNowPlaying() {
+        guard let track = current else {
+            MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+            return
+        }
+        MPNowPlayingInfoCenter.default().nowPlayingInfo = [
+            MPMediaItemPropertyTitle: track.title,
+            MPMediaItemPropertyArtist: track.artistLine,
+            MPMediaItemPropertyAlbumTitle: track.releaseTitle ?? "",
+            MPMediaItemPropertyPlaybackDuration: duration,
+            MPNowPlayingInfoPropertyElapsedPlaybackTime: elapsed,
+            MPNowPlayingInfoPropertyPlaybackRate: phase == .playing ? 1.0 : 0.0,
+        ]
+        ArtworkLoader.shared.nowPlayingArtwork(for: track.artworkURL) { artwork in
+            guard self.current?.id == track.id, let artwork else { return }
+            MPNowPlayingInfoCenter.default().nowPlayingInfo?[MPMediaItemPropertyArtwork] = artwork
+        }
+    }
+}

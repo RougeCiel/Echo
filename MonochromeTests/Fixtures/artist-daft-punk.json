@@ -1,0 +1,989 @@
+{
+ "artistId": "153542153123926016",
+ "name": "Daft Punk",
+ "username": "daftpunk",
+ "displayName": "Daft Punk",
+ "sortName": "daft punk",
+ "avatar": "https://tracks.monochrome.st/proxy/c/media/153542153123926016-5A04.jpg",
+ "alias": null,
+ "bio": "Daft Punk (1993 - 2021)",
+ "createdAt": "2025-02-27T16:42:03.686Z",
+ "updatedAt": "2026-06-22T05:44:53.596Z",
+ "alternateNames": [],
+ "isVerified": false,
+ "status": 1,
+ "entropyOrchestrationResolution": 1,
+ "biography": "Daft Punk (1993 - 2021)",
+ "dateOfBirth": "",
+ "dateOfDeath": "",
+ "country": "",
+ "city": "",
+ "banner": "https://tracks.monochrome.st/proxy/c/media/153542153123926016-banner.jpg",
+ "externalLink": "http://www.daftpunk.com",
+ "socialLinks": [],
+ "topTracks": [
+  {
+   "trackId": "287206674229092352",
+   "title": "Get Lucky (Radio Edit) [feat. Pharrell Williams and Nile Rodgers]",
+   "duration": 248360,
+   "isrc": "USQX91300809",
+   "explicit": false,
+   "playable": true,
+   "artists": [
+    {
+     "artistId": "153542153123926016",
+     "name": "Daft Punk",
+     "username": "daftpunk",
+     "displayName": "Daft Punk",
+     "avatar": "https://tracks.monochrome.st/proxy/c/media/153542153123926016-5A04.jpg"
+    },
+    {
+     "artistId": "152963535956086784",
+     "name": "Pharrell Williams",
+     "username": "pharrell",
+     "displayName": "Pharrell Williams",
+     "avatar": "https://tracks.monochrome.st/proxy/c/media/152963535956086784-5A04.jpg"
+    },
+    {
+     "artistId": "152963777556385792",
+     "name": "Nile Rodgers",
+     "username": "152963777556385792",
+     "displayName": "Nile Rodgers",
+     "avatar": "https://tracks.monochrome.st/proxy/c/media/152963777556385792-1A01.jpg"
+    }
+   ],
+   "releaseId": "287206337208393728",
+   "recordingId": "158233231349518336",
+   "artwork": "https://tracks.monochrome.st/proxy/mi/287206337208393728-1A01.jpg",
+   "createdAt": "2026-03-03T12:57:38.195Z",
+   "updatedAt": "2026-05-20T05:07:18.635Z"
+  },
+  {
+   "trackId": "257609914632790016",
+   "title": "Instant Crush (feat. Julian Casablancas)",
+   "duration": 337547,
+   "isrc": "USQX91300105",
+   "explicit": false,
+   "playable": true,
+   "artists": [
+    {
+     "artistId": "153542153123926016",
+     "name": "Daft Punk",
+     "username": "daftpunk",
+     "displayName": "Daft Punk",
+     "avatar": "https://tracks.monochrome.st/proxy/c/media/153542153123926016-5A04.jpg"
+    },
+    {
+     "artistId": "153673254836375552",
+     "name": "Julian Casablancas",
+     "username": "minorbutmajor",
+     "displayName": "Julian Casablancas",
+     "avatar": "https://tracks.monochrome.st/proxy/c/media/153673254836375552-5A04.jpg"
+    }
+   ],
+   "releaseId": "257609878599208960",
+   "recordingId": "156636615869992960",
+   "artwork": "https://tracks.monochrome.st/proxy/mi/257609878599208960-1A01.jpg",
+   "createdAt": "2025-12-12T21:14:42.896Z",
+   "updatedAt": "2026-05-25T20:46:51.074Z"
+  },
+  {
+   "trackId": "165741332789653504",
+   "title": "One More Time - Radio Edit",
+   "duration": 235466,
+   "isrc": "GBDUW0000054",
+   "explicit": false,
+   "playable": true,
+   "artists": [
+    {
+     "artistId": "153542153123926016",
+     "name": "Daft Punk",
+     "username": "daftpunk",
+     "displayName": "Daft Punk",
+     "avatar": "https://tracks.monochrome.st/proxy/c/media/153542153123926016-5A04.jpg"
+    }
+   ],
+   "releaseId": "165730834890960896",
+   "recordingId": "166233982357213184",
+   "artwork": "https://tracks.monochrome.st/proxy/mi/165730834890960896-1A01.jpg",
+   "createdAt": "2025-04-02T08:36:55.455Z",
+   "updatedAt": "2026-05-21T03:40:06.601Z"
+  }
+ ],
+ "releases": [
+  {
+   "releaseId": "157107691316121600",
+   "title": "Infinity Repeating (2013 Demo) [feat. Julian Casablancas+The Voidz]",
+   "artists": [
+    {
+     "artistId": "153542153123926016",
+     "name": "Daft Punk",
+     "username": "daftpunk",
+     "displayName": "Daft Punk",
+     "avatar": "https://tracks.monochrome.st/proxy/c/media/153542153123926016-5A04.jpg"
+    },
+    {
+     "artistId": "153673254836375552",
+     "name": "Julian Casablancas",
+     "username": "minorbutmajor",
+     "displayName": "Julian Casablancas",
+     "avatar": "https://tracks.monochrome.st/proxy/c/media/153673254836375552-5A04.jpg"
+    },
+    {
+     "artistId": "154146887681708032",
+     "name": "The Voidz",
+     "username": "thevoidz",
+     "displayName": "The Voidz",
+     "avatar": "https://tracks.monochrome.st/proxy/c/media/154146887681708032-5A04.jpg"
+    }
+   ],
+   "releaseType": "SINGLE",
+   "releaseDate": "2023-05-11T00:00:00.000Z",
+   "label": "Columbia/Legacy",
+   "artwork": "https://tracks.monochrome.st/proxy/mi/157107691316121600-1A01.jpg",
+   "upc": null,
+   "discCount": 1,
+   "trackCount": 1,
+   "explicit": false,
+   "language": null,
+   "script": null,
+   "copyrights": [
+    {
+     "text": "2023 Daft Life Limited under exclusive license to Columbia Records, a Division of Sony Music Entertainment",
+     "type": "P"
+    }
+   ],
+   "createdAt": "2025-03-09T12:50:04.463Z",
+   "updatedAt": "2026-05-21T03:39:30.097Z",
+   "tracks": [
+    {
+     "trackId": "157107727854915584",
+     "title": "Infinity Repeating (2013 Demo) [feat. Julian Casablancas+The Voidz]",
+     "duration": 239213,
+     "isrc": "GBDUW2300030",
+     "explicit": false,
+     "playable": true,
+     "artists": [
+      {
+       "artistId": "153542153123926016",
+       "name": "Daft Punk",
+       "username": "daftpunk",
+       "displayName": "Daft Punk",
+       "avatar": "https://tracks.monochrome.st/proxy/c/media/153542153123926016-5A04.jpg"
+      },
+      {
+       "artistId": "153673254836375552",
+       "name": "Julian Casablancas",
+       "username": "minorbutmajor",
+       "displayName": "Julian Casablancas",
+       "avatar": "https://tracks.monochrome.st/proxy/c/media/153673254836375552-5A04.jpg"
+      },
+      {
+       "artistId": "154146887681708032",
+       "name": "The Voidz",
+       "username": "thevoidz",
+       "displayName": "The Voidz",
+       "avatar": "https://tracks.monochrome.st/proxy/c/media/154146887681708032-5A04.jpg"
+      }
+     ],
+     "releaseId": "157107691316121600",
+     "recordingId": "157561319703187456",
+     "artwork": "https://tracks.monochrome.st/proxy/mi/157107691316121600-1A01.jpg",
+     "discNumber": 1,
+     "trackNumber": 1
+    }
+   ]
+  },
+  {
+   "releaseId": "165737609279148032",
+   "title": "GLBTM (Studio Outtakes)",
+   "artists": [
+    {
+     "artistId": "153542153123926016",
+     "name": "Daft Punk",
+     "username": "daftpunk",
+     "displayName": "Daft Punk",
+     "avatar": "https://tracks.monochrome.st/proxy/c/media/153542153123926016-5A04.jpg"
+    }
+   ],
+   "releaseType": "SINGLE",
+   "releaseDate": "2023-04-20T00:00:00.000Z",
+   "label": "Columbia/Legacy",
+   "artwork": "https://tracks.monochrome.st/proxy/mi/165737609279148032-1A01.jpg",
+   "upc": null,
+   "discCount": 1,
+   "trackCount": 3,
+   "explicit": false,
+   "language": null,
+   "script": null,
+   "copyrights": [
+    {
+     "text": "2023 Daft Life Limited under exclusive license to Columbia Records, a Division of Sony Music Entertainment",
+     "type": "P"
+    }
+   ],
+   "createdAt": "2025-04-03T10:37:00.884Z",
+   "updatedAt": "2026-05-21T03:39:42.932Z",
+   "tracks": [
+    {
+     "trackId": "165838928255324160",
+     "title": "GLBTM (Studio Outtakes)",
+     "duration": 381666,
+     "isrc": "GBDUW2300020",
+     "explicit": false,
+     "playable": true,
+     "artists": [
+      {
+       "artistId": "153542153123926016",
+       "name": "Daft Punk",
+       "username": "daftpunk",
+       "displayName": "Daft Punk",
+       "avatar": "https://tracks.monochrome.st/proxy/c/media/153542153123926016-5A04.jpg"
+      }
+     ],
+     "releaseId": "165737609279148032",
+     "recordingId": "157568443372015616",
+     "artwork": "https://tracks.monochrome.st/proxy/mi/165737609279148032-1A01.jpg",
+     "discNumber": 1,
+     "trackNumber": 1
+    },
+    {
+     "trackId": "165838931384274944",
+     "title": "GLBTM (Studio Outtakes) [Edit]",
+     "duration": 158790,
+     "isrc": "USQX92302516",
+     "explicit": false,
+     "playable": true,
+     "artists": [
+      {
+       "artistId": "153542153123926016",
+       "name": "Daft Punk",
+       "username": "daftpunk",
+       "displayName": "Daft Punk",
+       "avatar": "https://tracks.monochrome.st/proxy/c/media/153542153123926016-5A04.jpg"
+      }
+     ],
+     "releaseId": "165737609279148032",
+     "recordingId": "166672257924468736",
+     "artwork": "https://tracks.monochrome.st/proxy/mi/165737609279148032-1A01.jpg",
+     "discNumber": 1,
+     "trackNumber": 2
+    }
+   ]
+  },
+  {
+   "releaseId": "165730803526066176",
+   "title": "The Writing of Fragments of Time",
+   "artists": [
+    {
+     "artistId": "153542153123926016",
+     "name": "Daft Punk",
+     "username": "daftpunk",
+     "displayName": "Daft Punk",
+     "avatar": "https://tracks.monochrome.st/proxy/c/media/153542153123926016-5A04.jpg"
+    },
+    {
+     "artistId": "154243505240150016",
+     "name": "Todd Edwards",
+     "username": "toddedwards3000",
+     "displayName": "Todd Edwards",
+     "avatar": "https://tracks.monochrome.st/proxy/c/media/154243505240150016-5A04.jpg"
+    }
+   ],
+   "releaseType": "SINGLE",
+   "releaseDate": "2023-03-22T00:00:00.000Z",
+   "label": "Columbia/Legacy",
+   "artwork": "https://tracks.monochrome.st/proxy/mi/165730803526066176-1A01.jpg",
+   "upc": null,
+   "discCount": 1,
+   "trackCount": 2,
+   "explicit": false,
+   "language": null,
+   "script": null,
+   "copyrights": [
+    {
+     "text": "2023 Daft Life Limited under exclusive license to Columbia Records, a Division of Sony Music Entertainment",
+     "type": "P"
+    }
+   ],
+   "createdAt": "2025-04-02T08:36:54.677Z",
+   "updatedAt": "2026-05-21T03:39:41.917Z",
+   "tracks": [
+    {
+     "trackId": "165741325164388352",
+     "title": "The Writing of Fragments of Time (feat. Todd Edwards)",
+     "duration": 497146,
+     "isrc": "GBDUW2300070",
+     "explicit": false,
+     "playable": true,
+     "artists": [
+      {
+       "artistId": "153542153123926016",
+       "name": "Daft Punk",
+       "username": "daftpunk",
+       "displayName": "Daft Punk",
+       "avatar": "https://tracks.monochrome.st/proxy/c/media/153542153123926016-5A04.jpg"
+      },
+      {
+       "artistId": "154243505240150016",
+       "name": "Todd Edwards",
+       "username": "toddedwards3000",
+       "displayName": "Todd Edwards",
+       "avatar": "https://tracks.monochrome.st/proxy/c/media/154243505240150016-5A04.jpg"
+      }
+     ],
+     "releaseId": "165730803526066176",
+     "recordingId": "157563735915892736",
+     "artwork": "https://tracks.monochrome.st/proxy/mi/165730803526066176-1A01.jpg",
+     "discNumber": 1,
+     "trackNumber": 1
+    },
+    {
+     "trackId": "165741328243007488",
+     "title": "Fragments of Time (feat. Todd Edwards)",
+     "duration": 279773,
+     "isrc": "USQX91300111",
+     "explicit": false,
+     "playable": true,
+     "artists": [
+      {
+       "artistId": "153542153123926016",
+       "name": "Daft Punk",
+       "username": "daftpunk",
+       "displayName": "Daft Punk",
+       "avatar": "https://tracks.monochrome.st/proxy/c/media/153542153123926016-5A04.jpg"
+      },
+      {
+       "artistId": "154243505240150016",
+       "name": "Todd Edwards",
+       "username": "toddedwards3000",
+       "displayName": "Todd Edwards",
+       "avatar": "https://tracks.monochrome.st/proxy/c/media/154243505240150016-5A04.jpg"
+      }
+     ],
+     "releaseId": "165730803526066176",
+     "recordingId": "156636860326612992",
+     "artwork": "https://tracks.monochrome.st/proxy/mi/165730803526066176-1A01.jpg",
+     "discNumber": 1,
+     "trackNumber": 2
+    }
+   ]
+  }
+ ],
+ "albums": [
+  {
+   "releaseId": "155102851176075264",
+   "title": "Discovery",
+   "artists": [
+    {
+     "artistId": "153542153123926016",
+     "name": "Daft Punk",
+     "username": "daftpunk",
+     "displayName": "Daft Punk",
+     "avatar": "https://tracks.monochrome.st/proxy/c/media/153542153123926016-5A04.jpg"
+    }
+   ],
+   "releaseType": "ALBUM",
+   "releaseDate": "2001-03-12T00:00:00.000Z",
+   "label": "Daft Life Ltd./ADA France",
+   "artwork": "https://tracks.monochrome.st/proxy/mi/155102851176075264-1A01.jpg",
+   "upc": null,
+   "discCount": 1,
+   "trackCount": 14,
+   "explicit": false,
+   "language": null,
+   "script": null,
+   "copyrights": [
+    {
+     "text": "© 2001 Daft Life Limited",
+     "type": "C"
+    },
+    {
+     "text": "℗ 2001 Daft Life Limited",
+     "type": "P"
+    }
+   ],
+   "createdAt": "2025-03-04T00:03:40.049Z",
+   "updatedAt": "2026-05-21T03:39:51.857Z",
+   "tracks": [
+    {
+     "trackId": "155102871061270528",
+     "title": "One More Time",
+     "duration": 320357,
+     "isrc": "GBDUW0000053",
+     "explicit": false,
+     "playable": true,
+     "artists": [
+      {
+       "artistId": "153542153123926016",
+       "name": "Daft Punk",
+       "username": "daftpunk",
+       "displayName": "Daft Punk",
+       "avatar": "https://tracks.monochrome.st/proxy/c/media/153542153123926016-5A04.jpg"
+      }
+     ],
+     "releaseId": "155102851176075264",
+     "recordingId": "156636455916015616",
+     "artwork": "https://tracks.monochrome.st/proxy/mi/155102851176075264-1A01.jpg",
+     "discNumber": 1,
+     "trackNumber": 1
+    },
+    {
+     "trackId": "155102874622234624",
+     "title": "Aerodynamic",
+     "duration": 212546,
+     "isrc": "GBDUW0000057",
+     "explicit": false,
+     "playable": true,
+     "artists": [
+      {
+       "artistId": "153542153123926016",
+       "name": "Daft Punk",
+       "username": "daftpunk",
+       "displayName": "Daft Punk",
+       "avatar": "https://tracks.monochrome.st/proxy/c/media/153542153123926016-5A04.jpg"
+      }
+     ],
+     "releaseId": "155102851176075264",
+     "recordingId": "156636357014327296",
+     "artwork": "https://tracks.monochrome.st/proxy/mi/155102851176075264-1A01.jpg",
+     "discNumber": 1,
+     "trackNumber": 2
+    }
+   ]
+  },
+  {
+   "releaseId": "155142458219433984",
+   "title": "Random Access Memories",
+   "artists": [
+    {
+     "artistId": "153542153123926016",
+     "name": "Daft Punk",
+     "username": "daftpunk",
+     "displayName": "Daft Punk",
+     "avatar": "https://tracks.monochrome.st/proxy/c/media/153542153123926016-5A04.jpg"
+    }
+   ],
+   "releaseType": "ALBUM",
+   "releaseDate": "2013-05-20T00:00:00.000Z",
+   "label": "Columbia",
+   "artwork": "https://tracks.monochrome.st/proxy/mi/155142458219433984-1A01.jpg",
+   "upc": null,
+   "discCount": 1,
+   "trackCount": 13,
+   "explicit": false,
+   "language": null,
+   "script": null,
+   "copyrights": [
+    {
+     "text": "2013 Daft Life Limited under exclusive license to Columbia Records, a Division of Sony Music Entertainment",
+     "type": "P"
+    }
+   ],
+   "createdAt": "2025-03-04T02:41:01.987Z",
+   "updatedAt": "2026-05-21T03:40:37.881Z",
+   "tracks": [
+    {
+     "trackId": "155142477077024768",
+     "title": "Give Life Back to Music",
+     "duration": 275386,
+     "isrc": "USQX91300101",
+     "explicit": false,
+     "playable": true,
+     "artists": [
+      {
+       "artistId": "153542153123926016",
+       "name": "Daft Punk",
+       "username": "daftpunk",
+       "displayName": "Daft Punk",
+       "avatar": "https://tracks.monochrome.st/proxy/c/media/153542153123926016-5A04.jpg"
+      }
+     ],
+     "releaseId": "155142458219433984",
+     "recordingId": "156636348277592064",
+     "artwork": "https://tracks.monochrome.st/proxy/mi/155142458219433984-1A01.jpg",
+     "discNumber": 1,
+     "trackNumber": 1
+    },
+    {
+     "trackId": "155142480570880000",
+     "title": "The Game of Love",
+     "duration": 322146,
+     "isrc": "USQX91300102",
+     "explicit": false,
+     "playable": true,
+     "artists": [
+      {
+       "artistId": "153542153123926016",
+       "name": "Daft Punk",
+       "username": "daftpunk",
+       "displayName": "Daft Punk",
+       "avatar": "https://tracks.monochrome.st/proxy/c/media/153542153123926016-5A04.jpg"
+      }
+     ],
+     "releaseId": "155142458219433984",
+     "recordingId": "156636342359429120",
+     "artwork": "https://tracks.monochrome.st/proxy/mi/155142458219433984-1A01.jpg",
+     "discNumber": 1,
+     "trackNumber": 2
+    }
+   ]
+  },
+  {
+   "releaseId": "158233149664280576",
+   "title": "Get Lucky (Radio Edit) [feat. Pharrell Williams and Nile Rodgers]",
+   "artists": [
+    {
+     "artistId": "152963535956086784",
+     "name": "Pharrell Williams",
+     "username": "pharrell",
+     "displayName": "Pharrell Williams",
+     "avatar": "https://tracks.monochrome.st/proxy/c/media/152963535956086784-5A04.jpg"
+    },
+    {
+     "artistId": "152963777556385792",
+     "name": "Nile Rodgers",
+     "username": "152963777556385792",
+     "displayName": "Nile Rodgers",
+     "avatar": "https://tracks.monochrome.st/proxy/c/media/152963777556385792-1A01.jpg"
+    },
+    {
+     "artistId": "155145041059254272",
+     "name": "Thomas Bangalter",
+     "username": "155145041059254272",
+     "displayName": "Thomas Bangalter",
+     "avatar": "https://tracks.monochrome.st/proxy/c/media/155145041059254272-1A01.jpg"
+    },
+    {
+     "artistId": "158233150517608448",
+     "name": "Guy-Manuel de Homem-Christo",
+     "username": "158233150517608448",
+     "displayName": "Guy-Manuel de Homem-Christo",
+     "avatar": "https://tracks.monochrome.st/proxy/c/media/158233150517608448-1A01.jpg"
+    },
+    {
+     "artistId": "153542153123926016",
+     "name": "Daft Punk",
+     "username": "daftpunk",
+     "displayName": "Daft Punk",
+     "avatar": "https://tracks.monochrome.st/proxy/c/media/153542153123926016-5A04.jpg"
+    }
+   ],
+   "releaseType": "SINGLE",
+   "releaseDate": "2013-04-19T00:00:00.000Z",
+   "label": "Columbia",
+   "artwork": "https://tracks.monochrome.st/proxy/mi/158233149664280576-1A01.jpg",
+   "upc": null,
+   "discCount": 1,
+   "trackCount": 1,
+   "explicit": false,
+   "language": null,
+   "script": null,
+   "copyrights": [
+    {
+     "text": "2013 Daft Life Limited under exclusive license to Columbia Records, a Division of Sony Music Entertainment",
+     "type": "P"
+    }
+   ],
+   "createdAt": "2025-03-12T15:22:17.848Z",
+   "updatedAt": "2026-05-21T03:39:55.397Z",
+   "tracks": [
+    {
+     "trackId": "158233189067153408",
+     "title": "Get Lucky (Radio Edit) [feat. Pharrell Williams and Nile Rodgers]",
+     "duration": 247632,
+     "isrc": "USQX91300809",
+     "explicit": false,
+     "playable": true,
+     "artists": [
+      {
+       "artistId": "153542153123926016",
+       "name": "Daft Punk",
+       "username": "daftpunk",
+       "displayName": "Daft Punk",
+       "avatar": "https://tracks.monochrome.st/proxy/c/media/153542153123926016-5A04.jpg"
+      },
+      {
+       "artistId": "152963535956086784",
+       "name": "Pharrell Williams",
+       "username": "pharrell",
+       "displayName": "Pharrell Williams",
+       "avatar": "https://tracks.monochrome.st/proxy/c/media/152963535956086784-5A04.jpg"
+      },
+      {
+       "artistId": "152963777556385792",
+       "name": "Nile Rodgers",
+       "username": "152963777556385792",
+       "displayName": "Nile Rodgers",
+       "avatar": "https://tracks.monochrome.st/proxy/c/media/152963777556385792-1A01.jpg"
+      },
+      {
+       "artistId": "155145041059254272",
+       "name": "Thomas Bangalter",
+       "username": "155145041059254272",
+       "displayName": "Thomas Bangalter",
+       "avatar": "https://tracks.monochrome.st/proxy/c/media/155145041059254272-1A01.jpg"
+      },
+      {
+       "artistId": "158233150517608448",
+       "name": "Guy-Manuel de Homem-Christo",
+       "username": "158233150517608448",
+       "displayName": "Guy-Manuel de Homem-Christo",
+       "avatar": "https://tracks.monochrome.st/proxy/c/media/158233150517608448-1A01.jpg"
+      }
+     ],
+     "releaseId": "158233149664280576",
+     "recordingId": "158233231349518336",
+     "artwork": "https://tracks.monochrome.st/proxy/mi/158233149664280576-1A01.jpg",
+     "discNumber": 1,
+     "trackNumber": 1
+    }
+   ]
+  }
+ ],
+ "singles": [
+  {
+   "releaseId": "157107691316121600",
+   "title": "Infinity Repeating (2013 Demo) [feat. Julian Casablancas+The Voidz]",
+   "artists": [
+    {
+     "artistId": "153542153123926016",
+     "name": "Daft Punk",
+     "username": "daftpunk",
+     "displayName": "Daft Punk",
+     "avatar": "https://tracks.monochrome.st/proxy/c/media/153542153123926016-5A04.jpg"
+    },
+    {
+     "artistId": "153673254836375552",
+     "name": "Julian Casablancas",
+     "username": "minorbutmajor",
+     "displayName": "Julian Casablancas",
+     "avatar": "https://tracks.monochrome.st/proxy/c/media/153673254836375552-5A04.jpg"
+    },
+    {
+     "artistId": "154146887681708032",
+     "name": "The Voidz",
+     "username": "thevoidz",
+     "displayName": "The Voidz",
+     "avatar": "https://tracks.monochrome.st/proxy/c/media/154146887681708032-5A04.jpg"
+    }
+   ],
+   "releaseType": "SINGLE",
+   "releaseDate": "2023-05-11T00:00:00.000Z",
+   "label": "Columbia/Legacy",
+   "artwork": "https://tracks.monochrome.st/proxy/mi/157107691316121600-1A01.jpg",
+   "upc": null,
+   "discCount": 1,
+   "trackCount": 1,
+   "explicit": false,
+   "language": null,
+   "script": null,
+   "copyrights": [
+    {
+     "text": "2023 Daft Life Limited under exclusive license to Columbia Records, a Division of Sony Music Entertainment",
+     "type": "P"
+    }
+   ],
+   "createdAt": "2025-03-09T12:50:04.463Z",
+   "updatedAt": "2026-05-21T03:39:30.097Z",
+   "tracks": [
+    {
+     "trackId": "157107727854915584",
+     "title": "Infinity Repeating (2013 Demo) [feat. Julian Casablancas+The Voidz]",
+     "duration": 239213,
+     "isrc": "GBDUW2300030",
+     "explicit": false,
+     "playable": true,
+     "artists": [
+      {
+       "artistId": "153542153123926016",
+       "name": "Daft Punk",
+       "username": "daftpunk",
+       "displayName": "Daft Punk",
+       "avatar": "https://tracks.monochrome.st/proxy/c/media/153542153123926016-5A04.jpg"
+      },
+      {
+       "artistId": "153673254836375552",
+       "name": "Julian Casablancas",
+       "username": "minorbutmajor",
+       "displayName": "Julian Casablancas",
+       "avatar": "https://tracks.monochrome.st/proxy/c/media/153673254836375552-5A04.jpg"
+      },
+      {
+       "artistId": "154146887681708032",
+       "name": "The Voidz",
+       "username": "thevoidz",
+       "displayName": "The Voidz",
+       "avatar": "https://tracks.monochrome.st/proxy/c/media/154146887681708032-5A04.jpg"
+      }
+     ],
+     "releaseId": "157107691316121600",
+     "recordingId": "157561319703187456",
+     "artwork": "https://tracks.monochrome.st/proxy/mi/157107691316121600-1A01.jpg",
+     "discNumber": 1,
+     "trackNumber": 1
+    }
+   ]
+  },
+  {
+   "releaseId": "165737609279148032",
+   "title": "GLBTM (Studio Outtakes)",
+   "artists": [
+    {
+     "artistId": "153542153123926016",
+     "name": "Daft Punk",
+     "username": "daftpunk",
+     "displayName": "Daft Punk",
+     "avatar": "https://tracks.monochrome.st/proxy/c/media/153542153123926016-5A04.jpg"
+    }
+   ],
+   "releaseType": "SINGLE",
+   "releaseDate": "2023-04-20T00:00:00.000Z",
+   "label": "Columbia/Legacy",
+   "artwork": "https://tracks.monochrome.st/proxy/mi/165737609279148032-1A01.jpg",
+   "upc": null,
+   "discCount": 1,
+   "trackCount": 3,
+   "explicit": false,
+   "language": null,
+   "script": null,
+   "copyrights": [
+    {
+     "text": "2023 Daft Life Limited under exclusive license to Columbia Records, a Division of Sony Music Entertainment",
+     "type": "P"
+    }
+   ],
+   "createdAt": "2025-04-03T10:37:00.884Z",
+   "updatedAt": "2026-05-21T03:39:42.932Z",
+   "tracks": [
+    {
+     "trackId": "165838928255324160",
+     "title": "GLBTM (Studio Outtakes)",
+     "duration": 381666,
+     "isrc": "GBDUW2300020",
+     "explicit": false,
+     "playable": true,
+     "artists": [
+      {
+       "artistId": "153542153123926016",
+       "name": "Daft Punk",
+       "username": "daftpunk",
+       "displayName": "Daft Punk",
+       "avatar": "https://tracks.monochrome.st/proxy/c/media/153542153123926016-5A04.jpg"
+      }
+     ],
+     "releaseId": "165737609279148032",
+     "recordingId": "157568443372015616",
+     "artwork": "https://tracks.monochrome.st/proxy/mi/165737609279148032-1A01.jpg",
+     "discNumber": 1,
+     "trackNumber": 1
+    },
+    {
+     "trackId": "165838931384274944",
+     "title": "GLBTM (Studio Outtakes) [Edit]",
+     "duration": 158790,
+     "isrc": "USQX92302516",
+     "explicit": false,
+     "playable": true,
+     "artists": [
+      {
+       "artistId": "153542153123926016",
+       "name": "Daft Punk",
+       "username": "daftpunk",
+       "displayName": "Daft Punk",
+       "avatar": "https://tracks.monochrome.st/proxy/c/media/153542153123926016-5A04.jpg"
+      }
+     ],
+     "releaseId": "165737609279148032",
+     "recordingId": "166672257924468736",
+     "artwork": "https://tracks.monochrome.st/proxy/mi/165737609279148032-1A01.jpg",
+     "discNumber": 1,
+     "trackNumber": 2
+    }
+   ]
+  },
+  {
+   "releaseId": "165730803526066176",
+   "title": "The Writing of Fragments of Time",
+   "artists": [
+    {
+     "artistId": "153542153123926016",
+     "name": "Daft Punk",
+     "username": "daftpunk",
+     "displayName": "Daft Punk",
+     "avatar": "https://tracks.monochrome.st/proxy/c/media/153542153123926016-5A04.jpg"
+    },
+    {
+     "artistId": "154243505240150016",
+     "name": "Todd Edwards",
+     "username": "toddedwards3000",
+     "displayName": "Todd Edwards",
+     "avatar": "https://tracks.monochrome.st/proxy/c/media/154243505240150016-5A04.jpg"
+    }
+   ],
+   "releaseType": "SINGLE",
+   "releaseDate": "2023-03-22T00:00:00.000Z",
+   "label": "Columbia/Legacy",
+   "artwork": "https://tracks.monochrome.st/proxy/mi/165730803526066176-1A01.jpg",
+   "upc": null,
+   "discCount": 1,
+   "trackCount": 2,
+   "explicit": false,
+   "language": null,
+   "script": null,
+   "copyrights": [
+    {
+     "text": "2023 Daft Life Limited under exclusive license to Columbia Records, a Division of Sony Music Entertainment",
+     "type": "P"
+    }
+   ],
+   "createdAt": "2025-04-02T08:36:54.677Z",
+   "updatedAt": "2026-05-21T03:39:41.917Z",
+   "tracks": [
+    {
+     "trackId": "165741325164388352",
+     "title": "The Writing of Fragments of Time (feat. Todd Edwards)",
+     "duration": 497146,
+     "isrc": "GBDUW2300070",
+     "explicit": false,
+     "playable": true,
+     "artists": [
+      {
+       "artistId": "153542153123926016",
+       "name": "Daft Punk",
+       "username": "daftpunk",
+       "displayName": "Daft Punk",
+       "avatar": "https://tracks.monochrome.st/proxy/c/media/153542153123926016-5A04.jpg"
+      },
+      {
+       "artistId": "154243505240150016",
+       "name": "Todd Edwards",
+       "username": "toddedwards3000",
+       "displayName": "Todd Edwards",
+       "avatar": "https://tracks.monochrome.st/proxy/c/media/154243505240150016-5A04.jpg"
+      }
+     ],
+     "releaseId": "165730803526066176",
+     "recordingId": "157563735915892736",
+     "artwork": "https://tracks.monochrome.st/proxy/mi/165730803526066176-1A01.jpg",
+     "discNumber": 1,
+     "trackNumber": 1
+    },
+    {
+     "trackId": "165741328243007488",
+     "title": "Fragments of Time (feat. Todd Edwards)",
+     "duration": 279773,
+     "isrc": "USQX91300111",
+     "explicit": false,
+     "playable": true,
+     "artists": [
+      {
+       "artistId": "153542153123926016",
+       "name": "Daft Punk",
+       "username": "daftpunk",
+       "displayName": "Daft Punk",
+       "avatar": "https://tracks.monochrome.st/proxy/c/media/153542153123926016-5A04.jpg"
+      },
+      {
+       "artistId": "154243505240150016",
+       "name": "Todd Edwards",
+       "username": "toddedwards3000",
+       "displayName": "Todd Edwards",
+       "avatar": "https://tracks.monochrome.st/proxy/c/media/154243505240150016-5A04.jpg"
+      }
+     ],
+     "releaseId": "165730803526066176",
+     "recordingId": "156636860326612992",
+     "artwork": "https://tracks.monochrome.st/proxy/mi/165730803526066176-1A01.jpg",
+     "discNumber": 1,
+     "trackNumber": 2
+    }
+   ]
+  }
+ ],
+ "compilations": [
+  {
+   "releaseId": "155200373110345728",
+   "title": "Musique, Vol. 1",
+   "artists": [
+    {
+     "artistId": "153542153123926016",
+     "name": "Daft Punk",
+     "username": "daftpunk",
+     "displayName": "Daft Punk",
+     "avatar": "https://tracks.monochrome.st/proxy/c/media/153542153123926016-5A04.jpg"
+    }
+   ],
+   "releaseType": "COMPILATION",
+   "releaseDate": "2006-03-29T00:00:00.000Z",
+   "label": "Daft Life Ltd./ADA France",
+   "artwork": "https://tracks.monochrome.st/proxy/mi/155200373110345728-1A01.jpg",
+   "upc": null,
+   "discCount": 1,
+   "trackCount": 15,
+   "explicit": false,
+   "language": null,
+   "script": null,
+   "copyrights": [
+    {
+     "text": "Distributed exclusively by Warner Music France / ADA France, © 2006 Daft Life Ltd.",
+     "type": "C"
+    },
+    {
+     "text": "Distributed exclusively by Warner Music France / ADA France, ℗ 2006 Daft Life Ltd.",
+     "type": "P"
+    }
+   ],
+   "createdAt": "2025-03-04T06:31:12.067Z",
+   "updatedAt": "2026-03-03T18:05:21.331Z",
+   "tracks": [
+    {
+     "trackId": "155200392639025152",
+     "title": "Musique",
+     "duration": 413600,
+     "isrc": null,
+     "explicit": false,
+     "playable": false,
+     "artists": [
+      {
+       "artistId": "153542153123926016",
+       "name": "Daft Punk",
+       "username": "daftpunk",
+       "displayName": "Daft Punk",
+       "avatar": "https://tracks.monochrome.st/proxy/c/media/153542153123926016-5A04.jpg"
+      }
+     ],
+     "releaseId": "155200373110345728",
+     "recordingId": null,
+     "artwork": "https://tracks.monochrome.st/proxy/mi/155200373110345728-1A01.jpg",
+     "discNumber": 1,
+     "trackNumber": 1
+    },
+    {
+     "trackId": "155200396128686080",
+     "title": "Da Funk",
+     "duration": 328680,
+     "isrc": null,
+     "explicit": false,
+     "playable": false,
+     "artists": [
+      {
+       "artistId": "153542153123926016",
+       "name": "Daft Punk",
+       "username": "daftpunk",
+       "displayName": "Daft Punk",
+       "avatar": "https://tracks.monochrome.st/proxy/c/media/153542153123926016-5A04.jpg"
+      }
+     ],
+     "releaseId": "155200373110345728",
+     "recordingId": null,
+     "artwork": "https://tracks.monochrome.st/proxy/mi/155200373110345728-1A01.jpg",
+     "discNumber": 1,
+     "trackNumber": 2
+    }
+   ]
+  }
+ ],
+ "genres": [],
+ "tags": []
+}
