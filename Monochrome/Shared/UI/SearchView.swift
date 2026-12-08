@@ -1,134 +1,198 @@
 import MonochromeKit
 import SwiftUI
 
+/// Home and search: the web's search page (title, Tracks / Albums / Artists
+/// tabs, track list and card grids). With no query, a welcome like the web's
+/// first-run home.
 struct SearchView: View {
-    @Environment(PlayerController.self) private var player
-    @State private var query = ""
-    @State private var results = SearchResults.empty
-    @State private var error: String?
-    @State private var isSearching = false
+    typealias Filter = SearchModel.Filter
+    @Bindable var model: SearchModel
+
+    private var query: String { model.query }
+    private var results: SearchResults { model.results }
+    private var error: String? { model.error }
+    private var isSearching: Bool { model.isSearching }
+    private var filter: Filter {
+        get { model.filter }
+        nonmutating set { model.filter = newValue }
+    }
+
+    private var hasResults: Bool { !(results.tracks.isEmpty && results.releases.isEmpty && results.artists.isEmpty) }
 
     var body: some View {
-        List {
-            if let error {
-                Text(error).foregroundStyle(.secondary)
-            }
-            if !results.releases.isEmpty {
-                Section("Albums") {
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        LazyHStack(alignment: .top, spacing: 16) {
-                            ForEach(results.releases) { release in
-                                NavigationLink(value: release) { ReleaseCard(release: release) }
-                                    .buttonStyle(.plain)
-                            }
-                        }
-                        .padding(.vertical, 4)
-                    }
+        ScrollView {
+            VStack(alignment: .leading, spacing: Metrics.sectionSpacing) {
+                if hasResults {
+                    filters
+                    content
+                } else if let error {
+                    MonoMessage(symbol: "exclamationmark.triangle", title: "Recherche impossible", message: error)
+                        .padding(.top, 60)
+                } else if model.searchedQuery == query, !isSearching {
+                    MonoMessage(symbol: "magnifyingglass", title: "Aucun résultat",
+                                message: "Rien ne correspond à « \(query) ».")
+                        .padding(.top, 60)
+                } else if query.trimmingCharacters(in: .whitespaces).count >= 2 {
+                    // Debounce or request in flight.
+                    ProgressView().controlSize(.large).frame(maxWidth: .infinity).padding(.top, 120)
+                } else {
+                    welcome
                 }
             }
-            if !results.tracks.isEmpty {
-                Section("Titres") {
-                    ForEach(Array(results.tracks.enumerated()), id: \.element.id) { i, track in
-                        Button { player.play(results.tracks, startAt: i) } label: { TrackRow(track: track) }
-                            .buttonStyle(.plain)
-                    }
-                }
-            }
-            if !results.artists.isEmpty {
-                Section("Artistes") {
-                    ForEach(results.artists) { artist in
-                        NavigationLink(value: ArtistLink(id: artist.id)) {
-                            HStack {
-                                ArtworkView(url: artist.avatarURL, cornerRadius: 40).frame(width: 44)
-                                Text(artist.name)
-                            }
-                        }
-                    }
-                }
-            }
+            .padding(.vertical, 16 * Metrics.scale)
         }
-        .overlay {
-            if isSearching { ProgressView() }
-            else if query.isEmpty && results.tracks.isEmpty {
-                ContentUnavailableView("Monochrome", systemImage: "waveform",
-                                       description: Text("Cherche un artiste, un album ou un titre."))
-            }
-        }
+        .scrollIndicators(.hidden)
+        .background(Mono.background.ignoresSafeArea())
         .navigationTitle("Rechercher")
-        .searchable(text: $query, prompt: "Artistes, albums, titres")
+        .searchable(text: $model.query, prompt: "Artistes, albums, titres")
         .task(id: query) { await search() }
         .navigationDestination(for: Release.self) { ReleaseView(releaseId: $0.id, preview: $0) }
         .navigationDestination(for: ArtistLink.self) { ArtistView(artistId: $0.id) }
     }
 
+    // MARK: Welcome
+
+    private var welcome: some View {
+        VStack(spacing: 18 * Metrics.scale) {
+            MonochromeLogo(size: 56 * Metrics.scale)
+                .padding(.bottom, 8)
+            Text("Bienvenue sur Monochrome")
+                .font(MonoFont.pageTitle)
+                .foregroundStyle(Mono.foreground)
+                .multilineTextAlignment(.center)
+            Text("Cherche un artiste, un album ou un titre pour commencer.")
+                .font(MonoFont.secondary)
+                .foregroundStyle(Mono.mutedForeground)
+                .multilineTextAlignment(.center)
+        }
+        .padding(.horizontal, Metrics.pagePadding)
+        .padding(.top, 80 * Metrics.scale)
+        .frame(maxWidth: .infinity)
+    }
+
+    // MARK: Results
+
+    private var filters: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8 * Metrics.scale) {
+                ForEach(availableFilters) { f in
+                    Button(f.rawValue) { withAnimation(.easeInOut(duration: 0.2)) { filter = f } }
+                        .buttonStyle(MonoPillButtonStyle(selected: filter == f))
+                }
+            }
+            .padding(.horizontal, Metrics.pagePadding)
+            .padding(.vertical, 8 * Metrics.scale)
+        }
+        #if os(tvOS)
+        .scrollClipDisabled()
+        #endif
+    }
+
+    private var availableFilters: [Filter] {
+        [.all] + [(Filter.tracks, results.tracks.isEmpty), (.albums, results.releases.isEmpty), (.artists, results.artists.isEmpty)]
+            .filter { !$0.1 }.map(\.0)
+    }
+
+    @ViewBuilder
+    private var content: some View {
+        switch availableFilters.contains(filter) ? filter : .all {
+        case .all:
+            if !results.tracks.isEmpty {
+                VStack(alignment: .leading, spacing: 10 * Metrics.scale) {
+                    SectionHeader(title: "Titres") {
+                        if results.tracks.count > 5 {
+                            Button("Tout afficher") { withAnimation { filter = .tracks } }
+                                .font(MonoFont.secondary.weight(.semibold))
+                                .foregroundStyle(Mono.mutedForeground)
+                                #if os(tvOS)
+                                .buttonStyle(.bordered)
+                                #else
+                                .buttonStyle(.plain)
+                                #endif
+                        }
+                    }
+                    .padding(.horizontal, 12 * Metrics.scale)
+                    TrackList(tracks: Array(results.tracks.prefix(5)), numbered: false)
+                }
+                .padding(.horizontal, Metrics.pagePadding - 12 * Metrics.scale)
+            }
+            Shelf(title: "Albums", items: results.releases) { release in
+                NavigationLink(value: release) { ReleaseCard(release: release) }
+                    .buttonStyle(MonoCardButtonStyle())
+            }
+            Shelf(title: "Artistes", items: results.artists) { artist in
+                NavigationLink(value: ArtistLink(id: artist.id)) { ArtistCard(name: artist.name, avatarURL: artist.avatarURL) }
+                    .buttonStyle(MonoCardButtonStyle())
+            }
+        case .tracks:
+            TrackList(tracks: results.tracks, numbered: false)
+                .padding(.horizontal, Metrics.pagePadding - 12 * Metrics.scale)
+        case .albums:
+            grid(minimum: Metrics.cardWidth) {
+                ForEach(results.releases) { release in
+                    NavigationLink(value: release) { ReleaseCard(release: release) }
+                        .buttonStyle(MonoCardButtonStyle())
+                }
+            }
+        case .artists:
+            grid(minimum: Metrics.artistCardWidth) {
+                ForEach(results.artists) { artist in
+                    NavigationLink(value: ArtistLink(id: artist.id)) { ArtistCard(name: artist.name, avatarURL: artist.avatarURL) }
+                        .buttonStyle(MonoCardButtonStyle())
+                }
+            }
+        }
+    }
+
+    /// .card-grid: auto-fill columns of fixed-width cards.
+    private func grid<Content: View>(minimum: CGFloat, @ViewBuilder content: () -> Content) -> some View {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: minimum + 24 * Metrics.scale), spacing: 16 * Metrics.scale, alignment: .top)],
+                  alignment: .leading, spacing: 20 * Metrics.scale, content: content)
+            .padding(.horizontal, Metrics.pagePadding)
+    }
+
     private func search() async {
         let q = query
-        guard q.trimmingCharacters(in: .whitespaces).count >= 2 else { results = .empty; return }
+        guard q.trimmingCharacters(in: .whitespaces).count >= 2 else {
+            model.results = .empty
+            model.error = nil
+            model.searchedQuery = nil
+            return
+        }
+        // Back on the page with the same query: keep what is shown.
+        guard q != model.searchedQuery else { return }
         try? await Task.sleep(nanoseconds: 350_000_000) // debounce
         guard !Task.isCancelled else { return }
-        isSearching = true
-        defer { isSearching = false }
+        model.isSearching = true
+        defer { model.isSearching = false }
         do {
             let r = try await CatalogClient.shared.search(q)
             guard !Task.isCancelled else { return }
-            results = r
-            error = nil
+            model.results = r
+            model.error = nil
+            model.searchedQuery = q
+            model.filter = .all
         } catch {
-            if !Task.isCancelled { self.error = error.localizedDescription }
+            if !Task.isCancelled { model.error = error.localizedDescription }
         }
     }
 }
 
-struct ArtistLink: Hashable { let id: String }
-
-struct ReleaseCard: View {
-    let release: Release
-    #if os(tvOS)
-    private let width: CGFloat = 250
-    #else
-    private let width: CGFloat = 140
-    #endif
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            ArtworkView(url: release.artworkURL)
-            Text(release.title).font(.subheadline).lineLimit(1)
-            Text([release.artistLine, release.year.map(String.init)].compactMap { $0 }.joined(separator: " · "))
-                .font(.caption).foregroundStyle(.secondary).lineLimit(1)
-        }
-        .frame(width: width)
+/// The search page's state, held by the root so that it survives a trip to
+/// another section (the Mac sidebar rebuilds the page).
+@MainActor
+@Observable
+final class SearchModel {
+    enum Filter: String, CaseIterable, Identifiable {
+        case all = "Tout", tracks = "Titres", albums = "Albums", artists = "Artistes"
+        var id: Self { self }
     }
-}
 
-struct TrackRow: View {
-    @Environment(PlayerController.self) private var player
-    let track: Track
-    var showsArtwork = true
-    var number: Int?
-
-    var body: some View {
-        HStack(spacing: 12) {
-            if let number {
-                Text("\(number)").monospacedDigit().foregroundStyle(.secondary).frame(width: 28, alignment: .trailing)
-            } else if showsArtwork {
-                ArtworkView(url: track.artworkURL, cornerRadius: 4).frame(width: 44)
-            }
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 4) {
-                    Text(track.title).lineLimit(1)
-                        .foregroundStyle(player.current?.id == track.id ? Color.accentColor : .primary)
-                    if track.explicit { Image(systemName: "e.square.fill").font(.caption).foregroundStyle(.secondary) }
-                }
-                Text(track.artistLine).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-            }
-            Spacer()
-            if player.unavailable.contains(track.id) {
-                Image(systemName: "exclamationmark.triangle").foregroundStyle(.secondary)
-                    .help("Aucune source torrent")
-            }
-            Text(Format.duration(track.duration)).monospacedDigit().font(.caption).foregroundStyle(.secondary)
-        }
-        .contentShape(Rectangle())
-        .opacity(player.unavailable.contains(track.id) ? 0.5 : 1)
-    }
+    var query = ""
+    var results = SearchResults.empty
+    var error: String?
+    var isSearching = false
+    var filter: Filter = .all
+    /// The query `results` answer.
+    var searchedQuery: String?
 }

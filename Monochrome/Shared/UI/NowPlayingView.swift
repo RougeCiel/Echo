@@ -1,133 +1,404 @@
 import MonochromeKit
 import SwiftUI
 
-/// Compact player docked at the bottom (iOS / macOS).
+private extension PlayerController {
+    var canSeek: Bool { phase == .playing || phase == .paused }
+    var isFailed: Bool { if case .failed = phase { return true } else { return false } }
+    var upNext: Track? { index.flatMap { queue.indices.contains($0 + 1) ? queue[$0 + 1] : nil } }
+}
+
+// MARK: - Mini player
+
+/// The floating player bar (.now-playing-bar): a glass slab over the page,
+/// cover + title / artists on the left, transport in the middle, progress
+/// along it. iPhone: cover, title, play / pause and next, the progress as a
+/// hairline. Tapping it opens the full player (iOS / macOS).
 struct NowPlayingBar: View {
     @Environment(PlayerController.self) private var player
+    var onExpand: () -> Void = {}
+    #if os(iOS)
+    @Environment(\.horizontalSizeClass) private var sizeClass
+    private var compact: Bool { sizeClass == .compact }
+    #else
+    private let compact = false
+    #endif
+    @State private var scrubbing: TimeInterval?
 
     var body: some View {
         if let track = player.current {
-            HStack(spacing: 12) {
-                ArtworkView(url: track.artworkURL, cornerRadius: 4).frame(width: 44)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(track.title).font(.subheadline).lineLimit(1)
-                    Text(player.phase == .playing || player.phase == .paused ? track.artistLine : player.phase.label)
-                        .font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                }
-                Spacer()
-                if player.phase.isLoading { ProgressView().controlSize(.small) }
-                Button { player.togglePlayPause() } label: {
-                    Image(systemName: player.isPlaying ? "pause.fill" : "play.fill").font(.title3)
-                }
-                .buttonStyle(.plain)
-                .disabled(player.phase.isLoading)
-                Button { player.next() } label: { Image(systemName: "forward.fill").font(.title3) }
-                    .buttonStyle(.plain)
-                    .disabled(!player.hasNext)
+            Group {
+                if compact { compactBar(track) } else { wideBar(track) }
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 8)
-            #if os(tvOS)
-            .background(.regularMaterial)
-            #else
-            .background(.bar)
-            #endif
+            .glassPanel(cornerRadius: compact ? 22 : 16, interactive: true)
+            .shadow(color: .black.opacity(0.35), radius: 24, y: 10)
+            .transition(.move(edge: .bottom).combined(with: .opacity))
         }
+    }
+
+    // iPhone
+    private func compactBar(_ track: Track) -> some View {
+        HStack(spacing: 12) {
+            Button(action: onExpand) {
+                HStack(spacing: 12) {
+                    ArtworkView(url: track.artworkURL, cornerRadius: 6).frame(width: 42, height: 42)
+                    titles(track)
+                    Spacer(minLength: 0)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityHint("Ouvre le lecteur")
+            playPause(size: 20)
+            Button { player.next() } label: { Image(systemName: "forward.fill").font(.system(size: 18)) }
+                .buttonStyle(MonoIconButtonStyle(diameter: 38))
+                .disabled(!player.hasNext)
+                .accessibilityLabel("Titre suivant")
+        }
+        .padding(.leading, 8)
+        .padding(.trailing, 6)
+        .padding(.vertical, 8)
+        .overlay(alignment: .bottom) {
+            GeometryReader { geo in
+                Capsule().fill(Mono.highlight.opacity(0.9))
+                    .frame(width: geo.size.width * fraction, height: 2)
+            }
+            .frame(height: 2)
+            .padding(.horizontal, 18)
+            .padding(.bottom, 3)
+        }
+    }
+
+    // Mac, iPad
+    private func wideBar(_ track: Track) -> some View {
+        HStack(spacing: 16) {
+            Button(action: onExpand) {
+                HStack(spacing: 12) {
+                    ArtworkView(url: track.artworkURL, cornerRadius: 6).frame(width: 52, height: 52)
+                    titles(track)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityHint("Ouvre le lecteur")
+
+            VStack(spacing: 2) {
+                HStack(spacing: 10) {
+                    Button { player.previous() } label: { Image(systemName: "backward.fill").font(.system(size: 15)) }
+                        .buttonStyle(MonoIconButtonStyle(diameter: 34))
+                        .accessibilityLabel("Titre précédent")
+                    playPause(size: 16)
+                    Button { player.next() } label: { Image(systemName: "forward.fill").font(.system(size: 15)) }
+                        .buttonStyle(MonoIconButtonStyle(diameter: 34))
+                        .disabled(!player.hasNext)
+                        .accessibilityLabel("Titre suivant")
+                }
+                HStack(spacing: 8) {
+                    Text(Format.duration(scrubbing ?? player.elapsed))
+                    ScrubBar(elapsed: player.elapsed, duration: player.duration, enabled: player.canSeek,
+                             scrubbing: $scrubbing) { player.seek(to: $0) }
+                    Text(Format.duration(player.duration))
+                }
+                .font(.caption2)
+                .monospacedDigit()
+                .foregroundStyle(Mono.mutedForeground)
+            }
+            .frame(minWidth: 260, maxWidth: 460)
+
+            HStack(spacing: 8) {
+                streamBadge
+                Button(action: onExpand) { Image(systemName: "arrow.up.left.and.arrow.down.right").font(.system(size: 13, weight: .semibold)) }
+                    .buttonStyle(MonoIconButtonStyle(diameter: 32))
+                    .help("Lecteur plein écran")
+                    .accessibilityLabel("Ouvrir le lecteur")
+            }
+            .frame(maxWidth: .infinity, alignment: .trailing)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+    }
+
+    private func titles(_ track: Track) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(track.title)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(Mono.foreground)
+                .lineLimit(1)
+            Text(player.canSeek ? track.artistLine : player.phase.label)
+                .font(.caption)
+                .foregroundStyle(player.isFailed ? Mono.warning : Mono.mutedForeground)
+                .lineLimit(1)
+                .contentTransition(.opacity)
+        }
+    }
+
+    private func playPause(size: CGFloat) -> some View {
+        Button { player.togglePlayPause() } label: {
+            ZStack {
+                if player.phase.isLoading {
+                    ProgressView().controlSize(.small).tint(Mono.primaryForeground)
+                } else {
+                    Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
+                        .font(.system(size: size, weight: .semibold))
+                }
+            }
+        }
+        .buttonStyle(MonoPlayDiscButtonStyle(diameter: size * 2.2))
+        .disabled(!player.canSeek)
+        .accessibilityLabel(player.isPlaying ? "Pause" : "Lecture")
+    }
+
+    @ViewBuilder
+    private var streamBadge: some View {
+        if player.sourceName != nil {
+            let s = player.streamStatus
+            Label("\(s.peers)", systemImage: "antenna.radiowaves.left.and.right")
+                .font(.caption.monospacedDigit())
+                .foregroundStyle(Mono.mutedForeground)
+                .help("\(s.seeds) seeds · \(s.peers) pairs · \(Format.speed(s.downloadSpeed))")
+        }
+    }
+
+    private var fraction: CGFloat {
+        guard player.duration > 0 else { return 0 }
+        return CGFloat(min(max(player.elapsed / player.duration, 0), 1))
     }
 }
 
-/// Full player: cover, progress, controls, torrent health, queue.
+// MARK: - Full player
+
+/// The full-screen player (#fullscreen-cover-overlay): the cover blurred over
+/// the whole screen, the artwork card, title and artists left-aligned, the
+/// progress, transport with the white play disc, then the torrent health and
+/// the queue (where the web shows lyrics).
 struct NowPlayingView: View {
     @Environment(PlayerController.self) private var player
-    @State private var scrubbing: Double?
+    /// Set when presented modally (iOS): shows the dismiss button.
+    var onDismiss: (() -> Void)?
+    @State private var scrubbing: TimeInterval?
 
     var body: some View {
-        if let track = player.current {
-            ScrollView {
-                VStack(spacing: 20) {
-                    ArtworkView(url: track.artworkURL, cornerRadius: 12)
-                        .frame(maxWidth: 420)
-                        .shadow(radius: 12)
-                    VStack(spacing: 4) {
-                        Text(track.title).font(.title2.bold()).multilineTextAlignment(.center)
-                        Text(track.artistLine).foregroundStyle(.secondary)
+        ZStack {
+            if let track = player.current {
+                GeometryReader { geo in
+                    let wide = geo.size.width > 760
+                    if wide {
+                        HStack(alignment: .center, spacing: 64 * Metrics.scale) {
+                            mediaColumn(track, width: min(geo.size.height * 0.5, 440 * Metrics.scale))
+                            queuePane(scrolls: true)
+                                .frame(maxWidth: 620 * Metrics.scale, maxHeight: geo.size.height * 0.8)
+                        }
+                        .padding(.horizontal, 56 * Metrics.scale)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    } else {
+                        ScrollView {
+                            VStack(spacing: 28) {
+                                mediaColumn(track, width: min(geo.size.width - 48, 420))
+                                queuePane(scrolls: false)
+                            }
+                            .padding(.horizontal, 24)
+                            .padding(.top, onDismiss == nil ? 24 : 64)
+                            .padding(.bottom, 40)
+                            .frame(maxWidth: .infinity)
+                        }
+                        .scrollIndicators(.hidden)
                     }
-                    progress
-                    controls
-                    sourceInfo
-                    queueList
                 }
-                .padding()
-                .frame(maxWidth: 640)
+            } else {
+                MonoMessage(symbol: "music.note", title: "Rien en lecture",
+                            message: "Lance un album depuis la recherche.")
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        // In the background, so the oversized blurred cover never sizes the page.
+        .background { background }
+        .overlay(alignment: .topLeading) {
+            if let onDismiss {
+                Button(action: onDismiss) {
+                    Image(systemName: "chevron.down").font(.system(size: 17, weight: .semibold))
+                        .foregroundStyle(Mono.foreground)
+                        .frame(width: 44, height: 44)
+                        .glassSurface(Circle(), interactive: true)
+                }
+                .buttonStyle(.plain)
+                .padding(.leading, 16)
+                .padding(.top, 8)
+                .accessibilityLabel("Fermer le lecteur")
+            }
+        }
+        .preferredColorScheme(.dark)
+    }
+
+    private var background: some View {
+        Color(red: 11 / 255, green: 13 / 255, blue: 17 / 255)
+            .overlay {
+                if let url = player.current?.artworkURL {
+                    AsyncImage(url: url, transaction: Transaction(animation: .easeInOut(duration: 0.6))) { phase in
+                        if let image = phase.image {
+                            image.resizable().scaledToFill()
+                                .blur(radius: 80, opaque: true)
+                                .brightness(-0.3)
+                                .saturation(1.3)
+                                .opacity(0.75)
+                                .transition(.opacity)
+                        }
+                    }
+                    .id(url)
+                }
+            }
+            .overlay {
+                LinearGradient(colors: [Color.black.opacity(0.1), Color.black.opacity(0.45)], startPoint: .top, endPoint: .bottom)
+            }
+            .clipped()
+            .ignoresSafeArea()
+            .accessibilityHidden(true)
+    }
+
+    private func mediaColumn(_ track: Track, width: CGFloat) -> some View {
+        VStack(alignment: .leading, spacing: 18 * Metrics.scale) {
+            ArtworkView(url: track.artworkURL, cornerRadius: 18 * Metrics.scale)
+                .frame(width: width, height: width)
+                .shadow(color: .black.opacity(0.4), radius: 40, y: 24)
+                .scaleEffect(player.isPlaying || player.phase.isLoading ? 1 : 0.94)
+                .animation(.spring(response: 0.45, dampingFraction: 0.8), value: player.isPlaying)
+
+            VStack(alignment: .leading, spacing: 4 * Metrics.scale) {
+                HStack(spacing: 8) {
+                    Text(track.title)
+                        .font(MonoFont.sectionTitle)
+                        .tracking(-0.4)
+                        .foregroundStyle(Mono.foreground)
+                        .lineLimit(2)
+                    if track.explicit { ExplicitBadge() }
+                }
+                Text(track.artistLine)
+                    .font(MonoFont.body)
+                    .foregroundStyle(Color.white.opacity(0.72))
+                    .lineLimit(1)
+                if let album = track.releaseTitle {
+                    Text(album)
+                        .font(MonoFont.secondary)
+                        .foregroundStyle(Color.white.opacity(0.5))
+                        .lineLimit(1)
+                }
+            }
+
+            VStack(spacing: 4) {
+                ScrubBar(elapsed: player.elapsed, duration: player.duration, enabled: player.canSeek,
+                         scrubbing: $scrubbing) { player.seek(to: $0) }
+                HStack {
+                    Text(Format.duration(scrubbing ?? player.elapsed))
+                    Spacer()
+                    if player.phase.isLoading || player.isFailed {
+                        Text(player.phase.label)
+                            .foregroundStyle(player.isFailed ? Mono.warning : Mono.mutedForeground)
+                            .lineLimit(1)
+                        Spacer()
+                    }
+                    Text(Format.duration(player.duration))
+                }
+                .font(MonoFont.caption)
+                .monospacedDigit()
+                .foregroundStyle(Mono.mutedForeground)
+            }
+
+            transport
                 .frame(maxWidth: .infinity)
-            }
-        } else {
-            ContentUnavailableView("Rien en lecture", systemImage: "music.note",
-                                   description: Text("Lance un album depuis la recherche."))
+
+            sourceInfo
         }
+        .frame(width: width)
     }
 
-    private var progress: some View {
-        VStack(spacing: 4) {
-            #if os(tvOS)
-            ProgressView(value: min(player.elapsed, max(player.duration, 1)), total: max(player.duration, 1))
-            #else
-            Slider(value: Binding(get: { scrubbing ?? player.elapsed },
-                                  set: { scrubbing = $0 }),
-                   in: 0...max(player.duration, 1)) { editing in
-                if !editing, let s = scrubbing { player.seek(to: s); scrubbing = nil }
-            }
-            .disabled(player.phase != .playing && player.phase != .paused)
-            #endif
-            HStack {
-                Text(Format.duration(scrubbing ?? player.elapsed))
-                Spacer()
-                Text(player.phase.isLoading || isFailed ? player.phase.label : "")
-                Spacer()
-                Text(Format.duration(player.duration))
-            }
-            .font(.caption).monospacedDigit().foregroundStyle(.secondary)
-        }
-    }
-
-    private var isFailed: Bool { if case .failed = player.phase { return true } else { return false } }
-
-    private var controls: some View {
-        HStack(spacing: 40) {
-            Button { player.previous() } label: { Image(systemName: "backward.fill") }
+    private var transport: some View {
+        HStack(spacing: 28 * Metrics.scale) {
+            Button { player.previous() } label: { Image(systemName: "backward.fill").font(.system(size: 22 * Metrics.scale)) }
+                .buttonStyle(MonoIconButtonStyle(diameter: 52 * Metrics.scale))
+                .accessibilityLabel("Titre précédent")
             Button { player.togglePlayPause() } label: {
-                Image(systemName: player.isPlaying ? "pause.circle.fill" : "play.circle.fill").font(.system(size: 56))
+                ZStack {
+                    if player.phase.isLoading {
+                        ProgressView().tint(Mono.primaryForeground)
+                    } else {
+                        Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
+                            .font(.system(size: 26 * Metrics.scale, weight: .semibold))
+                    }
+                }
             }
-            .disabled(player.phase.isLoading)
-            Button { player.next() } label: { Image(systemName: "forward.fill") }
+            .buttonStyle(MonoPlayDiscButtonStyle(diameter: 66 * Metrics.scale))
+            .disabled(!player.canSeek)
+            .accessibilityLabel(player.isPlaying ? "Pause" : "Lecture")
+            Button { player.next() } label: { Image(systemName: "forward.fill").font(.system(size: 22 * Metrics.scale)) }
+                .buttonStyle(MonoIconButtonStyle(diameter: 52 * Metrics.scale))
                 .disabled(!player.hasNext)
+                .accessibilityLabel("Titre suivant")
         }
-        .font(.title)
-        .buttonStyle(.plain)
     }
 
     @ViewBuilder
     private var sourceInfo: some View {
         if let source = player.sourceName {
             let s = player.streamStatus
-            VStack(spacing: 2) {
-                Label(source, systemImage: "antenna.radiowaves.left.and.right").lineLimit(1)
-                Text("\(s.seeds) seeds · \(s.peers) pairs · \(Format.speed(s.downloadSpeed)) · \(Int(s.totalProgress * 100)) %")
-                    .monospacedDigit()
+            HStack(spacing: 10 * Metrics.scale) {
+                Image(systemName: "antenna.radiowaves.left.and.right")
+                    .foregroundStyle(Mono.foreground)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(source)
+                        .foregroundStyle(Mono.foreground)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    Text("\(s.seeds) seeds · \(s.peers) pairs · \(Format.speed(s.downloadSpeed)) · \(Int(s.totalProgress * 100)) %")
+                        .foregroundStyle(Mono.mutedForeground)
+                        .monospacedDigit()
+                }
+                Spacer(minLength: 0)
             }
-            .font(.caption).foregroundStyle(.secondary)
+            .font(MonoFont.caption)
+            .padding(.horizontal, 14 * Metrics.scale)
+            .padding(.vertical, 10 * Metrics.scale)
+            .glassPanel(cornerRadius: Mono.radiusLarge)
+            .accessibilityElement(children: .combine)
         }
     }
 
     @ViewBuilder
-    private var queueList: some View {
+    private func queuePane(scrolls: Bool) -> some View {
         if player.queue.count > 1 {
-            VStack(alignment: .leading, spacing: 8) {
-                Text("File d'attente").font(.headline)
-                ForEach(Array(player.queue.enumerated()), id: \.offset) { i, t in
-                    Button { player.playAt(i) } label: { TrackRow(track: t, showsArtwork: false, number: i + 1) }
-                        .buttonStyle(.plain)
+            VStack(alignment: .leading, spacing: 12 * Metrics.scale) {
+                if let next = player.upNext {
+                    // #fullscreen-next-track
+                    HStack(spacing: 6) {
+                        Text("À suivre").foregroundStyle(Mono.mutedForeground)
+                        Text("\(next.title) — \(next.artistLine)").foregroundStyle(Mono.foreground).lineLimit(1)
+                    }
+                    .font(MonoFont.secondary)
                 }
+                SectionHeader("File d'attente")
+                if scrolls {
+                    ScrollViewReader { proxy in
+                        ScrollView {
+                            queueRows.padding(.vertical, 6 * Metrics.scale)
+                        }
+                        #if os(tvOS)
+                        .scrollClipDisabled()
+                        #endif
+                        .onAppear { if let i = player.index { proxy.scrollTo(i, anchor: .center) } }
+                    }
+                } else {
+                    queueRows
+                }
+            }
+            .padding(16 * Metrics.scale)
+            .glassPanel(cornerRadius: 20 * Metrics.scale)
+        }
+    }
+
+    private var queueRows: some View {
+        LazyVStack(spacing: 2 * Metrics.scale) {
+            ForEach(Array(player.queue.enumerated()), id: \.offset) { i, t in
+                Button { player.playAt(i) } label: { TrackRow(track: t, leading: .number(i + 1)) }
+                    .buttonStyle(MonoRowButtonStyle())
+                    .id(i)
             }
         }
     }

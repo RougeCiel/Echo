@@ -1,0 +1,310 @@
+// Glass.swift — Liquid Glass with fallbacks, adapted from PopcornTimeTV's
+// GlassKit (PopcornTime/UI/Shared SwiftUI/Glass/GlassKit.swift).
+//
+// iOS / macOS / tvOS 26+: real Liquid Glass (glassEffect, .glass button
+// style). Before: a thin material over the web's card colour with a hairline
+// border, like the web's floating bar (card 85 %, backdrop blur, 1 px border).
+// No `.bar` material (not on tvOS) and no GlassEffectContainer (on tvOS it logs
+// "glassEffect() tried to update multiple times per frame" when the focus
+// moves between its children; see GlassKit).
+//
+// The Monochrome primary button stays solid white with black type on every OS:
+// that is the web app's identity (.btn-primary), glass is for the chrome
+// (player bar, secondary buttons, pills).
+import SwiftUI
+
+// MARK: - Surfaces
+
+private struct GlassSurfaceModifier<S: Shape>: ViewModifier {
+    let shape: S
+    let interactive: Bool
+
+    func body(content: Content) -> some View {
+        if #available(iOS 26.0, macOS 26.0, tvOS 26.0, *) {
+            #if os(iOS)
+            content.glassEffect(interactive ? Glass.regular.interactive() : Glass.regular, in: shape)
+            #else
+            content.glassEffect(.regular, in: shape)
+            #endif
+        } else {
+            content
+                .background {
+                    shape.fill(.ultraThinMaterial)
+                    shape.fill(Mono.card.opacity(0.7))
+                }
+                .overlay { shape.stroke(Mono.border, lineWidth: 1) }
+        }
+    }
+}
+
+extension View {
+    /// A glass surface (regular Liquid Glass on OS 26+, a material before).
+    func glassSurface<S: Shape>(_ shape: S, interactive: Bool = false) -> some View {
+        modifier(GlassSurfaceModifier(shape: shape, interactive: interactive))
+    }
+
+    /// Rounded-rectangle glass panel.
+    func glassPanel(cornerRadius: CGFloat = Mono.radiusLarge, interactive: Bool = false) -> some View {
+        glassSurface(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous), interactive: interactive)
+    }
+
+    /// Secondary action (.btn-secondary): system glass button on OS 26+,
+    /// a grey capsule before (.bordered on tvOS, whose focus it draws).
+    func monoSecondaryButtonStyle() -> some View {
+        modifier(SecondaryButtonStyleModifier())
+    }
+}
+
+private struct SecondaryButtonStyleModifier: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(iOS 26.0, macOS 26.0, tvOS 26.0, *) {
+            content.buttonStyle(.glass)
+        } else {
+            #if os(tvOS)
+            content.buttonStyle(.bordered)
+            #else
+            content.buttonStyle(MonoSecondaryFallbackStyle())
+            #endif
+        }
+    }
+}
+
+#if !os(tvOS)
+private struct MonoSecondaryFallbackStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.body.weight(.semibold))
+            .padding(.horizontal, 16)
+            .padding(.vertical, 9)
+            .foregroundStyle(Mono.foreground)
+            .background(Capsule().fill(configuration.isPressed ? Mono.border : Mono.secondary))
+            .overlay(Capsule().stroke(Mono.border, lineWidth: 1))
+            .contentShape(Capsule())
+            .scaleEffect(configuration.isPressed ? 0.96 : 1)
+            .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
+    }
+}
+#endif
+
+// MARK: - Focus / hover state handed to labels
+
+private struct MonoHighlightedKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+extension EnvironmentValues {
+    /// true while a row or card is focused (tvOS) — its label switches to
+    /// dark text on the white focus fill.
+    var monoFocused: Bool {
+        get { self[MonoHighlightedKey.self] }
+        set { self[MonoHighlightedKey.self] = newValue }
+    }
+}
+
+// MARK: - Primary button (.btn-primary)
+
+/// Solid white capsule, black semibold label. Pressed: 0.96. tvOS: lifts
+/// and casts a shadow when focused.
+struct MonoPrimaryButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        PrimaryBody(configuration: configuration)
+    }
+
+    private struct PrimaryBody: View {
+        let configuration: ButtonStyleConfiguration
+        @Environment(\.isEnabled) private var isEnabled
+        @Environment(\.isFocused) private var isFocused
+        @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+        var body: some View {
+            configuration.label
+                .font(MonoFont.body.weight(.semibold))
+                .padding(.horizontal, 22 * Metrics.scale)
+                .padding(.vertical, 11 * Metrics.scale)
+                .foregroundStyle(Mono.primaryForeground)
+                .background(Capsule().fill(Mono.foreground))
+                .contentShape(Capsule())
+                .opacity(isEnabled ? 1 : 0.5)
+                .scaleEffect(configuration.isPressed ? 0.96 : (isFocused ? 1.08 : 1))
+                .shadow(color: .black.opacity(isFocused ? 0.5 : 0), radius: 20, y: 10)
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: configuration.isPressed)
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: isFocused)
+        }
+    }
+}
+
+// MARK: - Track rows (.track-item)
+
+/// Rows: transparent at rest, --secondary on hover / press (Mac, iPad
+/// pointer), a white fill with dark text when focused (tvOS).
+struct MonoRowButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        RowBody(configuration: configuration)
+    }
+
+    private struct RowBody: View {
+        let configuration: ButtonStyleConfiguration
+        @Environment(\.isFocused) private var isFocused
+        @State private var hovering = false
+
+        var body: some View {
+            let shape = RoundedRectangle(cornerRadius: Mono.radiusSmall, style: .continuous)
+            configuration.label
+                .environment(\.monoFocused, isFocused)
+                .background {
+                    if isFocused {
+                        shape.fill(Mono.foreground)
+                    } else if configuration.isPressed || hovering {
+                        shape.fill(Mono.secondary)
+                    }
+                }
+                .contentShape(shape)
+                .scaleEffect(isFocused ? 1.02 : (configuration.isPressed ? 0.99 : 1))
+                .shadow(color: .black.opacity(isFocused ? 0.4 : 0), radius: 16, y: 8)
+                .animation(.easeOut(duration: 0.15), value: isFocused)
+                #if !os(tvOS)
+                .onHover { hovering = $0 }
+                #endif
+        }
+    }
+}
+
+// MARK: - Cards (.card)
+
+/// Release / artist cards. Mac and iPad pointer: the web's hover (card turns
+/// --secondary, lifts 6 pt, gains a shadow). tvOS: lifts, rings the artwork
+/// in white and casts a shadow when focused.
+struct MonoCardButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        CardBody(configuration: configuration)
+    }
+
+    private struct CardBody: View {
+        let configuration: ButtonStyleConfiguration
+        @Environment(\.isFocused) private var isFocused
+        @Environment(\.accessibilityReduceMotion) private var reduceMotion
+        @State private var hovering = false
+
+        var body: some View {
+            let shape = RoundedRectangle(cornerRadius: Mono.radius, style: .continuous)
+            let lifted = hovering || isFocused
+            configuration.label
+                .environment(\.monoFocused, isFocused)
+                .padding(12 * Metrics.scale)
+                .background(shape.fill(lifted ? Mono.secondary : Mono.card))
+                .overlay(shape.stroke(isFocused ? Mono.foreground : (hovering ? Mono.border : .clear),
+                                      lineWidth: isFocused ? 4 : 1))
+                .contentShape(shape)
+                .scaleEffect(configuration.isPressed ? 0.97 : (isFocused ? 1.08 : 1))
+                .offset(y: hovering && !reduceMotion ? -6 : 0)
+                .shadow(color: .black.opacity(lifted ? 0.45 : 0), radius: isFocused ? 28 : 14, y: isFocused ? 16 : 8)
+                .animation(reduceMotion ? nil : .easeInOut(duration: 0.25), value: lifted)
+                .animation(.easeOut(duration: 0.1), value: configuration.isPressed)
+                #if !os(tvOS)
+                .onHover { hovering = $0 }
+                #endif
+        }
+    }
+}
+
+// MARK: - Round icon buttons (player transport)
+
+/// Borderless round icon button (.fullscreen-buttons button): muted white
+/// glyph, brighter with a faint fill on hover / press / focus.
+struct MonoIconButtonStyle: ButtonStyle {
+    var diameter: CGFloat = 40 * Metrics.scale
+
+    func makeBody(configuration: Configuration) -> some View {
+        IconBody(configuration: configuration, diameter: diameter)
+    }
+
+    private struct IconBody: View {
+        let configuration: ButtonStyleConfiguration
+        let diameter: CGFloat
+        @Environment(\.isEnabled) private var isEnabled
+        @Environment(\.isFocused) private var isFocused
+        @State private var hovering = false
+
+        var body: some View {
+            configuration.label
+                .foregroundStyle(isFocused ? Mono.primaryForeground : Color.white.opacity(hovering || configuration.isPressed ? 0.95 : 0.75))
+                .frame(width: diameter, height: diameter)
+                .background {
+                    Circle().fill(isFocused ? Mono.foreground : Color.white.opacity(hovering || configuration.isPressed ? 0.08 : 0))
+                }
+                .contentShape(Circle())
+                .opacity(isEnabled ? 1 : 0.35)
+                .scaleEffect(configuration.isPressed ? 0.94 : (isFocused || hovering ? 1.06 : 1))
+                .animation(.easeOut(duration: 0.15), value: isFocused || hovering)
+                #if !os(tvOS)
+                .onHover { hovering = $0 }
+                #endif
+        }
+    }
+}
+
+/// The big white play / pause disc (#fs-play-pause-btn).
+struct MonoPlayDiscButtonStyle: ButtonStyle {
+    var diameter: CGFloat = 60 * Metrics.scale
+
+    func makeBody(configuration: Configuration) -> some View {
+        DiscBody(configuration: configuration, diameter: diameter)
+    }
+
+    private struct DiscBody: View {
+        let configuration: ButtonStyleConfiguration
+        let diameter: CGFloat
+        @Environment(\.isEnabled) private var isEnabled
+        @Environment(\.isFocused) private var isFocused
+
+        var body: some View {
+            configuration.label
+                .foregroundStyle(Mono.primaryForeground)
+                .frame(width: diameter, height: diameter)
+                .background(Circle().fill(Mono.foreground))
+                .overlay(Circle().stroke(Color.white.opacity(isFocused ? 0.9 : 0), lineWidth: 4).padding(-8))
+                .contentShape(Circle())
+                .opacity(isEnabled ? 1 : 0.6)
+                .scaleEffect(configuration.isPressed ? 0.95 : (isFocused ? 1.1 : 1))
+                .shadow(color: .black.opacity(0.25), radius: 14, y: 8)
+                .animation(.easeOut(duration: 0.15), value: isFocused)
+        }
+    }
+}
+
+// MARK: - Pills (.search-tab)
+
+/// Filter pill: white with black text when selected, glass otherwise.
+struct MonoPillButtonStyle: ButtonStyle {
+    let selected: Bool
+
+    func makeBody(configuration: Configuration) -> some View {
+        PillBody(configuration: configuration, selected: selected)
+    }
+
+    private struct PillBody: View {
+        let configuration: ButtonStyleConfiguration
+        let selected: Bool
+        @Environment(\.isFocused) private var isFocused
+
+        var body: some View {
+            let filled = selected || isFocused
+            configuration.label
+                .font(MonoFont.secondary.weight(.semibold))
+                .padding(.horizontal, 16 * Metrics.scale)
+                .padding(.vertical, 8 * Metrics.scale)
+                .foregroundStyle(filled ? Mono.primaryForeground : Mono.foreground)
+                .background {
+                    // The glass never changes with the focus or the
+                    // selection: the white fill fades in over it.
+                    ZStack {
+                        Color.clear.glassSurface(Capsule())
+                        Capsule().fill(Mono.foreground).opacity(filled ? 1 : 0)
+                    }
+                }
+                .contentShape(Capsule())
+                .scaleEffect(configuration.isPressed ? 0.96 : (isFocused ? 1.08 : 1))
+                .animation(.easeOut(duration: 0.15), value: filled)
+        }
+    }
+}

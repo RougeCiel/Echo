@@ -1,0 +1,184 @@
+import MonochromeKit
+import SwiftUI
+
+/// What the leading column of a track row shows.
+enum TrackLeading {
+    /// The track number (album page, queue).
+    case number(Int)
+    /// The cover (search results, artist's popular tracks).
+    case artwork
+}
+
+/// .track-item: number or cover · title + artists · duration. The playing
+/// track gets the highlight wash and a 3 pt bar on its leading edge; a track
+/// without any torrent source is greyed out (.track-item.unavailable).
+struct TrackRow: View {
+    @Environment(PlayerController.self) private var player
+    @Environment(\.monoFocused) private var focused
+    let track: Track
+    var leading: TrackLeading = .artwork
+
+    private var isCurrent: Bool { player.current?.id == track.id }
+    private var isUnavailable: Bool { player.unavailable.contains(track.id) }
+
+    private var primary: Color { focused ? Mono.primaryForeground : (isUnavailable ? Mono.mutedForeground : Mono.foreground) }
+    private var muted: Color { focused ? Mono.primaryForeground.opacity(0.7) : Mono.mutedForeground }
+
+    var body: some View {
+        HStack(spacing: 14 * Metrics.scale) {
+            leadingColumn
+            VStack(alignment: .leading, spacing: 2 * Metrics.scale) {
+                HStack(spacing: 6 * Metrics.scale) {
+                    Text(track.title)
+                        .font(MonoFont.body)
+                        .foregroundStyle(primary)
+                        .lineLimit(1)
+                    if track.explicit { ExplicitBadge(inverted: focused) }
+                }
+                Text(track.artistLine)
+                    .font(MonoFont.secondary)
+                    .foregroundStyle(muted)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 8)
+            if isUnavailable {
+                Image(systemName: "antenna.radiowaves.left.and.right.slash")
+                    .font(MonoFont.caption)
+                    .foregroundStyle(muted)
+                    .help("Aucune source torrent")
+                    .accessibilityLabel("Aucune source torrent")
+            }
+            Text(Format.duration(track.duration))
+                .font(MonoFont.secondary)
+                .monospacedDigit()
+                .foregroundStyle(muted)
+        }
+        .padding(.vertical, 8 * Metrics.scale)
+        .padding(.horizontal, 12 * Metrics.scale)
+        .background {
+            if isCurrent && !focused {
+                RoundedRectangle(cornerRadius: Mono.radiusSmall, style: .continuous)
+                    .fill(Mono.highlight.opacity(0.10))
+                    .overlay(alignment: .leading) {
+                        Rectangle().fill(Mono.highlight).frame(width: 3 * Metrics.scale)
+                    }
+                    .clipShape(RoundedRectangle(cornerRadius: Mono.radiusSmall, style: .continuous))
+            }
+        }
+        .opacity(isUnavailable && !focused ? 0.5 : 1)
+        .grayscale(isUnavailable ? 1 : 0)
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(isCurrent ? .isSelected : [])
+    }
+
+    @ViewBuilder
+    private var leadingColumn: some View {
+        switch leading {
+        case .number(let n):
+            ZStack {
+                if isCurrent {
+                    NowPlayingGlyph(color: focused ? Mono.primaryForeground : Mono.highlight)
+                } else {
+                    Text("\(n)")
+                        .font(MonoFont.secondary)
+                        .monospacedDigit()
+                        .foregroundStyle(muted)
+                }
+            }
+            .frame(width: Metrics.numberColumn)
+        case .artwork:
+            ArtworkView(url: track.artworkURL, cornerRadius: Mono.radiusSmall)
+                .frame(width: Metrics.rowArtwork, height: Metrics.rowArtwork)
+                .overlay {
+                    if isCurrent {
+                        RoundedRectangle(cornerRadius: Mono.radiusSmall, style: .continuous)
+                            .fill(.black.opacity(0.55))
+                        NowPlayingGlyph(color: .white)
+                    }
+                }
+        }
+    }
+}
+
+/// Speaker glyph standing in for the number of the track being played.
+struct NowPlayingGlyph: View {
+    @Environment(PlayerController.self) private var player
+    var color: Color = Mono.highlight
+
+    var body: some View {
+        Group {
+            if player.phase.isLoading {
+                ProgressView().controlSize(.small).tint(color)
+            } else {
+                Image(systemName: player.isPlaying ? "speaker.wave.2.fill" : "speaker.fill")
+                    .font(MonoFont.caption)
+                    .foregroundStyle(color)
+            }
+        }
+        .accessibilityLabel("En cours de lecture")
+    }
+}
+
+/// The "E" badge (--explicit-badge).
+struct ExplicitBadge: View {
+    var inverted = false
+
+    var body: some View {
+        Text(verbatim: "E")
+            .font(.system(size: 9 * Metrics.scale, weight: .bold))
+            .foregroundStyle(inverted ? Mono.foreground : Mono.primaryForeground)
+            .frame(width: 14 * Metrics.scale, height: 14 * Metrics.scale)
+            .background(RoundedRectangle(cornerRadius: 2 * Metrics.scale).fill(inverted ? Mono.primaryForeground : Mono.mutedForeground))
+            .accessibilityLabel("Explicite")
+    }
+}
+
+/// .track-list: an optional header row (# · Titre · clock) then the rows,
+/// split by disc when a release has several. Tapping a row plays the list
+/// from there.
+struct TrackList: View {
+    @Environment(PlayerController.self) private var player
+    let tracks: [Track]
+    /// Album pages number the rows; search and artist pages show covers.
+    var numbered = true
+    var showsHeader = true
+
+    var body: some View {
+        LazyVStack(alignment: .leading, spacing: 2 * Metrics.scale) {
+            if showsHeader && numbered { header }
+            let discs = Set(tracks.compactMap(\.discNumber))
+            ForEach(Array(tracks.enumerated()), id: \.offset) { i, track in
+                if discs.count > 1, let disc = track.discNumber, i == 0 || tracks[i - 1].discNumber != disc {
+                    Label("Disque \(disc)", systemImage: "opticaldisc")
+                        .font(MonoFont.eyebrow)
+                        .foregroundStyle(Mono.mutedForeground)
+                        .padding(.top, i == 0 ? 4 : 18 * Metrics.scale)
+                        .padding(.bottom, 4)
+                        .padding(.horizontal, 12 * Metrics.scale)
+                }
+                Button { player.play(tracks, startAt: i) } label: {
+                    TrackRow(track: track, leading: numbered ? .number(track.trackNumber ?? i + 1) : .artwork)
+                }
+                .buttonStyle(MonoRowButtonStyle())
+            }
+        }
+    }
+
+    private var header: some View {
+        VStack(spacing: 6 * Metrics.scale) {
+            HStack(spacing: 14 * Metrics.scale) {
+                Text(verbatim: "#").frame(width: Metrics.numberColumn)
+                Text("Titre")
+                Spacer()
+                Image(systemName: "clock").accessibilityLabel("Durée")
+            }
+            .font(MonoFont.secondary)
+            .foregroundStyle(Mono.mutedForeground)
+            .padding(.horizontal, 12 * Metrics.scale)
+            Rectangle().fill(Mono.border).frame(height: 1)
+        }
+        .padding(.bottom, 6 * Metrics.scale)
+        .accessibilityHidden(true)
+    }
+}

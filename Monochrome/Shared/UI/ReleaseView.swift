@@ -1,6 +1,9 @@
 import MonochromeKit
 import SwiftUI
 
+/// The album page (#page-album): the blurred cover behind the header, a large
+/// cover, type, huge title, artists · year · titles · length, Play / Shuffle,
+/// then the numbered track list and the label.
 struct ReleaseView: View {
     @Environment(PlayerController.self) private var player
     let releaseId: String
@@ -8,26 +11,41 @@ struct ReleaseView: View {
     @State private var release: Release?
     @State private var error: String?
     @State private var sources: [ReleaseMatching.Ranked]?
+    #if os(iOS)
+    @Environment(\.horizontalSizeClass) private var sizeClass
+    private var compact: Bool { sizeClass == .compact }
+    #else
+    private let compact = false
+    #endif
 
     private var shown: Release? { release ?? preview }
+    private var tracks: [Track] { release?.tracks ?? [] }
 
     var body: some View {
-        List {
-            if let r = shown {
-                header(r)
-                Section {
-                    ForEach(Array(r.tracks.enumerated()), id: \.element.id) { i, track in
-                        Button { player.play(r.tracks, startAt: i) } label: {
-                            TrackRow(track: track, number: track.trackNumber ?? i + 1)
-                        }
-                        .buttonStyle(.plain)
+        ScrollView {
+            VStack(alignment: .leading, spacing: Metrics.sectionSpacing) {
+                if let r = shown {
+                    header(r)
+                        .padding(.horizontal, Metrics.pagePadding)
+                    if release == nil, error == nil {
+                        ProgressView().frame(maxWidth: .infinity).padding(.top, 20)
                     }
-                } footer: {
-                    if let label = r.label { Text(label).font(.caption) }
+                    if !tracks.isEmpty {
+                        TrackList(tracks: tracks)
+                            .padding(.horizontal, Metrics.pagePadding - 12 * Metrics.scale)
+                        footer(r)
+                            .padding(.horizontal, Metrics.pagePadding)
+                    }
+                }
+                if let error {
+                    MonoMessage(symbol: "exclamationmark.triangle", title: "Album indisponible", message: error)
                 }
             }
-            if let error { Text(error).foregroundStyle(.secondary) }
+            .padding(.top, 16 * Metrics.scale)
+            .padding(.bottom, 32 * Metrics.scale)
         }
+        .scrollIndicators(.hidden)
+        .background { PageBackdrop(url: shown?.artworkURL) }
         .navigationTitle(shown?.title ?? "")
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
@@ -35,44 +53,118 @@ struct ReleaseView: View {
         .task { await load() }
     }
 
+    // MARK: Header (.detail-header)
+
     @ViewBuilder
     private func header(_ r: Release) -> some View {
-        Section {
-            HStack(alignment: .bottom, spacing: 20) {
-                ArtworkView(url: r.artworkURL, cornerRadius: 10).frame(maxWidth: 220)
-                VStack(alignment: .leading, spacing: 8) {
-                    Text(r.title).font(.title2.bold())
-                    Text(r.artistLine).font(.headline).foregroundStyle(.secondary)
-                    Text([r.year.map(String.init), r.trackCount.map { "\($0) titres" }].compactMap { $0 }.joined(separator: " · "))
-                        .font(.caption).foregroundStyle(.secondary)
-                    sourceBadge
-                    Button {
-                        if let tracks = release?.tracks, !tracks.isEmpty { player.play(tracks) }
-                    } label: { Label("Lire", systemImage: "play.fill") }
-                        .buttonStyle(.borderedProminent)
-                        .disabled(release?.tracks.isEmpty ?? true)
-                }
+        if compact {
+            VStack(alignment: .leading, spacing: 20) {
+                ArtworkView(url: r.artworkURL)
+                    .frame(maxWidth: Metrics.headerArtwork)
+                    .shadow(color: .black.opacity(0.5), radius: 24, y: 12)
+                    .frame(maxWidth: .infinity)
+                info(r)
             }
-            .padding(.vertical, 8)
+        } else {
+            HStack(alignment: .bottom, spacing: 32 * Metrics.scale) {
+                ArtworkView(url: r.artworkURL)
+                    .frame(width: Metrics.headerArtwork, height: Metrics.headerArtwork)
+                    .shadow(color: .black.opacity(0.5), radius: 24, y: 12)
+                info(r)
+                Spacer(minLength: 0)
+            }
+        }
+    }
+
+    private func info(_ r: Release) -> some View {
+        VStack(alignment: .leading, spacing: 10 * Metrics.scale) {
+            Text(r.kind.label.uppercased())
+                .font(MonoFont.eyebrow)
+                .tracking(1)
+                .foregroundStyle(Mono.foreground.opacity(0.85))
+            Text(r.title)
+                .font(Format.heroFont(for: r.title))
+                .tracking(-0.5)
+                .foregroundStyle(Mono.foreground)
+                .lineLimit(3)
+                .minimumScaleFactor(0.5)
+            meta(r)
+            sourceBadge
+            actions
+                .padding(.top, 8 * Metrics.scale)
+        }
+    }
+
+    /// Artists (links), then year • n titres • length.
+    private func meta(_ r: Release) -> some View {
+        VStack(alignment: .leading, spacing: 4 * Metrics.scale) {
+            ArtistLinks(artists: r.artists)
+                .font(MonoFont.body)
+            let rest = [r.year.map(String.init),
+                        (release?.tracks.count ?? r.trackCount).map(Format.titles),
+                        release.flatMap { Format.totalLength($0.tracks.reduce(0) { $0 + $1.duration }) }]
+                .compactMap { $0 }
+            if !rest.isEmpty {
+                Text(rest.joined(separator: " • "))
+                    .font(MonoFont.secondary)
+                    .foregroundStyle(Mono.mutedForeground)
+            }
+        }
+    }
+
+    private var actions: some View {
+        HStack(spacing: 10 * Metrics.scale) {
+            Button {
+                if !tracks.isEmpty { player.play(tracks) }
+            } label: { Label("Lire", systemImage: "play.fill") }
+                .buttonStyle(MonoPrimaryButtonStyle())
+                .disabled(tracks.isEmpty)
+            Button {
+                let shuffled = tracks.shuffled()
+                if !shuffled.isEmpty { player.play(shuffled) }
+            } label: { Label("Aléatoire", systemImage: "shuffle") }
+                .monoSecondaryButtonStyle()
+                .disabled(tracks.count < 2)
         }
     }
 
     @ViewBuilder
     private var sourceBadge: some View {
-        if let sources {
-            if let best = sources.first {
-                let p = best.candidate.parsed
-                Label("\(sources.count) source\(sources.count > 1 ? "s" : "") · \(p.format.rawValue.uppercased())\(p.bitDepth.map { " \($0) bits" } ?? "") · \(best.candidate.seeders) seeders",
-                      systemImage: "antenna.radiowaves.left.and.right")
-                    .font(.caption).foregroundStyle(.secondary)
-            } else {
-                Label("Aucune source torrent", systemImage: "antenna.radiowaves.left.and.right.slash")
-                    .font(.caption).foregroundStyle(.orange)
+        Group {
+            if let sources {
+                if let best = sources.first {
+                    let p = best.candidate.parsed
+                    Label("\(sources.count) source\(sources.count > 1 ? "s" : "") · \(p.format.rawValue.uppercased())\(p.bitDepth.map { " \($0) bits" } ?? "") · \(best.candidate.seeders) seeders",
+                          systemImage: "antenna.radiowaves.left.and.right")
+                        .foregroundStyle(Mono.mutedForeground)
+                } else {
+                    Label("Aucune source torrent", systemImage: "antenna.radiowaves.left.and.right.slash")
+                        .foregroundStyle(Mono.warning)
+                }
+            } else if release != nil {
+                HStack(spacing: 6) {
+                    ProgressView().controlSize(.small)
+                    Text("Recherche de sources…")
+                }
+                .foregroundStyle(Mono.mutedForeground)
             }
-        } else if release != nil {
-            HStack(spacing: 6) { ProgressView().controlSize(.small); Text("Recherche de sources…") }
-                .font(.caption).foregroundStyle(.secondary)
         }
+        .font(MonoFont.caption)
+    }
+
+    // MARK: Footer
+
+    private func footer(_ r: Release) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            if let date = r.releaseDate {
+                Text(date.formatted(date: .long, time: .omitted))
+            }
+            if let label = r.label, !label.isEmpty {
+                Text(verbatim: "© \(label)")
+            }
+        }
+        .font(MonoFont.caption)
+        .foregroundStyle(Mono.mutedForeground)
     }
 
     private func load() async {
@@ -83,5 +175,33 @@ struct ReleaseView: View {
         } catch {
             self.error = error.localizedDescription
         }
+    }
+}
+
+/// Artist names linking to their pages (.meta a), comma-separated.
+struct ArtistLinks: View {
+    let artists: [ArtistRef]
+
+    var body: some View {
+        HStack(spacing: 0) {
+            ForEach(Array(artists.enumerated()), id: \.offset) { i, artist in
+                if i > 0 { Text(verbatim: ", ").foregroundStyle(Mono.mutedForeground) }
+                if artist.id.isEmpty {
+                    Text(artist.name).foregroundStyle(Mono.foreground)
+                } else {
+                    NavigationLink(value: ArtistLink(id: artist.id)) {
+                        Text(artist.name)
+                            .fontWeight(.semibold)
+                            .foregroundStyle(Mono.foreground)
+                    }
+                    #if os(tvOS)
+                    .buttonStyle(.bordered)
+                    #else
+                    .buttonStyle(.plain)
+                    #endif
+                }
+            }
+        }
+        .lineLimit(1)
     }
 }
