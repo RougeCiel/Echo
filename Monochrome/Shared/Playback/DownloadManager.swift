@@ -3,6 +3,9 @@ import MonochromeKit
 import Observation
 import os
 import PopcornTorrent
+#if os(iOS)
+import UIKit
+#endif
 
 /// Releases kept on the device for offline listening.
 ///
@@ -106,6 +109,18 @@ final class DownloadManager {
             ?? []
         let lib = library
         jobs = saved.filter { lib.release(id: $0.release.id)?.isPartial ?? true }.map { Job(release: $0.release, only: $0.only) }
+    }
+
+    /// Jobs queued or running (not failed).
+    var hasPendingWork: Bool {
+        jobs.contains { if case .failed = $0.state { return false } else { return true } }
+    }
+
+    /// The pending jobs' mean progress, 0…1.
+    var overallProgress: Double {
+        let pending = jobs.filter { if case .failed = $0.state { return false } else { return true } }
+        guard !pending.isEmpty else { return 1 }
+        return pending.reduce(0) { $0 + $1.progress } / Double(pending.count)
     }
 
     /// At launch: starts the saved queue.
@@ -236,6 +251,9 @@ final class DownloadManager {
 
     /// Starts the first queued job when none runs.
     private func pump() {
+        #if os(iOS)
+        if UIApplication.shared.applicationState == .active { BackgroundDownloads.downloadsQueued() }
+        #endif
         guard runTask == nil, let job = jobs.first(where: { $0.state == .queued || $0.state == .waitingForPlayback }) else { return }
         let id = job.id
         runTask = Task { [weak self] in

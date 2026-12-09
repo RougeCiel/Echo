@@ -59,7 +59,8 @@ targets:
           - CFBundleURLName: com.monochrome.echo
             CFBundleURLSchemes: [echo, monochrome]
         UILaunchScreen: {}
-        UIBackgroundModes: [audio]
+        UIBackgroundModes: [audio, processing]
+        BGTaskSchedulerPermittedIdentifiers: [com.monochrome.ios.downloads, "com.monochrome.ios.downloads.continued.*"]
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true

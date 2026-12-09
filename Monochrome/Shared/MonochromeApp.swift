@@ -10,6 +10,9 @@ struct MonochromeApp: App {
         StreamCache.shared.launchCleanup()
         UploadControl.shared.start()
         SourceSettings.shared.apply()
+        #if os(iOS)
+        BackgroundDownloads.register()
+        #endif
         DownloadManager.shared.resume()
         ScrobbleCenter.shared.flush()
         _player = State(initialValue: PlayerController())
