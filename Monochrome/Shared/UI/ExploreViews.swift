@@ -200,3 +200,42 @@ struct SetCard: View {
         return minutes >= 60 ? String(format: "%d h %02d", minutes / 60, minutes % 60) : "\(minutes) min"
     }
 }
+
+
+/// An Audiomack song from a search: plays the shelf from it, from Audiomack.
+struct AudiomackCard: View {
+    @Environment(PlayerController.self) private var player
+    let song: AudiomackSong
+    let shelf: [AudiomackSong]
+
+    var body: some View {
+        Button {
+            player.play(shelf.map(\.track), startAt: shelf.firstIndex(of: song) ?? 0)
+        } label: {
+            VStack(alignment: .leading, spacing: 4 * Metrics.scale) {
+                ArtworkView(url: song.artworkURL)
+                    .shadow(color: .black.opacity(0.35), radius: 6, y: 3)
+                    .padding(.bottom, 8 * Metrics.scale)
+                Text(song.title)
+                    .font(MonoFont.body.weight(.semibold))
+                    .foregroundStyle(Mono.foreground)
+                    .lineLimit(1)
+                Text(song.artist)
+                    .font(MonoFont.secondary)
+                    .foregroundStyle(Mono.mutedForeground)
+                    .lineLimit(1)
+            }
+            .frame(width: Metrics.cardWidth, alignment: .leading)
+            .accessibilityElement(children: .combine)
+        }
+        .buttonStyle(MonoCardButtonStyle())
+        .contextMenu {
+            TrackMenu(track: song.track)
+            #if !os(tvOS)
+            if let url = song.pageURL {
+                Link(destination: url) { Label("Ouvrir sur Audiomack", systemImage: "safari") }
+            }
+            #endif
+        }
+    }
+}

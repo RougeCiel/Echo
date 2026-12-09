@@ -475,6 +475,27 @@ final class PlayerController {
             prefetchNext(after: i, release: nil)
             return
         }
+        // An Audiomack song from a search: its MP3, no catalog and no torrent.
+        if let id = AudiomackSong.id(of: track) {
+            session.cancel(deleteData: false)
+            phase = .buffering(0)
+            guard let url = await AudiomackSource.shared.localFile(id: id) else {
+                guard !Task.isCancelled, index == i else { return }
+                unavailable.insert(track.id)
+                phase = .failed("Ce titre n'est pas lisible sur Audiomack (clé API absente ou titre retiré).")
+                if !hasNext { endLoadingTask() }
+                try? await Task.sleep(nanoseconds: 1_500_000_000)
+                if !Task.isCancelled, index == i, hasNext { next() }
+                return
+            }
+            guard !Task.isCancelled, index == i else { return }
+            sourceName = AudiomackSource.sourceName
+            currentSource = nil
+            streamStatus = .init()
+            startPlayback(url, track: track)
+            prefetchNext(after: i, release: nil)
+            return
+        }
         if track.artworkURL == nil { Task { await self.fillArtwork(of: track, at: i) } }
         // Downloaded: from the device, no torrent.
         if let offline = DownloadManager.shared.localTrack(id: track.id) {
@@ -641,7 +662,11 @@ final class PlayerController {
         guard let release = try? await resolver.release(for: track), !Task.isCancelled, index == i else { return false }
         let listed = release.tracks.first { $0.id == track.id } ?? track
         guard let hit = await DirectSources.stream(for: listed, in: release), !Task.isCancelled, index == i else { return false }
-        let url = hit.url
+        var url = hit.url
+        if let id = AudiomackSource.id(ofPlaceholder: url) {
+            guard let file = await AudiomackSource.shared.localFile(id: id), !Task.isCancelled, index == i else { return false }
+            url = file
+        }
         session.cancel(deleteData: false)
         sourceName = hit.source
         currentSource = nil
@@ -671,7 +696,7 @@ final class PlayerController {
         // sleep timer stops at the end of this track.
         guard !sleepAtTrackEnd, let n = QueueOrder.next(after: i, count: queue.count, repeat: repeatMode), n != i else { return }
         let next = queue[n]
-        guard DJSet.path(of: next) == nil else { return }
+        guard DJSet.path(of: next) == nil, AudiomackSong.id(of: next) == nil else { return }
         if let offline = DownloadManager.shared.localTrack(id: next.id) {
             if offline.range == nil { upcoming = Upcoming(index: n, track: next, offlineURL: offline.url) }
             return
@@ -720,7 +745,8 @@ final class PlayerController {
     private func lookAhead(after i: Int) {
         lookaheadTask?.cancel()
         let indices = QueueOrder.upcoming(after: i, count: queue.count, repeat: repeatMode, limit: Self.lookaheadCount)
-        let tracks = indices.map { queue[$0] }.filter { DownloadManager.shared.localTrack(id: $0.id) == nil && DJSet.path(of: $0) == nil }
+        let tracks = indices.map { queue[$0] }.filter { DownloadManager.shared.localTrack(id: $0.id) == nil && DJSet.path(of: $0) == nil
+                                                    && AudiomackSong.id(of: $0) == nil }
         guard !tracks.isEmpty else { return }
         let prepare = prepareTask
         lookaheadTask = Task { [weak self] in

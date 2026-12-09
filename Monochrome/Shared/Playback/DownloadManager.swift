@@ -363,7 +363,7 @@ final class DownloadManager {
         var usedSources: [String] = []
         for (n, track) in tracks.enumerated() {
             try Task.checkCancellation()
-            guard let hit = await DirectSources.stream(for: track, in: release) else { continue }
+            guard let hit = await DirectSources.stream(for: track, in: release, forDownload: true) else { continue }
             let url = hit.url
             if !usedSources.contains(hit.source) { usedSources.append(hit.source) }
             update(id) { $0.state = .downloading; $0.progress = Double(n) / Double(tracks.count) }

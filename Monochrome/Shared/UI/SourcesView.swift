@@ -65,6 +65,27 @@ struct SourcesView: View {
                 Text("Pour les titres sans torrent ni page Bandcamp (électro, sorties indépendantes) : l'app cherche le titre chez l'artiste sur SoundCloud et lit son flux complet (MP3 128 kbit/s), jamais un extrait. Créez une app sur soundcloud.com/you/apps et collez ici son Client ID et son Client Secret ; ils restent dans le trousseau de cet appareil.")
                     .foregroundStyle(Mono.mutedForeground)
             }
+            Section {
+                TextField("Consumer Key", text: $settings.audiomackKey)
+                    #if os(iOS)
+                    .textInputAutocapitalization(.never)
+                    #endif
+                    .autocorrectionDisabled()
+                    .monoRow()
+                SecureField("Consumer Secret", text: $settings.audiomackSecret)
+                    .monoRow()
+                Button("Tester") { settings.runAudiomackTest() }
+                    .disabled(settings.audiomackKey.isEmpty || settings.audiomackSecret.isEmpty || settings.audiomackTest == .running)
+                    .monoRow()
+                if let test = settings.audiomackTest {
+                    testRow(test).monoRow()
+                }
+            } header: {
+                Text("Audiomack").font(MonoFont.eyebrow).textCase(.uppercase).foregroundStyle(Mono.mutedForeground)
+            } footer: {
+                Text("Rap, afro, dancehall, électro indépendante : les titres d'Audiomack apparaissent dans la recherche, et un titre du catalogue sans torrent est lu depuis Audiomack quand son artiste l'y a publié. Écoute seulement, jamais de téléchargement dans la bibliothèque. Demandez une clé d'API à Audiomack (audiomack.com/data-api/docs, page Contact) et collez ici sa clé et son secret ; ils restent dans le trousseau de cet appareil.")
+                    .foregroundStyle(Mono.mutedForeground)
+            }
         }
         .formStyle(.grouped)
         #if !os(tvOS)
@@ -77,6 +98,8 @@ struct SourcesView: View {
         .onChange(of: settings.torznabKey) { settings.apply() }
         .onChange(of: settings.soundCloudClientId) { settings.apply() }
         .onChange(of: settings.soundCloudSecret) { settings.apply() }
+        .onChange(of: settings.audiomackKey) { settings.apply() }
+        .onChange(of: settings.audiomackSecret) { settings.apply() }
     }
 
     @ViewBuilder

@@ -196,11 +196,16 @@ enum RedirectResolver {
 }
 
 /// Direct HTTP sources tried when no torrent plays a track: Bandcamp, then
-/// SoundCloud (when configured), then hearthis.at.
+/// SoundCloud and Audiomack (when configured), then hearthis.at. Audiomack
+/// answers a placeholder URL (`AudiomackSource.placeholder`), and only for
+/// playback, never for a download.
 public enum DirectSources {
-    public static func stream(for listed: Track, in release: Release) async -> (url: URL, source: String)? {
+    public static func stream(for listed: Track, in release: Release, forDownload: Bool = false) async -> (url: URL, source: String)? {
         if let url = await BandcampSource.shared.stream(for: listed, in: release) { return (url, BandcampSource.sourceName) }
         if let url = await SoundCloudSource.shared.stream(for: listed, in: release) { return (url, SoundCloudSource.sourceName) }
+        if !forDownload, let id = await AudiomackSource.shared.match(for: listed, in: release) {
+            return (AudiomackSource.placeholder(id: id), AudiomackSource.sourceName)
+        }
         if let url = await HearthisSource.shared.stream(for: listed, in: release) { return (url, HearthisSource.sourceName) }
         return nil
     }

@@ -118,7 +118,7 @@ struct TrackMenu: View {
             Label("Ajouter à une playlist", systemImage: "text.badge.plus")
         }
         // A hearthis set has no catalog artist to start a radio from.
-        if DJSet.path(of: track) == nil {
+        if DJSet.path(of: track) == nil, AudiomackSong.id(of: track) == nil {
             Button { player.startRadio(from: track) } label: {
                 Label("Lancer la radio", systemImage: "dot.radiowaves.left.and.right")
             }

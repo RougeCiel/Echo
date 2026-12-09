@@ -17,7 +17,7 @@ struct SearchView: View {
         nonmutating set { model.filter = newValue }
     }
 
-    private var hasResults: Bool { !(results.tracks.isEmpty && results.releases.isEmpty && results.artists.isEmpty && model.sets.isEmpty) }
+    private var hasResults: Bool { !(results.tracks.isEmpty && results.releases.isEmpty && results.artists.isEmpty && model.sets.isEmpty && model.audiomack.isEmpty) }
 
     var body: some View {
         ScrollView {
@@ -113,6 +113,9 @@ struct SearchView: View {
                 NavigationLink(value: ArtistLink(id: artist.id)) { ArtistCard(name: artist.name, avatarURL: artist.avatarURL) }
                     .buttonStyle(MonoCardButtonStyle())
             }
+            Shelf(title: "Audiomack", items: model.audiomack) { song in
+                AudiomackCard(song: song, shelf: model.audiomack)
+            }
             Shelf(title: "Sets DJ · hearthis.at", items: model.sets) { set in
                 SetCard(set: set, shelf: model.sets)
             }
@@ -194,6 +197,11 @@ struct SearchView: View {
             guard !Task.isCancelled else { return }
             model.results = r
             model.sets = []
+            model.audiomack = []
+            Task { [model] in
+                let songs = await AudiomackSource.shared.search(songs: q)
+                if model.searchedQuery == q { model.audiomack = songs }
+            }
             // The query names an artist: their sets, not their namesakes'.
             let artist = r.artists.first { TextNormalizer.normalize($0.name) == TextNormalizer.normalize(q) }
             Task { [model] in
@@ -225,6 +233,8 @@ final class SearchModel {
     var results = SearchResults.empty
     /// hearthis.at sets for the query, loaded after the catalog's results.
     var sets: [DJSet] = []
+    /// Audiomack songs for the query (with a key), loaded after the catalog's results.
+    var audiomack: [AudiomackSong] = []
     var error: String?
     var isSearching = false
     var filter: Filter = .all
