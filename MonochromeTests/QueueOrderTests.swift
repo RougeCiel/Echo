@@ -126,3 +126,33 @@ final class InternetArchiveProviderTests: XCTestCase {
                        "(title:Daft OR creator:Daft) AND (title:Punk OR creator:Punk) AND mediatype:audio")
     }
 }
+
+final class BandcampSourceTests: XCTestCase {
+    func testParsesPageTracks() {
+        let html = #"<div id="pagedata"></div><script data-tralbum="{&quot;current&quot;:{&quot;title&quot;:&quot;Hyperdrama&quot;},&quot;artist&quot;:&quot;Justice&quot;,&quot;trackinfo&quot;:[{&quot;track_num&quot;:1,&quot;title&quot;:&quot;Neverender (with Tame Impala)&quot;,&quot;duration&quot;:266.4,&quot;file&quot;:{&quot;mp3-128&quot;:&quot;https://t4.bcbits.com/stream/a/mp3-128/1?p=0&amp;ts=1&quot;}},{&quot;track_num&quot;:2,&quot;title&quot;:&quot;Generator&quot;,&quot;duration&quot;:282.7,&quot;file&quot;:null}]}" data-x="1"></script>"#
+        let page = BandcampSource.parsePage(html)
+        XCTAssertEqual(page?.title, "Hyperdrama")
+        XCTAssertEqual(page?.tracks.count, 2)
+        XCTAssertEqual(page?.tracks[0].stream?.absoluteString, "https://t4.bcbits.com/stream/a/mp3-128/1?p=0&ts=1")
+        XCTAssertNil(page?.tracks[1].stream)
+    }
+
+    func testMatchesReleaseAndTrack() {
+        let justice = ArtistRef(id: "1", name: "Justice")
+        let release = Release(id: "r", title: "Hyperdrama", artists: [justice])
+        let track = Track(id: "t", title: "Neverender (feat. Tame Impala)", artists: [justice], duration: 266)
+        let hits = [
+            BandcampSource.Hit(kind: "a", name: "Hyperdrama Remixes", band: "Justice", url: URL(string: "https://x.bandcamp.com/album/remixes")!),
+            BandcampSource.Hit(kind: "a", name: "Hyperdrama", band: "Lone Wolf", url: URL(string: "https://y.bandcamp.com/album/h")!),
+            BandcampSource.Hit(kind: "a", name: "Hyperdrama", band: "Justice", url: URL(string: "https://etjusticepourtous.bandcamp.com/album/hyperdrama")!),
+        ]
+        let urls = BandcampSource.plausible(hits, artists: ["Justice"], release: release, track: track)
+        XCTAssertEqual(urls.first?.host, "etjusticepourtous.bandcamp.com")
+        XCTAssertFalse(urls.contains { $0.host == "y.bandcamp.com" })
+        let page = BandcampSource.Page(title: "Hyperdrama", artist: "Justice", tracks: [
+            .init(number: 2, title: "Generator", duration: 282, stream: URL(string: "https://a/2")),
+            .init(number: 1, title: "Neverender (with Tame Impala)", duration: 266.4, stream: URL(string: "https://a/1")),
+        ])
+        XCTAssertEqual(BandcampSource.trackIndex(of: track, in: page), 1)
+    }
+}

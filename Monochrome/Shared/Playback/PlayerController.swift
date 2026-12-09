@@ -156,6 +156,7 @@ final class PlayerController {
     #endif
 
     static let offlineSourceName = "Sur l'appareil"
+    static let bandcampSourceName = "Bandcamp · MP3 128 kbit/s"
     /// The track playing comes from a download.
     var isOffline: Bool { sourceName == Self.offlineSourceName }
 
@@ -479,6 +480,9 @@ final class PlayerController {
             return
         } catch {
             guard index == i else { return }
+            // No torrent plays it: the artist's Bandcamp page, if it streams it.
+            if await playFromBandcamp(track, at: i) { return }
+            guard index == i, !Task.isCancelled else { return }
             unavailable.insert(track.id)
             phase = .failed(error.localizedDescription)
             if !hasNext { endLoadingTask() }
@@ -572,6 +576,21 @@ final class PlayerController {
         return Array(candidates.prefix(6))
     }
 
+    /// Plays `track` from Bandcamp (direct HTTP, MP3 128); false when Bandcamp has
+    /// no stream of it.
+    private func playFromBandcamp(_ track: Track, at i: Int) async -> Bool {
+        guard let release = try? await resolver.release(for: track), !Task.isCancelled, index == i else { return false }
+        let listed = release.tracks.first { $0.id == track.id } ?? track
+        guard let url = await BandcampSource.shared.stream(for: listed, in: release), !Task.isCancelled, index == i else { return false }
+        session.cancel(deleteData: false)
+        sourceName = Self.bandcampSourceName
+        currentSource = nil
+        streamStatus = .init()
+        startPlayback(url, track: track)
+        prefetchNext(after: i, release: nil)
+        return true
+    }
+
     /// Torrents started at once for a track (the first one ready plays).
     nonisolated static let raceWidth = 3
 
@@ -649,7 +668,14 @@ final class PlayerController {
                 guard let self, !Task.isCancelled else { return }
                 // Catalog unreachable: nothing known, nothing greyed.
                 guard let found = try? await self.resolver.hasSource(for: track), !Task.isCancelled else { continue }
-                if !found { self.unavailable.insert(track.id) }
+                guard !found else { continue }
+                // Without a torrent, a Bandcamp stream still plays it.
+                if let release = try? await self.resolver.release(for: track),
+                   await BandcampSource.shared.stream(for: release.tracks.first { $0.id == track.id } ?? track, in: release) != nil {
+                    continue
+                }
+                guard !Task.isCancelled else { return }
+                self.unavailable.insert(track.id)
             }
         }
     }
