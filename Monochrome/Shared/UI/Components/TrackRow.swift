@@ -117,10 +117,13 @@ struct TrackMenu: View {
         Button { library.addToPlaylist([track]) } label: {
             Label("Ajouter à une playlist", systemImage: "text.badge.plus")
         }
-        Button { player.startRadio(from: track) } label: {
-            Label("Lancer la radio", systemImage: "dot.radiowaves.left.and.right")
+        // A hearthis set has no catalog artist to start a radio from.
+        if DJSet.path(of: track) == nil {
+            Button { player.startRadio(from: track) } label: {
+                Label("Lancer la radio", systemImage: "dot.radiowaves.left.and.right")
+            }
+            .disabled(track.artists.isEmpty)
         }
-        .disabled(track.artists.isEmpty)
     }
 }
 

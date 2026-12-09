@@ -196,11 +196,12 @@ enum RedirectResolver {
 }
 
 /// Direct HTTP sources tried when no torrent plays a track: Bandcamp, then
-/// SoundCloud (when configured).
+/// SoundCloud (when configured), then hearthis.at.
 public enum DirectSources {
     public static func stream(for listed: Track, in release: Release) async -> (url: URL, source: String)? {
         if let url = await BandcampSource.shared.stream(for: listed, in: release) { return (url, BandcampSource.sourceName) }
         if let url = await SoundCloudSource.shared.stream(for: listed, in: release) { return (url, SoundCloudSource.sourceName) }
+        if let url = await HearthisSource.shared.stream(for: listed, in: release) { return (url, HearthisSource.sourceName) }
         return nil
     }
 

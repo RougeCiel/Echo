@@ -17,7 +17,7 @@ struct SearchView: View {
         nonmutating set { model.filter = newValue }
     }
 
-    private var hasResults: Bool { !(results.tracks.isEmpty && results.releases.isEmpty && results.artists.isEmpty) }
+    private var hasResults: Bool { !(results.tracks.isEmpty && results.releases.isEmpty && results.artists.isEmpty && model.sets.isEmpty) }
 
     var body: some View {
         ScrollView {
@@ -113,6 +113,9 @@ struct SearchView: View {
                 NavigationLink(value: ArtistLink(id: artist.id)) { ArtistCard(name: artist.name, avatarURL: artist.avatarURL) }
                     .buttonStyle(MonoCardButtonStyle())
             }
+            Shelf(title: "Sets DJ · hearthis.at", items: model.sets) { set in
+                SetCard(set: set, shelf: model.sets)
+            }
         case .tracks:
             TrackList(tracks: results.tracks, numbered: false)
                 .padding(.horizontal, Metrics.pagePadding - 12 * Metrics.scale)
@@ -190,6 +193,14 @@ struct SearchView: View {
             let r = try await Catalog.shared.search(q)
             guard !Task.isCancelled else { return }
             model.results = r
+            model.sets = []
+            // The query names an artist: their sets, not their namesakes'.
+            let artist = r.artists.first { TextNormalizer.normalize($0.name) == TextNormalizer.normalize(q) }
+            Task { [model] in
+                let sets = if let artist { await HearthisSource.shared.sets(of: artist.name) }
+                           else { await HearthisSource.shared.search(sets: q) }
+                if model.searchedQuery == q { model.sets = sets }
+            }
             model.moreFailed = []
             model.error = nil
             model.searchedQuery = q
@@ -212,6 +223,8 @@ final class SearchModel {
 
     var query = ""
     var results = SearchResults.empty
+    /// hearthis.at sets for the query, loaded after the catalog's results.
+    var sets: [DJSet] = []
     var error: String?
     var isSearching = false
     var filter: Filter = .all

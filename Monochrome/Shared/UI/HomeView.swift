@@ -50,6 +50,9 @@ struct HomeView: View {
                     NavigationLink(value: playlist) { PlaylistCard(playlist: playlist) }
                         .buttonStyle(MonoCardButtonStyle())
                 }
+                Shelf(title: "Sets du moment · hearthis.at", items: model.sets) { set in
+                    SetCard(set: set, shelf: model.sets)
+                }
                 Shelf(title: "Explorer par genre", items: model.genres) { genre in
                     NavigationLink(value: genre) { GenreCard(genre: genre) }
                         .buttonStyle(MonoCardButtonStyle())
@@ -140,6 +143,7 @@ final class HomeModel {
     private(set) var followedReleases: [Release] = []
     private(set) var recommended: [ArtistSummary] = []
     private(set) var genres: [Genre] = []
+    private(set) var sets: [DJSet] = []
     private var recommendedKey: [String] = []
 
     private var loadedAt: Date?
@@ -159,6 +163,7 @@ final class HomeModel {
             let f = try await Catalog.shared.home()
             feed = f
             if genres.isEmpty { genres = (try? await Catalog.shared.genres()) ?? [] }
+            sets = await HearthisSource.shared.popular()
             error = nil
             loadedAt = Date()
         } catch {

@@ -440,6 +440,24 @@ final class PlayerController {
     }
 
     private func stream(_ track: Track, at i: Int) async {
+        // A hearthis.at set: its MP3, no catalog and no torrent.
+        if let path = DJSet.path(of: track) {
+            session.cancel(deleteData: false)
+            guard let url = await HearthisSource.shared.stream(path: path) else {
+                guard !Task.isCancelled, index == i else { return }
+                unavailable.insert(track.id)
+                phase = .failed("Ce set n'est plus disponible sur hearthis.at.")
+                if !hasNext { endLoadingTask() }
+                try? await Task.sleep(nanoseconds: 1_500_000_000)
+                if !Task.isCancelled, index == i, hasNext { next() }
+                return
+            }
+            guard !Task.isCancelled, index == i else { return }
+            sourceName = HearthisSource.sourceName
+            startPlayback(url, track: track)
+            prefetchNext(after: i, release: nil)
+            return
+        }
         if track.artworkURL == nil { Task { await self.fillArtwork(of: track, at: i) } }
         // Downloaded: from the device, no torrent.
         if let offline = DownloadManager.shared.localTrack(id: track.id) {
@@ -636,6 +654,7 @@ final class PlayerController {
         // sleep timer stops at the end of this track.
         guard !sleepAtTrackEnd, let n = QueueOrder.next(after: i, count: queue.count, repeat: repeatMode), n != i else { return }
         let next = queue[n]
+        guard DJSet.path(of: next) == nil else { return }
         if let offline = DownloadManager.shared.localTrack(id: next.id) {
             if offline.range == nil { upcoming = Upcoming(index: n, track: next, offlineURL: offline.url) }
             return
@@ -684,7 +703,7 @@ final class PlayerController {
     private func lookAhead(after i: Int) {
         lookaheadTask?.cancel()
         let indices = QueueOrder.upcoming(after: i, count: queue.count, repeat: repeatMode, limit: Self.lookaheadCount)
-        let tracks = indices.map { queue[$0] }.filter { DownloadManager.shared.localTrack(id: $0.id) == nil }
+        let tracks = indices.map { queue[$0] }.filter { DownloadManager.shared.localTrack(id: $0.id) == nil && DJSet.path(of: $0) == nil }
         guard !tracks.isEmpty else { return }
         let prepare = prepareTask
         lookaheadTask = Task { [weak self] in

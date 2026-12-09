@@ -147,3 +147,56 @@ struct CatalogPlaylistView: View {
         }
     }
 }
+
+/// A hearthis.at set as a card: tapping plays it, then the shelf's next sets.
+struct SetCard: View {
+    @Environment(PlayerController.self) private var player
+    let set: DJSet
+    let shelf: [DJSet]
+
+    var body: some View {
+        Button {
+            let i = shelf.firstIndex(of: set) ?? 0
+            player.play(shelf.map(\.track), startAt: i)
+        } label: {
+            VStack(alignment: .leading, spacing: 4 * Metrics.scale) {
+                ArtworkView(url: set.artworkURL)
+                    .overlay(alignment: .bottomTrailing) {
+                        Text(Self.length(set.duration))
+                            .font(MonoFont.caption)
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 6).padding(.vertical, 2)
+                            .background(.black.opacity(0.7), in: Capsule())
+                            .padding(6 * Metrics.scale)
+                    }
+                    .shadow(color: .black.opacity(0.35), radius: 6, y: 3)
+                    .padding(.bottom, 8 * Metrics.scale)
+                Text(set.title)
+                    .font(MonoFont.body.weight(.semibold))
+                    .foregroundStyle(Mono.foreground)
+                    .lineLimit(1)
+                Text([set.artist, set.genre].compactMap { $0 }.joined(separator: " · "))
+                    .font(MonoFont.secondary)
+                    .foregroundStyle(Mono.mutedForeground)
+                    .lineLimit(1)
+            }
+            .frame(width: Metrics.cardWidth, alignment: .leading)
+            .accessibilityElement(children: .combine)
+        }
+        .buttonStyle(MonoCardButtonStyle())
+        .contextMenu {
+            TrackMenu(track: set.track)
+            #if !os(tvOS)
+            if let url = set.pageURL {
+                Link(destination: url) { Label("Ouvrir sur hearthis.at", systemImage: "safari") }
+            }
+            #endif
+        }
+    }
+
+    /// "1 h 15" or "48 min".
+    static func length(_ seconds: TimeInterval) -> String {
+        let minutes = Int(seconds / 60)
+        return minutes >= 60 ? String(format: "%d h %02d", minutes / 60, minutes % 60) : "\(minutes) min"
+    }
+}
