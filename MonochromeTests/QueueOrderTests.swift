@@ -234,3 +234,37 @@ final class PackFileMatchTests: XCTestCase {
         XCTAssertEqual(index("Night Drive (Live)", number: 5, release: "Second Album"), 3)
     }
 }
+
+final class QualityFallbackTests: XCTestCase {
+    private let release = Release(id: "r", title: "Album", artists: [],
+                                  tracks: (1...10).map { Track(id: "\($0)", title: "T\($0)", artists: [], duration: 300) })
+    private func c(_ name: String, _ size: Int64, seeders: Int = 5, hash: String) -> TorrentCandidate {
+        TorrentCandidate(name: name, infoHash: String(repeating: hash, count: 40), size: size, seeders: seeders, leechers: 0, provider: "t")
+    }
+
+    func testSwitchesAfterWaitingWhileTheSwarmIsSlower() {
+        var f = QualityFallback()
+        var actions: [QualityFallback.Action] = []
+        for t in 0..<20 { actions.append(f.tick(now: TimeInterval(t), waiting: true, speed: 50_000, bitrate: 110_000)) }
+        XCTAssertEqual(actions.filter { $0 == .lighter }.count, 1, "once")
+        XCTAssertEqual(actions.firstIndex(of: .lighter), 14)
+    }
+
+    func testNoSwitchWhenTheSwarmKeepsUpOrWaitsAreOld() {
+        var f = QualityFallback()
+        for t in 0..<30 { XCTAssertEqual(f.tick(now: TimeInterval(t), waiting: true, speed: 200_000, bitrate: 110_000), .none) }
+        var g = QualityFallback()
+        for t in 0..<10 { _ = g.tick(now: TimeInterval(t), waiting: true, speed: 0, bitrate: nil) }
+        for t in 100..<110 { XCTAssertEqual(g.tick(now: TimeInterval(t), waiting: true, speed: 0, bitrate: nil), .none) }
+    }
+
+    func testPicksALighterTorrentOfTheRelease() {
+        let flac = c("Artist - Album [FLAC]", 330_000_000, hash: "A")
+        let mp3 = c("Artist - Album [MP3 320]", 120_000_000, seeders: 3, hash: "B")
+        let mp3b = c("Artist - Album (MP3 V0)", 90_000_000, seeders: 9, hash: "C")
+        let flac2 = c("Artist - Album [FLAC 16]", 300_000_000, seeders: 30, hash: "D")
+        XCTAssertEqual(QualityFallback.lighter(than: flac, among: [flac, mp3, mp3b, flac2], release: release)?.infoHash, mp3b.infoHash)
+        XCTAssertNil(QualityFallback.lighter(than: mp3, among: [flac, mp3, flac2], release: release))
+        XCTAssertEqual(QualityFallback.bitrate(of: flac, release: release) ?? 0, 110_000, accuracy: 1)
+    }
+}

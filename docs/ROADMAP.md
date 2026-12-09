@@ -64,7 +64,7 @@ Décisions prises :
 - [x] File d'attente résolue à l'avance : pendant la lecture, les 3 pistes suivantes (après la préparation de la suivante) ont leur sortie et leurs torrents cherchés et mis en cache ; celles sans aucune source sont grisées avant leur tour. Recherches simultanées d'une même sortie fusionnées. À vérifier sur un vrai essaim.
 - [x] Packs de discographie pour les singles et EP (recherche « artiste discography », nom du pack vérifié) avec vérification des fichiers : dans un pack, le fichier du dossier de la sortie l'emporte, une autre version (live, remix, instrumental, acoustique, démo) n'est pas prise, et un pack sans le titre est écarté. Un téléchargement ne prend que les fichiers trouvés.
 - [x] Cible de qualité dans les réglages (Hi-Res 24 bits, sans perte CD, MP3 320) et option « sans perte uniquement ».
-- [ ] Qualité adaptée au débit mesuré (repli vers une source plus légère quand le flux ne suit pas).
+- [x] Qualité adaptée au débit mesuré : après 15 s d'attente en 90 s pendant que l'essaim livre moins que le débit du fichier (taille du torrent / durée de la sortie), la piste reprend au même endroit depuis un torrent de la sortie au plus 60 % aussi lourd (MP3 pour un FLAC), le mieux partagé ; le reste de la sortie suit. « Sans perte uniquement » est respecté. À vérifier sur un vrai essaim lent.
 - [x] Disponibilité affichée dans les listes : la file regarde les 3 titres suivants et grise ceux sans source.
 
 ## Phase 4 — Lecteur

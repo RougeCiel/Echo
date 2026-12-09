@@ -143,6 +143,13 @@ final class PlayerController {
     /// Stall recovery (`StallPolicy`): the item playing, reopened at the same
     /// position when AVPlayer gave up on it or stays stuck.
     @ObservationIgnored private var stall = StallPolicy()
+    /// A lighter source when the stream does not keep up.
+    @ObservationIgnored private var fallback = QualityFallback()
+    /// Releases switched to a lighter source: the most bytes per second their
+    /// torrents may have.
+    @ObservationIgnored private var bitrateCap: [String: Double] = [:]
+    /// Where the track restarts once its lighter source plays.
+    @ObservationIgnored private var resumeAt: (trackId: String, offset: TimeInterval)?
     @ObservationIgnored private var stallTimer: Timer?
     @ObservationIgnored private var playing: (url: URL, track: Track)?
     @ObservationIgnored private var itemFailed = false
@@ -416,6 +423,7 @@ final class PlayerController {
         clipEnd = nil
         playing = nil
         stall.reset()
+        fallback.reset()
         duration = queue[i].duration
         sourceName = nil
         currentSource = nil
@@ -440,7 +448,8 @@ final class PlayerController {
         }
         // Played before from a torrent still in the stream cache: straight from it,
         // without the catalog and the providers (its other torrents if it fails).
-        if let known = PlayedSourcesStore.shared.entry(for: track.id), StreamCache.isCached(known.candidate.infoHash) {
+        if let known = PlayedSourcesStore.shared.entry(for: track.id), StreamCache.isCached(known.candidate.infoHash),
+           !tooHeavy(known.candidate, of: known.release) {
             chosenTorrent[known.release.id] = known.candidate
             do {
                 try await play(track, at: i, from: known.release, listed: known.listed)
@@ -568,7 +577,8 @@ final class PlayerController {
     /// The release's torrents, best first (the one picked earlier first), at most 6.
     private func ranked(_ release: Release) async throws -> [TorrentCandidate] {
         var candidates = await resolver.candidates(for: release).map(\.candidate)
-        if let chosen = chosenTorrent[release.id] {
+        candidates.removeAll { tooHeavy($0, of: release) }
+        if let chosen = chosenTorrent[release.id], !tooHeavy(chosen, of: release) {
             candidates.removeAll { $0.infoHash == chosen.infoHash }
             candidates.insert(chosen, at: 0)
         }
@@ -711,7 +721,10 @@ final class PlayerController {
         ScrobbleCenter.shared.trackStarted(self.current ?? track)
         phase = startPaused ? .paused : .playing
         startPaused = false
-        openItem(at: 0)
+        var offset: TimeInterval = 0
+        if let resume = resumeAt, resume.trackId == track.id { offset = resume.offset }
+        resumeAt = nil
+        openItem(at: offset)
         updateNowPlaying()
         endLoadingTask()
     }
@@ -888,6 +901,7 @@ final class PlayerController {
         LibraryStore.shared.update { $0.recordPlay(self.current ?? upcoming.track) }
         ScrobbleCenter.shared.trackStarted(self.current ?? upcoming.track)
         stall.reset()
+        fallback.reset()
         observe(item)
         phase = .playing
         loadTask?.cancel()
@@ -940,6 +954,12 @@ final class PlayerController {
         let waiting = phase == .playing && player.timeControlStatus == .waitingToPlayAtSpecifiedRate
         let action = stall.tick(now: ProcessInfo.processInfo.systemUptime, waiting: waiting, failed: itemFailed,
                                 downloading: streamStatus.downloadSpeed > 0)
+        if let source = currentSource, clipEnd == nil,
+           fallback.tick(now: ProcessInfo.processInfo.systemUptime, waiting: waiting && elapsed > 0.5,
+                         speed: streamStatus.downloadSpeed,
+                         bitrate: QualityFallback.bitrate(of: source.torrent, release: source.release)) == .lighter {
+            switchToLighterSource(source, at: i)
+        }
         switch action {
         case .none:
             break
@@ -956,6 +976,27 @@ final class PlayerController {
                 self.next()
             }
         }
+    }
+
+    /// The swarm does not keep up with this torrent: a lighter one of the release
+    /// (MP3 for a FLAC, say), from the same position, for the rest of the release too.
+    private func switchToLighterSource(_ source: (release: Release, torrent: TorrentCandidate), at i: Int) {
+        Task {
+            let candidates = await resolver.candidates(for: source.release).map(\.candidate)
+            guard index == i, let rate = QualityFallback.bitrate(of: source.torrent, release: source.release),
+                  let light = QualityFallback.lighter(than: source.torrent, among: candidates, release: source.release)
+            else { return }
+            print("Stream too slow for \(source.torrent.name): \(light.name) instead")
+            bitrateCap[source.release.id] = 0.6 * rate
+            chosenTorrent[source.release.id] = light
+            resumeAt = (queue[i].id, elapsed)
+            load(i)
+        }
+    }
+
+    private func tooHeavy(_ candidate: TorrentCandidate, of release: Release) -> Bool {
+        guard let cap = bitrateCap[release.id], let rate = QualityFallback.bitrate(of: candidate, release: release) else { return false }
+        return rate > cap
     }
 
     /// An item for `url`, pitch kept when the speed changes, through the equalizer.
