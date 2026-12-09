@@ -6,7 +6,7 @@ import UIKit
 /// CarPlay audio templates. Choosing a track plays its list from there and
 /// shows Now Playing.
 @MainActor
-final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegate {
+final class CarPlaySceneDelegate: UIResponder, @preconcurrency CPTemplateApplicationSceneDelegate {
     private var interface: CPInterfaceController?
     private let images = CarPlayImages()
 

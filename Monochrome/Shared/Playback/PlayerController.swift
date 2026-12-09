@@ -1159,6 +1159,9 @@ final class PlayerController {
     }
 
     private func updateNowPlaying() {
+        #if os(iOS)
+        WidgetBridge.update(track: current, isPlaying: phase == .playing)
+        #endif
         guard let track = current else {
             MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
             return

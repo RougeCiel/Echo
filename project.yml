@@ -51,6 +51,7 @@ targets:
     dependencies:
       - target: MonochromeKit_iOS
       - package: PopcornTorrent
+      - target: MonochromeWidgets
     info:
       path: Monochrome/iOS/Info.plist
       properties:
@@ -77,6 +78,29 @@ targets:
         CODE_SIGN_ENTITLEMENTS: Monochrome/iOS/MonochromeiOS.entitlements
         TARGETED_DEVICE_FAMILY: "1,2"
         SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD: NO
+
+  # The Now Playing widget. Its buttons run the playback intents in the app.
+  MonochromeWidgets:
+    type: app-extension
+    platform: iOS
+    sources:
+      - Monochrome/Widgets
+      - Monochrome/Shared/Intents/PlaybackIntents.swift
+    dependencies:
+      - target: MonochromeKit_iOS
+        embed: false
+    info:
+      path: Monochrome/Widgets/Info.plist
+      properties:
+        CFBundleDisplayName: Echo
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.monochrome.ios.widgets
+        CODE_SIGN_ENTITLEMENTS: Monochrome/Widgets/MonochromeWidgets.entitlements
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: $(inherited) WIDGET_EXTENSION
+        TARGETED_DEVICE_FAMILY: "1,2"
 
   MonochromeMac:
     type: application
