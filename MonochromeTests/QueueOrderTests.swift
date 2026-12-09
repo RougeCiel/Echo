@@ -156,3 +156,12 @@ final class BandcampSourceTests: XCTestCase {
         XCTAssertEqual(BandcampSource.trackIndex(of: track, in: page), 1)
     }
 }
+
+final class OfflineFileNamesTests: XCTestCase {
+    func testBandcampFileName() {
+        let t = Track(id: "9", title: "AC/DC: Live? \"Yes\"", artists: [], duration: 1, trackNumber: 3)
+        XCTAssertEqual(OfflineFileNames.bandcampFile(t), "03 AC-DC- Live- -Yes-.mp3")
+        XCTAssertEqual(OfflineFileNames.bandcampFile(Track(id: "9", title: "...", artists: [], duration: 1)), "9.mp3")
+        XCTAssertEqual(OfflineFileNames.bandcampFolder(releaseId: "42"), "bandcamp-42")
+    }
+}

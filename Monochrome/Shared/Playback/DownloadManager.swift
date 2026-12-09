@@ -258,8 +258,8 @@ final class DownloadManager {
         update(id) { $0.state = .searching }
         do {
             if release.tracks.isEmpty { release = try await catalog.release(id: release.id) }
+            let wanted = release.tracks.filter { only?.contains($0.id) ?? true }
             let candidates = await resolver.candidates(for: release).map(\.candidate)
-            guard !candidates.isEmpty else { throw SourceError.noTorrent(release.title) }
             var lastError: Error = SourceError.noTorrent(release.title)
             for candidate in candidates.prefix(4) {
                 try Task.checkCancellation()
@@ -282,16 +282,14 @@ final class DownloadManager {
                     }
                     active = nil
                     StreamCache.shared.downloading = []
-                    let previous = library.release(id: release.id)
-                    library.upsert(previous?.merging(offline) ?? offline)
-                    // Tracks the new download replaced: their old files go.
-                    let orphans = (previous?.orphans(mergingIn: offline) ?? []).filter { !library.usesFile($0) }
-                    if !orphans.isEmpty {
-                        DispatchQueue.global(qos: .utility).async {
-                            for path in orphans { try? FileManager.default.removeItem(at: Self.directory.appendingPathComponent(path)) }
-                        }
+                    store(offline)
+                    // Tracks the torrent lacks: from Bandcamp, if it has them.
+                    let got = Set(offline.tracks.map(\.track.id))
+                    let missing = wanted.filter { !got.contains($0.id) }
+                    if !missing.isEmpty, var extra = try await downloadFromBandcamp(release, tracks: missing, job: id) {
+                        extra.isPartial = true // adds to the torrent's tracks
+                        store(extra)
                     }
-                    save()
                     jobs.removeAll { $0.id == id }
                     log.info("Downloaded \(release.title, privacy: .public): \(offline.tracks.count) tracks")
                     return
@@ -306,12 +304,68 @@ final class DownloadManager {
                     log.error("Download of \(release.title, privacy: .public) from \(candidate.name, privacy: .public) failed: \(error.localizedDescription, privacy: .public)")
                 }
             }
+            // No torrent: Bandcamp, if it streams the tracks.
+            if let offline = try await downloadFromBandcamp(release, tracks: wanted, job: id) {
+                store(offline)
+                jobs.removeAll { $0.id == id }
+                log.info("Downloaded \(release.title, privacy: .public) from Bandcamp: \(offline.tracks.count) tracks")
+                return
+            }
             throw lastError
         } catch is CancellationError {
             return
         } catch {
             update(id) { $0.state = .failed(error.localizedDescription) }
         }
+    }
+
+    /// Adds a download to the library; the files of tracks it replaced go.
+    private func store(_ offline: OfflineRelease) {
+        let previous = library.release(id: offline.id)
+        library.upsert(previous?.merging(offline) ?? offline)
+        let orphans = (previous?.orphans(mergingIn: offline) ?? []).filter { !library.usesFile($0) }
+        if !orphans.isEmpty {
+            DispatchQueue.global(qos: .utility).async {
+                for path in orphans { try? FileManager.default.removeItem(at: Self.directory.appendingPathComponent(path)) }
+            }
+        }
+        save()
+    }
+
+    static let bandcampSourceName = "Bandcamp · MP3 128 kbit/s"
+
+    /// `tracks` of `release` from Bandcamp (MP3 128), one file each in the
+    /// release's `bandcamp-<id>` folder. nil when Bandcamp streams none of them.
+    private func downloadFromBandcamp(_ release: Release, tracks: [Track], job id: String) async throws -> OfflineRelease? {
+        guard !tracks.isEmpty else { return nil }
+        update(id) { $0.state = .searching; $0.torrentName = Self.bandcampSourceName; $0.progress = 0; $0.speed = 0 }
+        let folder = OfflineFileNames.bandcampFolder(releaseId: release.id)
+        var kept: [OfflineTrack] = []
+        var bytes: Int64 = 0
+        for (n, track) in tracks.enumerated() {
+            try Task.checkCancellation()
+            guard let url = await BandcampSource.shared.stream(for: track, in: release) else { continue }
+            update(id) { $0.state = .downloading; $0.progress = Double(n) / Double(tracks.count) }
+            guard let (temp, response) = try? await URLSession.shared.download(from: url),
+                  (response as? HTTPURLResponse)?.statusCode == 200 else { continue }
+            try Task.checkCancellation()
+            let path = folder + "/" + OfflineFileNames.bandcampFile(track)
+            let destination = Self.directory.appendingPathComponent(path)
+            let fm = FileManager.default
+            do {
+                try fm.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try? fm.removeItem(at: destination)
+                try fm.moveItem(at: temp, to: destination)
+            } catch {
+                continue
+            }
+            bytes += (try? fm.attributesOfItem(atPath: destination.path)[.size] as? Int64) ?? 0
+            kept.append(OfflineTrack(track: track, path: path))
+        }
+        guard !kept.isEmpty else { return nil }
+        update(id) { $0.progress = 1 }
+        return OfflineRelease(release: release, infoHash: folder, torrentName: Self.bandcampSourceName, tracks: kept,
+                              bytes: bytes, isPartial: kept.count < release.tracks.count)
     }
 
     private func save() {
