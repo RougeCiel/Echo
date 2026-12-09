@@ -352,11 +352,11 @@ final class DownloadManager {
 
     static let bandcampSourceName = "Bandcamp · MP3 128 kbit/s"
 
-    /// `tracks` of `release` from Bandcamp or SoundCloud (MP3 128), one file each
-    /// in the release's `bandcamp-<id>` folder. nil when neither streams any.
+    /// `tracks` of `release` from Bandcamp (or hearthis), one file each in the
+    /// release's `bandcamp-<id>` folder. nil when none streams any.
     private func downloadFromBandcamp(_ release: Release, tracks: [Track], job id: String) async throws -> OfflineRelease? {
         guard !tracks.isEmpty else { return nil }
-        update(id) { $0.state = .searching; $0.torrentName = "Bandcamp, SoundCloud"; $0.progress = 0; $0.speed = 0 }
+        update(id) { $0.state = .searching; $0.torrentName = "Bandcamp"; $0.progress = 0; $0.speed = 0 }
         let folder = OfflineFileNames.bandcampFolder(releaseId: release.id)
         var kept: [OfflineTrack] = []
         var bytes: Int64 = 0

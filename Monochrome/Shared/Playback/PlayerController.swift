@@ -548,7 +548,7 @@ final class PlayerController {
             return
         } catch {
             guard index == i else { return }
-            // No torrent plays it: the artist's Bandcamp or SoundCloud, if it streams it.
+            // No torrent plays it: a direct source (Bandcamp, Audiomack, hearthis), if one streams it.
             if await playFromDirectSource(track, at: i) { return }
             guard index == i, !Task.isCancelled else { return }
             unavailable.insert(track.id)

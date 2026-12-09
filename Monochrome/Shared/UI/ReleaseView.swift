@@ -12,7 +12,7 @@ struct ReleaseView: View {
     @State private var release: Release?
     @State private var error: String?
     @State private var sources: [ReleaseMatching.Ranked]?
-    /// Without a torrent: how many tracks Bandcamp or SoundCloud stream, and
+    /// Without a torrent: how many tracks the direct sources stream, and
     /// which of them (nil: not looked yet).
     @State private var direct: (count: Int, sources: [String])?
     #if os(iOS)
@@ -184,7 +184,7 @@ struct ReleaseView: View {
                 } else if direct == nil {
                     HStack(spacing: 6) {
                         ProgressView().controlSize(.small)
-                        Text("Recherche sur Bandcamp et SoundCloud…")
+                        Text("Recherche sur Bandcamp et Audiomack…")
                     }
                     .foregroundStyle(Mono.mutedForeground)
                 } else {

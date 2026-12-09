@@ -280,34 +280,6 @@ final class OggPlaybackTests: XCTestCase {
     }
 }
 
-final class SoundCloudMatchTests: XCTestCase {
-    private let json = """
-    {"collection":[
-     {"id":1,"title":"PETRUNKO (SLOWED)","duration":248000,"user":{"username":"BADGRUB"},"access":"playable","streamable":true},
-     {"id":2,"title":"Petrunko remix","duration":209000,"user":{"username":"phonk fan"},"access":"playable","streamable":true},
-     {"id":3,"title":"PETRUNKO","duration":209500,"user":{"username":"BADGRUB"},"access":"preview","streamable":true},
-     {"id":4,"title":"BADGRUB - PETRUNKO","duration":210000,"user":{"username":"Phonk Uploads"},"access":"playable","streamable":true},
-     {"id":5,"title":"PETRUNKO","duration":209000,"user":{"username":"BADGRUB"},"access":"playable","streamable":true}
-    ],"next_href":null}
-    """
-
-    func testPicksTheArtistsFullPlayableUploadOfTheSameLength() throws {
-        let tracks = try SoundCloudSource.parseTracks(Data(json.utf8))
-        XCTAssertEqual(tracks.count, 5)
-        let listed = Track(id: "d", title: "PETRUNKO", artists: [ArtistRef(id: "a", name: "BADGRUB")], duration: 209)
-        XCTAssertEqual(SoundCloudSource.best(tracks, for: listed, artists: ["BADGRUB"])?.id, 4, "first playable match, not the preview")
-        XCTAssertEqual(SoundCloudSource.best(Array(tracks.suffix(1)), for: listed, artists: ["BADGRUB"])?.id, 5)
-        let slowed = Track(id: "s", title: "PETRUNKO (SLOWED)", artists: [], duration: 248)
-        XCTAssertEqual(SoundCloudSource.best(tracks, for: slowed, artists: ["BADGRUB"])?.id, 1)
-        XCTAssertNil(SoundCloudSource.best(tracks, for: listed, artists: ["Someone Else"]))
-    }
-
-    func testParsesABareArray() throws {
-        let data = Data(#"[{"id":7,"title":"T","duration":1000,"user":{"username":"U"}}]"#.utf8)
-        XCTAssertEqual(try SoundCloudSource.parseTracks(data).map(\.id), [7])
-    }
-}
-
 final class AudioTagWriterTests: XCTestCase {
     private let release = Release(id: "r", title: "Discovery", artists: [ArtistRef(id: "1", name: "Daft Punk")],
                                   releaseDate: Date(timeIntervalSince1970: 978_307_200), label: "Virgin", trackCount: 14, discCount: 1)

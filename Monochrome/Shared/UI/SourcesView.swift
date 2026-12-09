@@ -2,7 +2,7 @@ import MonochromeKit
 import SwiftUI
 
 /// Réglages › Sources: the built-in torrent indexes, and the user's keys
-/// for SoundCloud and Audiomack.
+/// for Audiomack.
 struct SourcesView: View {
     @State private var settings = SourceSettings.shared
 
@@ -17,27 +17,6 @@ struct SourcesView: View {
                 Text("Intégrées").font(MonoFont.eyebrow).textCase(.uppercase).foregroundStyle(Mono.mutedForeground)
             } footer: {
                 Text("Elles sont interrogées ensemble pour chaque album. Quand aucune n'a l'album d'un titre, l'app cherche le même morceau sur un autre disque de l'artiste (l'album d'un single, une compilation).")
-                    .foregroundStyle(Mono.mutedForeground)
-            }
-            Section {
-                TextField("Client ID", text: $settings.soundCloudClientId)
-                    #if os(iOS)
-                    .textInputAutocapitalization(.never)
-                    #endif
-                    .autocorrectionDisabled()
-                    .monoRow()
-                SecureField("Client Secret", text: $settings.soundCloudSecret)
-                    .monoRow()
-                Button("Tester") { settings.runSoundCloudTest() }
-                    .disabled(settings.soundCloudClientId.isEmpty || settings.soundCloudSecret.isEmpty || settings.soundCloudTest == .running)
-                    .monoRow()
-                if let test = settings.soundCloudTest {
-                    testRow(test).monoRow()
-                }
-            } header: {
-                Text("SoundCloud").font(MonoFont.eyebrow).textCase(.uppercase).foregroundStyle(Mono.mutedForeground)
-            } footer: {
-                Text("Pour les titres sans torrent ni page Bandcamp (électro, sorties indépendantes) : l'app cherche le titre chez l'artiste sur SoundCloud et lit son flux complet (MP3 128 kbit/s), jamais un extrait. Créez une app sur soundcloud.com/you/apps et collez ici son Client ID et son Client Secret ; ils restent dans le trousseau de cet appareil.")
                     .foregroundStyle(Mono.mutedForeground)
             }
             Section {
@@ -68,8 +47,6 @@ struct SourcesView: View {
         #endif
         .background(Mono.background.ignoresSafeArea())
         .navigationTitle("Sources")
-        .onChange(of: settings.soundCloudClientId) { settings.apply() }
-        .onChange(of: settings.soundCloudSecret) { settings.apply() }
         .onChange(of: settings.audiomackKey) { settings.apply() }
         .onChange(of: settings.audiomackSecret) { settings.apply() }
     }
