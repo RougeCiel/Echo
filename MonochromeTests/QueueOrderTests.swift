@@ -165,3 +165,26 @@ final class OfflineFileNamesTests: XCTestCase {
         XCTAssertEqual(OfflineFileNames.bandcampFolder(releaseId: "42"), "bandcamp-42")
     }
 }
+
+final class DeezerCoverTests: XCTestCase {
+    func testCoverFromImageIdWhenCoverFieldsAreNull() throws {
+        let json = #"{"id":1159903101,"title":"Grand Theft Auto VI: Original Score","cover_xl":null,"md5_image":"e79f46f73f256fb9f7dcacc0cc344d1b"}"#
+        let album = try JSONDecoder().decode(DAlbum.self, from: Data(json.utf8))
+        XCTAssertEqual(album.coverURL?.absoluteString,
+                       "https://cdn-images.dzcdn.net/images/cover/e79f46f73f256fb9f7dcacc0cc344d1b/1000x1000-000000-80-0-0.jpg")
+        let none = try JSONDecoder().decode(DAlbum.self, from: Data(#"{"id":1,"md5_image":""}"#.utf8))
+        XCTAssertNil(none.coverURL)
+    }
+
+    func testFillArtworkInLibrary() {
+        var lib = UserLibrary()
+        let t = Track(id: "p", title: "Pusher", artists: [], duration: 1)
+        _ = lib.toggleLike(t)
+        lib.recordPlay(t)
+        let url = URL(string: "https://cdn-images.dzcdn.net/images/cover/x/1000x1000-000000-80-0-0.jpg")!
+        XCTAssertTrue(lib.fillArtwork(url, forTrack: "p"))
+        XCTAssertEqual(lib.likedTracks.first?.item.artworkURL, url)
+        XCTAssertEqual(lib.history.first?.track.artworkURL, url)
+        XCTAssertFalse(lib.fillArtwork(url, forTrack: "p"))
+    }
+}

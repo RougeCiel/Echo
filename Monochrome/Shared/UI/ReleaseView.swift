@@ -12,6 +12,8 @@ struct ReleaseView: View {
     @State private var release: Release?
     @State private var error: String?
     @State private var sources: [ReleaseMatching.Ranked]?
+    /// Without a torrent: how many tracks Bandcamp streams (nil: not looked yet).
+    @State private var bandcampTracks: Int?
     #if os(iOS)
     @Environment(\.horizontalSizeClass) private var sizeClass
     private var compact: Bool { sizeClass == .compact }
@@ -172,8 +174,19 @@ struct ReleaseView: View {
                     Label("\(sources.count) source\(sources.count > 1 ? "s" : "") · \(p.format.rawValue.uppercased())\(p.bitDepth.map { " \($0) bits" } ?? "") · \(best.candidate.seeders) seeders",
                           systemImage: "antenna.radiowaves.left.and.right")
                         .foregroundStyle(Mono.mutedForeground)
+                } else if let bandcampTracks, bandcampTracks > 0, let release {
+                    let all = bandcampTracks >= release.tracks.count
+                    Label("Bandcamp · MP3 128 kbit/s" + (all ? "" : " · \(bandcampTracks) titre\(bandcampTracks > 1 ? "s" : "") sur \(release.tracks.count)"),
+                          systemImage: "dot.radiowaves.left.and.right")
+                        .foregroundStyle(Mono.mutedForeground)
+                } else if bandcampTracks == nil {
+                    HStack(spacing: 6) {
+                        ProgressView().controlSize(.small)
+                        Text("Recherche sur Bandcamp…")
+                    }
+                    .foregroundStyle(Mono.mutedForeground)
                 } else {
-                    Label("Aucune source torrent", systemImage: "antenna.radiowaves.left.and.right.slash")
+                    Label("Aucune source", systemImage: "antenna.radiowaves.left.and.right.slash")
                         .foregroundStyle(Mono.warning)
                 }
             } else if release != nil {
@@ -206,7 +219,9 @@ struct ReleaseView: View {
         do {
             let r = try await Catalog.shared.release(id: releaseId)
             release = r
-            sources = await SourceResolver.shared.candidates(for: r)
+            let found = await SourceResolver.shared.candidates(for: r)
+            sources = found
+            if found.isEmpty { bandcampTracks = await BandcampSource.shared.streamableCount(in: r) }
         } catch {
             self.error = error.localizedDescription
         }

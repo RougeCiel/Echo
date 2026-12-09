@@ -344,8 +344,15 @@ struct DAlbum: Decodable {
     let artist: DArtist?
     let contributors: [DArtist]?
     let tracks: Tracks?
+    /// The cover's image id: some albums (the GTA VI score) have it with every
+    /// `cover_*` field null.
+    let md5_image: String?
 
-    var coverURL: URL? { cover_xl.flatMap(URL.init(string:)) }
+    var coverURL: URL? {
+        if let url = cover_xl.flatMap(URL.init(string:)) { return url }
+        guard let md5 = md5_image, md5.count == 32, md5.allSatisfy(\.isHexDigit) else { return nil }
+        return URL(string: "https://cdn-images.dzcdn.net/images/cover/\(md5)/1000x1000-000000-80-0-0.jpg")
+    }
 
     var kind: Release.Kind {
         switch record_type?.lowercased() {

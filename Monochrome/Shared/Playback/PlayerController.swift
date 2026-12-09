@@ -430,6 +430,7 @@ final class PlayerController {
     }
 
     private func stream(_ track: Track, at i: Int) async {
+        if track.artworkURL == nil { Task { await self.fillArtwork(of: track, at: i) } }
         // Downloaded: from the device, no torrent.
         if let offline = DownloadManager.shared.localTrack(id: track.id) {
             sourceName = Self.offlineSourceName
@@ -574,6 +575,17 @@ final class PlayerController {
         try Task.checkCancellation()
         guard !candidates.isEmpty else { throw SourceError.noTorrent(release.title) }
         return Array(candidates.prefix(6))
+    }
+
+    /// A track kept without a cover (saved before the catalog gave one): its
+    /// release's, in the queue and in the library.
+    private func fillArtwork(of track: Track, at i: Int) async {
+        guard let url = (try? await resolver.release(for: track))?.artworkURL else { return }
+        if queue.indices.contains(i), queue[i].id == track.id, queue[i].artworkURL == nil {
+            queue[i] = queue[i].withArtwork(url)
+            updateNowPlaying()
+        }
+        LibraryStore.shared.update { $0.fillArtwork(url, forTrack: track.id) }
     }
 
     /// Plays `track` from Bandcamp (direct HTTP, MP3 128); false when Bandcamp has

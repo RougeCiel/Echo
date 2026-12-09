@@ -45,8 +45,8 @@ struct TrackRow: View {
                 Image(systemName: "antenna.radiowaves.left.and.right.slash")
                     .font(MonoFont.caption)
                     .foregroundStyle(muted)
-                    .help("Aucune source torrent")
-                    .accessibilityLabel("Aucune source torrent")
+                    .help("Aucune source")
+                    .accessibilityLabel("Aucune source")
             }
             Text(Format.duration(track.duration))
                 .font(MonoFont.secondary)

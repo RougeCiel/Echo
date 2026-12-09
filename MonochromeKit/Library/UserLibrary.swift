@@ -155,6 +155,25 @@ public struct UserLibrary: Codable, Equatable, Sendable {
 
     public mutating func clearHistory() { history.removeAll() }
 
+    /// Gives a cover to the saved copies of a track kept without one (liked,
+    /// history, playlists); true when one changed.
+    @discardableResult
+    public mutating func fillArtwork(_ url: URL, forTrack id: String) -> Bool {
+        var changed = false
+        for i in likedTracks.indices where likedTracks[i].item.id == id && likedTracks[i].item.artworkURL == nil {
+            likedTracks[i].item = likedTracks[i].item.withArtwork(url); changed = true
+        }
+        for i in history.indices where history[i].track.id == id && history[i].track.artworkURL == nil {
+            history[i].track = history[i].track.withArtwork(url); changed = true
+        }
+        for p in playlists.indices {
+            for t in playlists[p].tracks.indices where playlists[p].tracks[t].id == id && playlists[p].tracks[t].artworkURL == nil {
+                playlists[p].tracks[t] = playlists[p].tracks[t].withArtwork(url); changed = true
+            }
+        }
+        return changed
+    }
+
     /// The latest plays, each track once.
     public func recentTracks(limit: Int) -> [Track] {
         var seen = Set<String>()

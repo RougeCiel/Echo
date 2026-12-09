@@ -36,6 +36,9 @@ public actor BandcampSource {
     private var pages: [URL: (page: Page, at: Date)] = [:]
     /// The page and track number found per catalog track; nil: none.
     private var found: [String: (page: URL, index: Int)?] = [:]
+    /// The page a release's tracks were found on: its other tracks are looked
+    /// for there first, without searching again.
+    private var releasePages: [String: URL] = [:]
     static let pageLifetime: TimeInterval = 6 * 3600
 
     public init(transport: HTTPTransport = URLSessionTransport(),
@@ -51,6 +54,10 @@ public actor BandcampSource {
             guard let known, let page = await page(known.page), page.tracks.indices.contains(known.index) else { return nil }
             return page.tracks[known.index].stream
         }
+        if let url = releasePages[release.id], let page = await page(url), let i = Self.trackIndex(of: listed, in: page) {
+            found[listed.id] = (url, i)
+            return page.tracks[i].stream
+        }
         let artists = (release.artists + listed.artists).map(\.name)
         var queries = ["\(artists.first ?? "") \(TextNormalizer.matchingTitle(release.title, artists: artists))"]
         queries.append("\(listed.artists.first?.name ?? artists.first ?? "") \(TextNormalizer.strippingEditionNoise(listed.title))")
@@ -62,11 +69,19 @@ public actor BandcampSource {
                 tried.insert(url)
                 guard let page = await page(url), let i = Self.trackIndex(of: listed, in: page) else { continue }
                 found[listed.id] = (url, i)
+                if page.tracks.count > 1 { releasePages[release.id] = url }
                 return page.tracks[i].stream
             }
         }
         found[listed.id] = .some(nil)
         return nil
+    }
+
+    /// How many of the release's tracks Bandcamp streams.
+    public func streamableCount(in release: Release) async -> Int {
+        var count = 0
+        for track in release.tracks where await stream(for: track, in: release) != nil { count += 1 }
+        return count
     }
 
     // MARK: Matching

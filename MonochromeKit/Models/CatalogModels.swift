@@ -34,6 +34,12 @@ public struct Track: Codable, Hashable, Sendable, Identifiable {
     public var artistLine: String { artists.map(\.name).joined(separator: ", ") }
     public var primaryArtist: String { artists.first?.name ?? "" }
 
+    /// This track with another cover.
+    public func withArtwork(_ url: URL?) -> Track {
+        Track(id: id, title: title, artists: artists, releaseId: releaseId, artworkURL: url, duration: duration,
+              isrc: isrc, explicit: explicit, trackNumber: trackNumber, discNumber: discNumber, releaseTitle: releaseTitle)
+    }
+
     public init(id: String, title: String, artists: [ArtistRef], releaseId: String? = nil,
                 artworkURL: URL? = nil, duration: TimeInterval = 0, isrc: String? = nil,
                 explicit: Bool = false, trackNumber: Int? = nil, discNumber: Int? = nil,
