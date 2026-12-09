@@ -1,6 +1,7 @@
 import Foundation
 
-/// What the torrent session may upload while it plays, given the network.
+/// What the torrent session may upload while it plays, given the user's choice
+/// and the network.
 /// Pure logic; the app watches the network (`UploadControl`) and applies it.
 public enum UploadPolicy {
     public struct Network: Hashable, Sendable {
@@ -25,12 +26,16 @@ public enum UploadPolicy {
     /// Never under 16 KiB/s: the limit counts the requests a stream sends too.
     public static let rateLimitChoices: [Int] = [32, 64, 128, 256, 512, 0]
 
-    /// 128 KiB/s: enough to give back to the swarm, never in the way of a
-    /// stream (a FLAC needs about 120 KiB/s down).
-    public static let defaultRateLimitKiB = 128
+    /// 32 KiB/s, the smallest choice, once the user turns sharing on.
+    public static let defaultRateLimitKiB = 32
 
-    public static func decide(network: Network, allowOnExpensive: Bool, rateLimitKiB: Int) -> Decision {
-        let allowed = !network.isConstrained && (!network.isExpensive || allowOnExpensive)
+    /// Sharing is off until the user turns it on: every piece sent to a peer is
+    /// content made available, from the user's IP address. Seeds still serve a
+    /// peer that sends nothing back; only other downloaders choke it.
+    public static let sharesByDefault = false
+
+    public static func decide(network: Network, shares: Bool, allowOnExpensive: Bool, rateLimitKiB: Int) -> Decision {
+        let allowed = shares && !network.isConstrained && (!network.isExpensive || allowOnExpensive)
         return Decision(uploadsAllowed: allowed, rateLimit: max(0, rateLimitKiB) * 1024)
     }
 }

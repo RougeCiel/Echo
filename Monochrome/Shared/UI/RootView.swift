@@ -43,6 +43,7 @@ struct RootView: View {
         }
         .preferredColorScheme(.dark)
         .tint(Mono.foreground)
+        .privacyNoticeOnFirstLaunch()
         #if !os(iOS)
         .playlistPicker()
         #endif

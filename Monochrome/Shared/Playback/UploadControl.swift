@@ -4,16 +4,23 @@ import Network
 import Observation
 import PopcornTorrent
 
-/// What the torrent session gives back while it plays: under a rate limit,
-/// nothing on cellular (unless allowed) or in Low Data Mode. Watches the
-/// network and applies `UploadPolicy` to the whole session.
+/// What the torrent session gives back while it plays: nothing unless the user
+/// turns sharing on, then under a rate limit, nothing on cellular (unless
+/// allowed) or in Low Data Mode. Watches the network and applies
+/// `UploadPolicy` to the whole session.
 @MainActor
 @Observable
 final class UploadControl {
     static let shared = UploadControl()
 
+    private static let sharesKey = "uploads.shares"
     private static let rateKey = "uploads.rateLimitKiB"
     private static let expensiveKey = "uploads.allowOnExpensive"
+
+    /// Whether anything is sent to other peers at all.
+    var shares: Bool {
+        didSet { UserDefaults.standard.set(shares, forKey: Self.sharesKey); apply() }
+    }
 
     /// KiB/s, 0 for none.
     var rateLimitKiB: Int {
@@ -32,6 +39,7 @@ final class UploadControl {
 
     private init() {
         let defaults = UserDefaults.standard
+        shares = defaults.object(forKey: Self.sharesKey) as? Bool ?? UploadPolicy.sharesByDefault
         rateLimitKiB = defaults.object(forKey: Self.rateKey) as? Int ?? UploadPolicy.defaultRateLimitKiB
         allowOnExpensive = defaults.bool(forKey: Self.expensiveKey)
     }
@@ -50,7 +58,7 @@ final class UploadControl {
     }
 
     private func apply() {
-        let decision = UploadPolicy.decide(network: network, allowOnExpensive: allowOnExpensive, rateLimitKiB: rateLimitKiB)
+        let decision = UploadPolicy.decide(network: network, shares: shares, allowOnExpensive: allowOnExpensive, rateLimitKiB: rateLimitKiB)
         self.decision = decision
         guard let session = PTTorrentsSession.shared() else { return }
         session.uploadRateLimit = Int32(decision.rateLimit)

@@ -133,16 +133,20 @@ struct SettingsView: View {
                         .foregroundStyle(Mono.mutedForeground)
                 }
                 Section {
-                    Picker("Envoi maximal", selection: $uploads.rateLimitKiB) {
-                        ForEach(UploadPolicy.rateLimitChoices, id: \.self) { kib in
-                            Text(kib == 0 ? "Illimité" : "\(kib) Kio/s").tag(kib)
-                        }
-                    }
-                    .monoRow()
-                    #if os(iOS)
-                    Toggle("Partager sur réseau mobile", isOn: $uploads.allowOnExpensive)
+                    Toggle("Partager avec les autres pairs", isOn: $uploads.shares)
                         .monoRow()
-                    #endif
+                    if uploads.shares {
+                        Picker("Envoi maximal", selection: $uploads.rateLimitKiB) {
+                            ForEach(UploadPolicy.rateLimitChoices, id: \.self) { kib in
+                                Text(kib == 0 ? "Illimité" : "\(kib) Kio/s").tag(kib)
+                            }
+                        }
+                        .monoRow()
+                        #if os(iOS)
+                        Toggle("Partager sur réseau mobile", isOn: $uploads.allowOnExpensive)
+                            .monoRow()
+                        #endif
+                    }
                     LabeledContent("En ce moment") {
                         Text(uploadStatus).foregroundStyle(Mono.mutedForeground)
                     }
@@ -150,7 +154,20 @@ struct SettingsView: View {
                 } header: {
                     sectionTitle("Partage pendant la lecture")
                 } footer: {
-                    Text("Pendant la lecture, l'app renvoie une partie de ce qu'elle reçoit aux autres pairs, dans cette limite. Rien n'est envoyé en mode données réduites, ni sur réseau mobile sauf si vous l'autorisez.")
+                    Text("Par défaut, l'app n'envoie rien aux autres pairs : les seeders servent quand même, seuls les autres téléchargeurs peuvent la ralentir. Avec le partage, elle renvoie une partie de ce qu'elle reçoit, dans la limite choisie ; jamais en mode données réduites, ni sur réseau mobile sauf si vous l'autorisez. Un torrent terminé n'est jamais partagé.")
+                        .foregroundStyle(Mono.mutedForeground)
+                }
+                Section {
+                    NavigationLink {
+                        PrivacyNoticeView()
+                    } label: {
+                        Label(PrivacyNotice.title, systemImage: "network.badge.shield.half.filled")
+                    }
+                    .monoRow()
+                } header: {
+                    sectionTitle("Confidentialité")
+                } footer: {
+                    Text("Le Relais privé iCloud ne couvre pas les connexions BitTorrent : seul un VPN masque votre adresse IP aux autres pairs.")
                         .foregroundStyle(Mono.mutedForeground)
                 }
                 Section {
@@ -212,6 +229,7 @@ struct SettingsView: View {
 
     private var uploadStatus: String {
         guard let decision = uploads.decision else { return "—" }
+        if !uploads.shares { return "Coupé" }
         if !decision.uploadsAllowed {
             return uploads.network.isConstrained ? "Coupé (données réduites)" : "Coupé (réseau mobile)"
         }
