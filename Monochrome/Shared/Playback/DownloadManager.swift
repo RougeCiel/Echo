@@ -465,7 +465,7 @@ private final class ActiveDownload {
             selectFileToStream: { fileNames, fileSizes in
                 let list = fileSizes.map { $0.int64Value }
                 sizes.withLock { $0 = list }
-                if let index, index < fileNames.count { return Int32(index) }
+                if let index, TrackFileMatcher.isFetchable(index, in: fileNames) { return Int32(index) }
                 let plan = DownloadPlan(release: release, fileNames: fileNames, fileSizes: list, only: only)
                 return plan.firstFile.map { Int32($0) } ?? PTTorrentStreamerNoFileIndex
             })
@@ -567,7 +567,9 @@ private final class ActiveDownload {
 
     private func prefetchMissing() {
         guard let plan else { return }
-        for index in plan.fileIndices where linked[index] == nil && Int32(index) != streamer.streamedFileIndex {
+        let names = streamer.torrentFileNames
+        for index in plan.fileIndices where linked[index] == nil && Int32(index) != streamer.streamedFileIndex
+            && TrackFileMatcher.isFetchable(index, in: names) {
             streamer.prefetchFile(at: Int32(index))
         }
     }

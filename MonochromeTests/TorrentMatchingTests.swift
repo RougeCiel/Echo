@@ -124,6 +124,21 @@ final class ReleaseMatchingTests: XCTestCase {
 }
 
 final class TrackFileMatcherTests: XCTestCase {
+    func testOnlyAudioAndCueSheetsAreFetched() {
+        let names = ["Album/01 Intro.flac", "Album/01 Intro.flac.exe", "Album/setup.exe", "Album/cover.jpg",
+                     "Album/Album.cue", "Album/02 Song.MP3", "Album/readme.lnk", "Album/archive.zip"]
+        let fetchable = names.indices.filter { TrackFileMatcher.isFetchable($0, in: names) }
+        XCTAssertEqual(fetchable, [0, 4, 5])
+        XCTAssertFalse(TrackFileMatcher.isFetchable(names.count, in: names))
+        XCTAssertFalse(TrackFileMatcher.isFetchable(-1, in: names))
+    }
+
+    func testADisguisedExecutableIsNeverMatched() {
+        let matcher = TrackFileMatcher(wanted: .init(title: "Intro", trackNumber: 1, discNumber: 1, duration: 60))
+        let names = ["Album/01 Intro.flac.exe", "Album/01 Intro.mp3.scr"]
+        XCTAssertNil(matcher.fileIndex(fileNames: names, fileSizes: [1, 1]))
+    }
+
     private let album = [
         "Daft Punk - Discovery (2001) [FLAC]/01 - One More Time.flac",
         "Daft Punk - Discovery (2001) [FLAC]/02 - Aerodynamic.flac",

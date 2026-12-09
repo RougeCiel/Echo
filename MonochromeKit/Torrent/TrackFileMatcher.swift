@@ -12,6 +12,16 @@ public struct TrackFileMatcher: Sendable {
     public static let oggPlayable = AVURLAsset.isPlayableExtendedMIMEType("audio/ogg; codecs=opus")
         && AVURLAsset.isPlayableExtendedMIMEType("audio/ogg; codecs=vorbis")
     public static let audioExtensions: Set<String> = playableExtensions.union(["ogg", "opus", "ape", "wv", "dsf", "dff", "wma"])
+    /// The only files the app ever downloads from a torrent: audio, and the CUE
+    /// sheets of disc images (plain text). Everything else a torrent carries
+    /// (executables, archives, documents, images) stays on the swarm.
+    public static let fetchableExtensions: Set<String> = audioExtensions.union(["cue"])
+
+    /// Whether the file at `index` of a torrent may be downloaded.
+    public static func isFetchable(_ index: Int, in fileNames: [String]) -> Bool {
+        guard fileNames.indices.contains(index) else { return false }
+        return fetchableExtensions.contains((fileNames[index] as NSString).pathExtension.lowercased())
+    }
 
     /// What the matcher needs of a track (a value copy, safe off the main thread).
     public struct Wanted: Sendable, Hashable {
@@ -65,6 +75,14 @@ public struct TrackFileMatcher: Sendable {
             switch self {
             case .file(let i): return i
             case .image(let audio, _): return audio
+            }
+        }
+
+        /// Every file of the torrent the location needs.
+        public var fileIndices: [Int] {
+            switch self {
+            case .file(let i): return [i]
+            case .image(let audio, let cue): return [audio, cue]
             }
         }
     }

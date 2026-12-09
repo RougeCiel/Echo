@@ -302,7 +302,7 @@ final class TorrentStreamSession {
     /// The CUE sheet at `index` of the torrent playing, fetched at once next to
     /// the stream (kept per torrent once read). nil when it cannot be read.
     func cueSheet(at index: Int, timeout: TimeInterval = 15) async -> CueSheet? {
-        guard let current else { return nil }
+        guard let current, TrackFileMatcher.isFetchable(index, in: current.streamer.torrentFileNames) else { return nil }
         let key = "\(current.infoHash)#\(index)"
         if let sheet = sheets[key] { return sheet }
         let data: Data? = await withCheckedContinuation { continuation in
@@ -455,6 +455,7 @@ extension TorrentStreamSession {
             guard streamer.hasMetadata else { return }
             let names = streamer.torrentFileNames
             guard let index = matcher.fileIndex(fileNames: names, fileSizes: names.map { _ in 0 }),
+                  TrackFileMatcher.isFetchable(index, in: names),
                   Int32(index) != streamer.streamedFileIndex else { return }
             streamer.prefetchFile(at: Int32(index))
         }
@@ -478,7 +479,9 @@ extension TorrentStreamSession {
         nonisolated static func selection(_ matcher: TrackFileMatcher) -> PTTorrentStreamerSelection {
             { fileNames, fileSizes in
                 let sizes = fileSizes.map { $0.int64Value }
-                return matcher.fileIndex(fileNames: fileNames, fileSizes: sizes).map { Int32($0) } ?? PTTorrentStreamerNoFileIndex
+                guard let index = matcher.fileIndex(fileNames: fileNames, fileSizes: sizes),
+                      TrackFileMatcher.isFetchable(index, in: fileNames) else { return PTTorrentStreamerNoFileIndex }
+                return Int32(index)
             }
         }
 

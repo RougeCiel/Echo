@@ -179,7 +179,8 @@ public struct DownloadPlan: Equatable, Sendable {
         var files: [Int] = []
         for track in release.tracks where only?.contains(track.id) ?? true {
             let matcher = TrackFileMatcher(wanted: .init(track, release: release.title), discCount: release.discCount ?? 1)
-            guard let location = matcher.locate(fileNames: fileNames, fileSizes: fileSizes) else {
+            guard let location = matcher.locate(fileNames: fileNames, fileSizes: fileSizes),
+                  location.fileIndices.allSatisfy({ TrackFileMatcher.isFetchable($0, in: fileNames) }) else {
                 missing.append(track.id)
                 continue
             }
