@@ -188,3 +188,24 @@ final class DeezerCoverTests: XCTestCase {
         XCTAssertFalse(lib.fillArtwork(url, forTrack: "p"))
     }
 }
+
+final class SameRecordingTests: XCTestCase {
+    func testLengthsTellRecordingsApart() {
+        func t(_ d: TimeInterval) -> Track { Track(id: "\(d)", title: "Song", artists: [], duration: d) }
+        XCTAssertTrue(SourceResolver.sameRecording(t(240), t(242)))
+        XCTAssertTrue(SourceResolver.sameRecording(t(600), t(615)), "3 % on a long track")
+        XCTAssertFalse(SourceResolver.sameRecording(t(240), t(300)), "a live take")
+        XCTAssertFalse(SourceResolver.sameRecording(t(200), t(210)))
+        XCTAssertTrue(SourceResolver.sameRecording(t(0), t(300)), "unknown length")
+    }
+}
+
+final class OtherRecordingTests: XCTestCase {
+    func testFarLengthsAreAnotherRecording() {
+        XCTAssertFalse(SourceResolver.otherRecording(expected: 240, actual: 250))
+        XCTAssertFalse(SourceResolver.otherRecording(expected: 240, actual: 0))
+        XCTAssertTrue(SourceResolver.otherRecording(expected: 240, actual: 420), "a live take")
+        XCTAssertTrue(SourceResolver.otherRecording(expected: 360, actual: 200), "a radio edit")
+        XCTAssertFalse(SourceResolver.otherRecording(expected: 60, actual: 75), "within 20 s")
+    }
+}

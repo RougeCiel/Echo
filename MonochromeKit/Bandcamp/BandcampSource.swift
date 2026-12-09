@@ -106,7 +106,12 @@ public actor BandcampSource {
     /// the same number with the same length.
     static func trackIndex(of listed: Track, in page: Page) -> Int? {
         let key = TextNormalizer.songKey(title: listed.title, artist: nil)
-        if let i = page.tracks.firstIndex(where: { $0.stream != nil && TextNormalizer.songKey(title: $0.title, artist: nil) == key }) {
+        func sameLength(_ t: Page.Track) -> Bool {
+            t.duration <= 0 || listed.duration <= 0 || abs(t.duration - listed.duration) <= max(4, 0.03 * listed.duration)
+        }
+        if let i = page.tracks.firstIndex(where: {
+            $0.stream != nil && TextNormalizer.songKey(title: $0.title, artist: nil) == key && sameLength($0)
+        }) {
             return i
         }
         let wanted = TextNormalizer.normalize(TextNormalizer.strippingEditionNoise(listed.title))

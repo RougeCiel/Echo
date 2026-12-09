@@ -93,7 +93,9 @@ public actor SourceResolver {
             for (n, id) in ids.enumerated() {
                 group.addTask {
                     guard let r = try? await catalog.release(id: id),
-                          let t = r.tracks.first(where: { TextNormalizer.songKey(title: $0.title, artist: artistName) == key })
+                          let t = r.tracks.first(where: {
+                              TextNormalizer.songKey(title: $0.title, artist: artistName) == key && Self.sameRecording($0, track)
+                          })
                     else { return nil }
                     let best = await self.candidates(for: r).map(\.candidate.seeders).max() ?? 0
                     return (n, r, t, best)
@@ -106,6 +108,24 @@ public actor SourceResolver {
         let sorted = found.sorted { ($0.3, -$0.0) > ($1.3, -$1.0) }
         for r in sorted { releases[r.1.id] = r.1 }
         return sorted.map { (release: $0.1, track: $0.2, seeders: $0.3) }
+    }
+
+    /// Whether two catalog tracks of the same song are the same recording, by
+    /// length: a live take, an extended or re-recorded version lasts noticeably
+    /// longer or shorter. Unknown lengths count as the same.
+    public static func sameRecording(_ a: Track, _ b: Track) -> Bool {
+        guard a.duration > 0, b.duration > 0 else { return true }
+        let tolerance = max(4, 0.03 * max(a.duration, b.duration))
+        return abs(a.duration - b.duration) <= tolerance
+    }
+
+    /// Whether a file of `actual` seconds is another recording than the catalog's
+    /// track of `expected` seconds: much shorter (an edit, a preview), or much longer
+    /// (a live take, an extended mix). Loose: a streamed file's length is an
+    /// estimate, and a hidden track may follow the last one.
+    public static func otherRecording(expected: TimeInterval, actual: TimeInterval) -> Bool {
+        guard expected > 0, actual > 0, abs(actual - expected) > 20 else { return false }
+        return actual < 0.85 * expected || actual > 1.35 * expected
     }
 
     /// Ranked torrents for a release; empty when nothing usable was found.

@@ -742,6 +742,7 @@ final class PlayerController {
                 // Reopened by the stall watch (watchStall), up to twice a minute.
                 if failed { self.itemFailed = true; self.itemFailure = message }
                 else if seconds.isFinite, seconds > 0 {
+                    if self.rejectOtherRecording(itemSeconds: seconds) { return }
                     self.duration = (self.clipEnd.map { min($0, seconds) } ?? seconds) - self.clipStart
                     self.updateNowPlaying()
                 }
@@ -751,6 +752,23 @@ final class PlayerController {
         endObserver = NotificationCenter.default.addObserver(forName: .AVPlayerItemDidPlayToEndTime, object: item, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.itemEnded(advanced: true) }
         }
+    }
+
+    /// A torrent's file whose length is far from the catalog's (a live take, an
+    /// edit): that torrent is dropped for the release and the track loaded again
+    /// from another source.
+    private func rejectOtherRecording(itemSeconds: Double) -> Bool {
+        guard let source = currentSource, clipEnd == nil, clipStart == 0, let i = index, queue.indices.contains(i),
+              SourceResolver.otherRecording(expected: queue[i].duration, actual: itemSeconds)
+        else { return false }
+        print("Another recording in \(source.torrent.name): \(Int(itemSeconds)) s for \(Int(queue[i].duration)) s")
+        currentSource = nil
+        Task {
+            await discard(source.torrent, of: source.release)
+            guard index == i else { return }
+            load(i)
+        }
+        return true
     }
 
     /// The current track's item has ended. `advanced`: the queue player has
