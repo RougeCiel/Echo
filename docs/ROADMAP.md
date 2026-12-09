@@ -107,4 +107,9 @@ Décisions prises :
 - [x] **Accueil** (Rechercher sans requête) : écoutés récemment (un titre par chanson), nouveautés des artistes suivis (90 derniers jours, 3 par artiste, 24 artistes au plus), sélection de la rédaction Deezer, titres, albums et artistes du classement Deezer. Rafraîchi après 30 min.
 - [x] Recommandations et exploration (Deezer) : « Artistes à découvrir » à l'accueil (artistes similaires à ceux que vous suivez, aimez et écoutez, sans ceux que vous connaissez déjà), « Artistes similaires » sur la page d'un artiste, « Playlists du moment » (playlists éditoriales et communautaires, avec leur page : lire, aléatoire), « Explorer par genre » (classements par genre : albums, titres, playlists, artistes). La sélection de la rédaction était déjà là.
 - [x] Liens profonds : `echo://` et `monochrome://` (album, artiste, titre, recherche), liens Deezer collés dans la recherche, bouton Partager sur albums et artistes.
-- [ ] Intégrations Apple : CarPlay, widgets, App Intents, TopShelf.
+- [x] Intégrations Apple :
+  - CarPlay (iOS) : onglets Bibliothèque (titres aimés, écoutés récemment, playlists, albums), Téléchargements et Accueil (titres populaires, playlists du moment, sélection de la rédaction) ; choisir un titre lit la liste et ouvre « À l'écoute ». L'autorisation `com.apple.developer.carplay-audio` doit être accordée par Apple pour signer sur un appareil ; pas encore essayé sur un écran CarPlay.
+  - Widget « En cours de lecture » (iOS : petit, moyen, écran verrouillé) avec pochette, lecture/pause, précédent et suivant ; ses boutons agissent dans l'app. Vérifié dans le simulateur.
+  - App Intents (iOS et macOS) : lire une playlist, les titres aimés, les téléchargements, lecture/pause, titre suivant et précédent, avec des phrases Siri en français et dans Raccourcis.
+  - Top Shelf (tvOS) : écoutés récemment, titres aimés et albums ; un élément ouvre l'album ou lit le titre. Testé par tests unitaires, pas encore sur une Apple TV.
+  - Le partage passe par l'App Group `group.com.monochrome`, à déclarer dans le compte développeur.

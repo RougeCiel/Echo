@@ -1,4 +1,7 @@
 import Foundation
+#if os(tvOS)
+import TVServices
+#endif
 import MonochromeKit
 import Observation
 
@@ -46,6 +49,9 @@ final class LibraryStore {
             try? await Task.sleep(for: .milliseconds(400))
             guard !Task.isCancelled else { return }
             try? snapshot.save(to: url)
+            #if os(tvOS)
+            if TopShelfSnapshot.make(from: snapshot).save() { TVTopShelfContentProvider.topShelfContentDidChange() }
+            #endif
         }
     }
 
@@ -53,5 +59,8 @@ final class LibraryStore {
     func flush() {
         saveTask?.cancel()
         try? library.save(to: url)
+        #if os(tvOS)
+        if TopShelfSnapshot.make(from: library).save() { TVTopShelfContentProvider.topShelfContentDidChange() }
+        #endif
     }
 }
