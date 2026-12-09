@@ -58,17 +58,16 @@ public struct HomeFeed: Sendable {
     public var isEmpty: Bool { topTracks.isEmpty && topReleases.isEmpty && topArtists.isEmpty && selection.isEmpty }
 }
 
-extension CatalogClient: MusicCatalog {}
 
 public enum Catalog {
     /// The catalog the app uses. Deezer: up to date (new releases the day they
-    /// come out, which tracks.monochrome.st lagged behind on), well ranked,
+    /// come out), well ranked,
     /// full tracklists with disc and track numbers.
     public static let shared: any MusicCatalog = DeezerCatalog.shared
 }
 
 /// Deezer's public API (api.deezer.com, no key): metadata only, previews unused.
-/// Same plumbing as `CatalogClient`: memory cache, identical requests merged,
+/// Memory cache, identical requests merged,
 /// retries on 5xx, network errors and Deezer's quota error (50 requests / 5 s).
 public actor DeezerCatalog: MusicCatalog {
     public static let shared = DeezerCatalog()
@@ -286,7 +285,7 @@ public actor DeezerCatalog: MusicCatalog {
     static func fetch(_ url: URL, transport: HTTPTransport, retries: Int = 2) async throws -> Data {
         var attempt = 0
         while true {
-            let data = try await CatalogClient.fetchWithRetry(url, transport: transport)
+            let data = try await Self.fetchWithRetry(url, transport: transport)
             guard let failure = try? JSONDecoder().decode(DError.self, from: data),
                   failure.error.code == 4, attempt < retries else { return data }
             attempt += 1
@@ -400,5 +399,30 @@ struct DTrack: Decodable {
                      releaseId: album.map { String($0.id) }, artworkURL: album?.coverURL,
                      duration: duration ?? 0, isrc: isrc, explicit: explicit_lyrics ?? false,
                      trackNumber: track_position, discNumber: disk_number, releaseTitle: album?.title)
+    }
+}
+
+extension DeezerCatalog {
+    /// GET with a retry on 502/503/504 and network errors.
+    static func fetchWithRetry(_ url: URL, transport: HTTPTransport, retries: Int = 2) async throws -> Data {
+        var attempt = 0
+        while true {
+            do {
+                let (data, status) = try await transport.get(url, headers: ["Accept": "application/json"])
+                if (200..<300).contains(status) { return data }
+                if [502, 503, 504].contains(status), attempt < retries {
+                    attempt += 1
+                    try await Task.sleep(nanoseconds: UInt64(200_000_000 * attempt))
+                    continue
+                }
+                throw CatalogError.http(status)
+            } catch let error as CatalogError {
+                throw error
+            } catch {
+                if error is CancellationError || attempt >= retries { throw error }
+                attempt += 1
+                try await Task.sleep(nanoseconds: UInt64(200_000_000 * attempt))
+            }
+        }
     }
 }

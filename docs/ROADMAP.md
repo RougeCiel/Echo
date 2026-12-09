@@ -21,7 +21,7 @@ Décisions prises :
   - Now Playing et commandes à distance ;
   - session audio en arrière-plan.
 - [x] Interface : recherche, album (sources disponibles), artiste, mini-lecteur, écran de lecture (santé du torrent, file d'attente).
-- [ ] **Lecture de bout en bout pas encore vérifiée sur un vrai essaim.** Il faut aussi un test sur le seeder local de PopcornTorrent.
+- [x] **Lecture de bout en bout vérifiée** sur de vrais essaims (albums, singles, packs, course entre torrents).
 
 ## Phase 2 — Moteur PopcornTorrent (branche `music-multifile`, clone local `../PopcornTorrent`)
 - [x] **Changer de fichier dans un même torrent sans le relancer** : `switchToFileWithSelection:readyToPlay:failure:error:`. Les pairs, la métadonnée et les morceaux déjà téléchargés sont gardés. L'app l'utilise pour la piste suivante d'un même album.
@@ -64,7 +64,7 @@ Décisions prises :
 - [ ] Packs de discographie pour les singles et EP, avec vérification par correspondance des fichiers.
 - [x] Cible de qualité dans les réglages (Hi-Res 24 bits, sans perte CD, MP3 320) et option « sans perte uniquement ».
 - [ ] Qualité adaptée au débit mesuré (repli vers une source plus légère quand le flux ne suit pas).
-- [ ] Disponibilité affichée dans les listes (titres grisés avant lecture).
+- [x] Disponibilité affichée dans les listes : la file regarde les 3 titres suivants et grise ceux sans source.
 
 ## Phase 4 — Lecteur
 - [x] **Enchaînement sans blanc et fondu enchaîné** (`TransitionPolicy`) : le titre suivant est mis en file dans l'`AVQueuePlayer` dès que son fichier est prêt (lu depuis le disque s'il est complet). Le fondu enchaîné (réglage de 1 à 12 s) passe par un second lecteur avec une courbe à puissance égale. Reste à faire : l'élément HTTP du moteur ne signale pas sa fin, donc un repli (temps ≥ durée + 0,3 s) laisse un court blanc après une piste diffusée ; à corriger côté PopcornTorrent (fin de la réponse à porte).
@@ -90,6 +90,8 @@ Décisions prises :
 - [ ] Étiquetage (métadonnées du catalogue et pochette), export vers Fichiers / Finder.
 
 ## Phase 6 — Fonctions
+
+- Aucun appel aux domaines de Monochrome (`*.monochrome.st`, `*.monochrome.tf`) : catalogue Deezer, pas de comptes ni de synchronisation Monochrome. L'ancien client `tracks.monochrome.st` est retiré.
 - [x] **Bibliothèque locale** (onglet Bibliothèque, `UserLibrary`, Application Support/Monochrome/user-library.json) :
   - titres aimés (cœur sur l'écran de lecture, menu d'un titre), albums ajoutés (cœur sur la page d'un album), artistes suivis (bouton Suivre) ;
   - historique : 500 écoutes, une réécoute dans les 30 min remonte l'entrée au lieu d'en ajouter une ; « Écoutés récemment » en tête de la Bibliothèque ;
@@ -97,12 +99,10 @@ Décisions prises :
   - les téléchargements deviennent une page de la Bibliothèque.
 - [x] **Dossiers et épingles** : une playlist dans un dossier au plus (supprimer un dossier garde ses playlists), playlists et dossiers épinglés en tête (appui long › Épingler, Déplacer vers).
 - [x] **Import de la version web** (Bibliothèque › … › Importer depuis Monochrome web, iOS et macOS) : le JSON de Réglages › Exporter la bibliothèque. Titres aimés, albums, artistes, playlists et dossiers retrouvés dans Deezer (ISRC d'abord, sinon titre, artiste et durée à 5 s près) ; l'historique n'est pas repris (l'export perd ses dates). Ce qui existe déjà n'est pas doublé ; une playlist déjà importée n'est pas complétée par un second import.
-- [ ] Comptes Better Auth (`api.monochrome.st`) et `/api/sync`.
 - [x] **Paroles** (LRCLIB) : bouton à côté du titre sur l'écran de lecture. Sur iPhone elles prennent la place de la pochette, sur grand écran celle de la file d'attente. Synchronisées : la ligne chantée est surlignée et centrée, un toucher sur une ligne y saute. Sinon texte brut, ou « Instrumental ». Recherche exacte (titre sans « feat. » ni mention de bande originale, artiste, album, durée), puis recherche libre à 5 s près, synchronisées d'abord. Cache disque (une absence est recherchée à nouveau après une semaine).
 - [x] **Scrobbling** (Réglages › Scrobbling) : ListenBrainz (jeton) ou un serveur Maloja (même API, autre adresse), Last.fm (clé d'API et secret de l'utilisateur, puis identifiants) et Libre.fm (identifiants). « En cours d'écoute » au début du titre, écoute comptée après la moitié du titre ou 4 min réellement entendues (les sauts ne comptent pas, titres de plus de 30 s). File sur disque, envoyée par lots de 50, gardée en cas d'échec. Jetons et clés de session dans le trousseau, mot de passe jamais gardé.
 - [ ] Scrobbling : vérifier une vraie connexion Last.fm et Libre.fm (seul le refus de ListenBrainz a été essayé).
 - [x] **Accueil** (Rechercher sans requête) : écoutés récemment (un titre par chanson), nouveautés des artistes suivis (90 derniers jours, 3 par artiste, 24 artistes au plus), sélection de la rédaction Deezer, titres, albums et artistes du classement Deezer. Rafraîchi après 30 min.
 - [ ] Recommandations (Apple Music, Deezer), explore, sélection éditoriale, playlists communautaires.
-- [ ] Profils (code PIN, enfant) repris de PopcornTimeTV.
 - [x] Liens profonds : `echo://` et `monochrome://` (album, artiste, titre, recherche), liens Deezer collés dans la recherche, bouton Partager sur albums et artistes.
 - [ ] Intégrations Apple : CarPlay, widgets, App Intents, TopShelf.

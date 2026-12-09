@@ -202,7 +202,7 @@ final class SourceResolverTests: XCTestCase {
             candidate("Daft Punk - Discovery (2001) [FLAC] 88", hash: "C", seeders: 40, provider: "b"),
             candidate("Daft Punk - Discovery (2001) Mp3 320kbps", hash: "D", seeders: 5, provider: "b"),
         ])
-        let resolver = SourceResolver(providers: [a, b], catalog: CatalogClient(transport: RoutedTransport([])))
+        let resolver = SourceResolver(providers: [a, b], catalog: DeezerCatalog(transport: RoutedTransport([])))
         let ranked = await resolver.candidates(for: makeRelease("Discovery", ["Daft Punk"], year: 2001))
         XCTAssertEqual(ranked.map(\.candidate.infoHash), [String(repeating: "C", count: 40), String(repeating: "D", count: 40)])
         XCTAssertEqual(ranked.first?.candidate.seeders, 40)
@@ -232,7 +232,7 @@ final class SourceResolverTests: XCTestCase {
     /// The look-ahead and the next track's prefetch asking at once: one search.
     func testConcurrentLookupsShareOneSearch() async {
         let provider = CountingProvider([candidate("Daft Punk - Discovery (2001) [FLAC]")])
-        let resolver = SourceResolver(providers: [provider], catalog: CatalogClient(transport: RoutedTransport([])))
+        let resolver = SourceResolver(providers: [provider], catalog: DeezerCatalog(transport: RoutedTransport([])))
         let r = makeRelease("Discovery", ["Daft Punk"], year: 2001)
         async let a = resolver.candidates(for: r)
         async let b = resolver.candidates(for: r)
@@ -268,7 +268,7 @@ final class SourceResolverTests: XCTestCase {
 
     func testSlowProviderIsIgnored() async {
         let slow = StubProvider(name: "slow", results: [candidate("Daft Punk - Discovery [FLAC]")], delay: 2)
-        let resolver = SourceResolver(providers: [slow], catalog: CatalogClient(transport: RoutedTransport([])), providerDeadline: 0.2)
+        let resolver = SourceResolver(providers: [slow], catalog: DeezerCatalog(transport: RoutedTransport([])), providerDeadline: 0.2)
         let r = makeRelease("Discovery", ["Daft Punk"])
         let first = await resolver.candidates(for: r)
         XCTAssertTrue(first.isEmpty)
@@ -312,37 +312,5 @@ final class RankingRecallTests: XCTestCase {
         XCTAssertFalse(accepted("[Nemuri] Kokaku Kidotai (GHOST IN THE SHELL) Discography / Collection [FLAC]", single))
         XCTAssertTrue(accepted("Ghost - Complete Discography 320Kbps", single))
         XCTAssertTrue(accepted("[ambient, classical] (2021) Nils Frahm - Discography [FLAC]", makeRelease("Graz", ["Nils Frahm"])))
-    }
-}
-
-final class CatalogCoverageTests: XCTestCase {
-    private func client() -> CatalogClient {
-        CatalogClient(transport: RoutedTransport([
-            ("/search/releases", "search-releases-daft-punk.json"),
-            ("/search", "search-daft-punk.json"),
-            ("/artists/", "artist-daft-punk.json"),
-        ]))
-    }
-
-    func testArtistDiscographyIsCompletedFromReleaseSearch() async throws {
-        let page = try JSONDecoder().decode(Artist.self, from: Fixture.data("artist-daft-punk.json"))
-        let artist = try await client().artist(id: "153542153123926016")
-        let pageCount = page.albums.count + page.singles.count + page.compilations.count
-        let all = artist.albums + artist.singles + artist.compilations
-        XCTAssertGreaterThan(all.count, pageCount)
-        XCTAssertEqual(Set(all.map(\.id)).count, all.count, "no duplicates")
-        // The page's own releases stay first.
-        XCTAssertEqual(Array(artist.albums.prefix(page.albums.count)).map(\.id), page.albums.map(\.id))
-        // Only releases crediting the artist are added.
-        let added = all.filter { r in !(page.albums + page.singles + page.compilations).contains { $0.id == r.id } }
-        XCTAssertTrue(added.allSatisfy { $0.artists.contains { $0.id == "153542153123926016" } })
-    }
-
-    func testSearchAddsMoreReleasesWithoutDuplicates() async throws {
-        let unified = try JSONDecoder().decode(SearchResults.self, from: Fixture.data("search-daft-punk.json"))
-        let r = try await client().search("daft punk")
-        XCTAssertGreaterThan(r.releases.count, unified.releases.count)
-        XCTAssertEqual(Array(r.releases.prefix(unified.releases.count)).map(\.id), unified.releases.map(\.id))
-        XCTAssertEqual(Set(r.releases.map(\.id)).count, r.releases.count)
     }
 }
