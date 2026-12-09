@@ -9,6 +9,7 @@ struct SettingsView: View {
     @State private var uploads = UploadControl.shared
     @State private var quality = ReleaseMatching.Preferences.stored()
     @State private var audio = EqualizerStore.shared
+    @State private var address = PublicAddress.shared
     @Environment(PlayerController.self) private var player
 
     var body: some View {
@@ -166,10 +167,11 @@ struct SettingsView: View {
                         Label(PrivacyNotice.title, systemImage: "network.badge.shield.half.filled")
                     }
                     .monoRow()
+                    publicAddressRows
                 } header: {
                     sectionTitle("Confidentialité")
                 } footer: {
-                    Text("Le Relais privé iCloud ne couvre pas les connexions BitTorrent : seul un VPN masque votre adresse IP aux autres pairs.")
+                    Text("L'adresse IP publique est celle que voient les autres pairs pendant la lecture et les téléchargements : avec un VPN actif, l'opérateur affiché doit être celui du VPN, pas votre fournisseur d'accès. Le Relais privé iCloud ne couvre pas les connexions BitTorrent : seul un VPN masque votre adresse IP aux autres pairs.")
                         .foregroundStyle(Mono.mutedForeground)
                 }
                 Section {
@@ -202,6 +204,50 @@ struct SettingsView: View {
                 Text("Le titre en cours de lecture est conservé.")
             }
         }
+    }
+
+    @ViewBuilder
+    private var publicAddressRows: some View {
+        switch address.state {
+        case .idle, .loading:
+            HStack {
+                Text("Adresse IP publique")
+                Spacer()
+                ProgressView().controlSize(.small)
+            }
+            .monoRow()
+        case .failed:
+            LabeledContent("Adresse IP publique") {
+                Text("Introuvable (hors ligne ?)").foregroundStyle(Mono.mutedForeground)
+            }
+            .monoRow()
+        case .loaded(let info):
+            if let ip = info.ipv4 { addressRow("Adresse IPv4", ip) }
+            if let ip = info.ipv6 { addressRow("Adresse IPv6", ip) }
+            if let org = info.organization { addressRow("Opérateur", org) }
+            if let place = info.place { addressRow("Localisation", place) }
+        }
+        Button {
+            address.refresh()
+        } label: {
+            Label("Vérifier à nouveau", systemImage: "arrow.clockwise")
+        }
+        .disabled(address.state == .loading)
+        .monoRow()
+        .onAppear { if address.state == .idle { address.refresh() } }
+    }
+
+    private func addressRow(_ title: String, _ value: String) -> some View {
+        LabeledContent(title) {
+            Text(value)
+                .monospacedDigit()
+                .lineLimit(1)
+                .truncationMode(.middle)
+                #if !os(tvOS)
+                .textSelection(.enabled)
+                #endif
+        }
+        .monoRow()
     }
 
     private func sectionTitle(_ title: String) -> some View {

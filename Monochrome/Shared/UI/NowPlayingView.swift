@@ -161,6 +161,12 @@ struct NowPlayingBar: View {
                 .font(.caption)
                 .foregroundStyle(Mono.mutedForeground)
                 .accessibilityLabel("Téléchargé")
+        } else if player.sourceName != nil, !player.isTorrent {
+            Image(systemName: "globe")
+                .font(.caption)
+                .foregroundStyle(Mono.mutedForeground)
+                .help(player.sourceName ?? "")
+                .accessibilityLabel(player.sourceName ?? "")
         } else if player.sourceName != nil {
             let s = player.streamStatus
             Label("\(s.peers)", systemImage: "antenna.radiowaves.left.and.right")
@@ -492,14 +498,16 @@ struct NowPlayingView: View {
         } else if let source = player.sourceName {
             let s = player.streamStatus
             HStack(spacing: 10 * Metrics.scale) {
-                Image(systemName: "antenna.radiowaves.left.and.right")
+                Image(systemName: player.isTorrent ? "antenna.radiowaves.left.and.right" : "globe")
                     .foregroundStyle(Mono.foreground)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(source)
                         .foregroundStyle(Mono.foreground)
                         .lineLimit(1)
                         .truncationMode(.middle)
-                    Text("\(s.seeds) seeds · \(s.peers) pairs · \(Format.speed(s.downloadSpeed)) · \(Int(s.totalProgress * 100)) %")
+                    Text(player.isTorrent
+                         ? "\(s.seeds) seeds · \(s.peers) pairs · \(Format.speed(s.downloadSpeed)) · \(Int(s.totalProgress * 100)) %"
+                         : "Source directe, sans pairs")
                         .foregroundStyle(Mono.mutedForeground)
                         .monospacedDigit()
                 }

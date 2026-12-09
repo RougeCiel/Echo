@@ -64,7 +64,12 @@ final class PlayerController {
     }
     private(set) var duration: TimeInterval = 0
     /// The torrent the current track streams from.
-    private(set) var sourceName: String?
+    private(set) var sourceName: String? {
+        didSet { isTorrent = false }
+    }
+    /// The current source is a torrent (seeds and peers mean something); false
+    /// for downloads and direct HTTP sources.
+    private(set) var isTorrent = false
     private(set) var streamStatus = TorrentStreamSession.Status()
     /// Tracks no torrent could provide in this session.
     private(set) var unavailable: Set<String> = []
@@ -591,6 +596,7 @@ final class PlayerController {
             next += batch.count
             phase = .connecting(peers: 0)
             sourceName = batch[0].name
+            isTorrent = true
             do {
                 var links: [(magnet: String, infoHash: String)] = []
                 for c in batch { links.append((await StreamCache.startLink(for: c), c.infoHash)) }
@@ -604,6 +610,7 @@ final class PlayerController {
                 try Task.checkCancellation()
                 let candidate = batch[result.winner]
                 sourceName = candidate.name
+                isTorrent = true
                 chosenTorrent[release.id] = candidate
                 currentSource = (release, candidate)
                 PlayedSourcesStore.shared.record(trackId: track.id, release: release, listed: listed, candidate: candidate)
@@ -1118,6 +1125,7 @@ final class PlayerController {
             return
         }
         sourceName = torrent.candidate.name
+        isTorrent = true
         chosenTorrent[torrent.release.id] = torrent.candidate
         PlayedSourcesStore.shared.record(trackId: upcoming.track.id, release: torrent.release,
                                          listed: torrent.listed,
