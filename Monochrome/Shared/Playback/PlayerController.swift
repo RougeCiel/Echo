@@ -490,8 +490,8 @@ final class PlayerController {
             return
         } catch {
             guard index == i else { return }
-            // No torrent plays it: the artist's Bandcamp page, if it streams it.
-            if await playFromBandcamp(track, at: i) { return }
+            // No torrent plays it: the artist's Bandcamp or SoundCloud, if it streams it.
+            if await playFromDirectSource(track, at: i) { return }
             guard index == i, !Task.isCancelled else { return }
             unavailable.insert(track.id)
             phase = .failed(error.localizedDescription)
@@ -600,12 +600,13 @@ final class PlayerController {
 
     /// Plays `track` from Bandcamp (direct HTTP, MP3 128); false when Bandcamp has
     /// no stream of it.
-    private func playFromBandcamp(_ track: Track, at i: Int) async -> Bool {
+    private func playFromDirectSource(_ track: Track, at i: Int) async -> Bool {
         guard let release = try? await resolver.release(for: track), !Task.isCancelled, index == i else { return false }
         let listed = release.tracks.first { $0.id == track.id } ?? track
-        guard let url = await BandcampSource.shared.stream(for: listed, in: release), !Task.isCancelled, index == i else { return false }
+        guard let hit = await DirectSources.stream(for: listed, in: release), !Task.isCancelled, index == i else { return false }
+        let url = hit.url
         session.cancel(deleteData: false)
-        sourceName = Self.bandcampSourceName
+        sourceName = hit.source
         currentSource = nil
         streamStatus = .init()
         startPlayback(url, track: track)
@@ -693,7 +694,7 @@ final class PlayerController {
                 guard !found else { continue }
                 // Without a torrent, a Bandcamp stream still plays it.
                 if let release = try? await self.resolver.release(for: track),
-                   await BandcampSource.shared.stream(for: release.tracks.first { $0.id == track.id } ?? track, in: release) != nil {
+                   await DirectSources.stream(for: release.tracks.first { $0.id == track.id } ?? track, in: release) != nil {
                     continue
                 }
                 guard !Task.isCancelled else { return }

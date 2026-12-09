@@ -44,6 +44,27 @@ struct SourcesView: View {
                 Text("Ajoute vos propres indexeurs, y compris des trackers privés, via un serveur Jackett ou Prowlarr. Collez l'adresse Torznab du serveur et sa clé d'API. La clé reste dans le trousseau de cet appareil.")
                     .foregroundStyle(Mono.mutedForeground)
             }
+            Section {
+                TextField("Client ID", text: $settings.soundCloudClientId)
+                    #if os(iOS)
+                    .textInputAutocapitalization(.never)
+                    #endif
+                    .autocorrectionDisabled()
+                    .monoRow()
+                SecureField("Client Secret", text: $settings.soundCloudSecret)
+                    .monoRow()
+                Button("Tester") { settings.runSoundCloudTest() }
+                    .disabled(settings.soundCloudClientId.isEmpty || settings.soundCloudSecret.isEmpty || settings.soundCloudTest == .running)
+                    .monoRow()
+                if let test = settings.soundCloudTest {
+                    testRow(test).monoRow()
+                }
+            } header: {
+                Text("SoundCloud").font(MonoFont.eyebrow).textCase(.uppercase).foregroundStyle(Mono.mutedForeground)
+            } footer: {
+                Text("Pour les titres sans torrent ni page Bandcamp (électro, sorties indépendantes) : l'app cherche le titre chez l'artiste sur SoundCloud et lit son flux complet (MP3 128 kbit/s), jamais un extrait. Créez une app sur soundcloud.com/you/apps et collez ici son Client ID et son Client Secret ; ils restent dans le trousseau de cet appareil.")
+                    .foregroundStyle(Mono.mutedForeground)
+            }
         }
         .formStyle(.grouped)
         #if !os(tvOS)
@@ -54,6 +75,8 @@ struct SourcesView: View {
         .onChange(of: settings.torznabEnabled) { settings.apply() }
         .onChange(of: settings.torznabURL) { settings.apply() }
         .onChange(of: settings.torznabKey) { settings.apply() }
+        .onChange(of: settings.soundCloudClientId) { settings.apply() }
+        .onChange(of: settings.soundCloudSecret) { settings.apply() }
     }
 
     @ViewBuilder

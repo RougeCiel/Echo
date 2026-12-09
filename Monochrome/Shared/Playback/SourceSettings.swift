@@ -18,6 +18,10 @@ final class SourceSettings {
     var torznabKey: String = SecretStore.get("sources.torznabKey") ?? ""
     var torznabEnabled: Bool = UserDefaults.standard.bool(forKey: "sources.torznabEnabled")
     private(set) var test: TestResult?
+    /// The user's SoundCloud app (soundcloud.com/you/apps), both in the Keychain.
+    var soundCloudClientId: String = SecretStore.get("sources.soundCloudClientId") ?? ""
+    var soundCloudSecret: String = SecretStore.get("sources.soundCloudSecret") ?? ""
+    private(set) var soundCloudTest: TestResult?
 
     /// The provider as configured; nil when off or incomplete.
     var provider: TorznabProvider? {
@@ -32,8 +36,24 @@ final class SourceSettings {
         UserDefaults.standard.set(torznabURL, forKey: "sources.torznabURL")
         UserDefaults.standard.set(torznabEnabled, forKey: "sources.torznabEnabled")
         SecretStore.set(torznabKey, for: "sources.torznabKey")
+        SecretStore.set(soundCloudClientId, for: "sources.soundCloudClientId")
+        SecretStore.set(soundCloudSecret, for: "sources.soundCloudSecret")
+        let credentials = SoundCloudSource.Credentials(clientId: soundCloudClientId, clientSecret: soundCloudSecret)
+        Task { await SoundCloudSource.shared.configure(credentials) }
         let list: [MusicTorrentProvider] = provider.map { [$0] } ?? []
         Task { await SourceResolver.shared.setExtraProviders(list) }
+    }
+
+    /// A token and one search, to check the SoundCloud credentials.
+    func runSoundCloudTest() {
+        apply()
+        soundCloudTest = .running
+        Task {
+            switch await SoundCloudSource.shared.test() {
+            case .success(let n): soundCloudTest = .ok(n)
+            case .failure(let error): soundCloudTest = .failed(error.localizedDescription)
+            }
+        }
     }
 
     /// One search through the endpoint, to check the address and the key.

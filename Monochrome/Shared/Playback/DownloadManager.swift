@@ -352,17 +352,20 @@ final class DownloadManager {
 
     static let bandcampSourceName = "Bandcamp · MP3 128 kbit/s"
 
-    /// `tracks` of `release` from Bandcamp (MP3 128), one file each in the
-    /// release's `bandcamp-<id>` folder. nil when Bandcamp streams none of them.
+    /// `tracks` of `release` from Bandcamp or SoundCloud (MP3 128), one file each
+    /// in the release's `bandcamp-<id>` folder. nil when neither streams any.
     private func downloadFromBandcamp(_ release: Release, tracks: [Track], job id: String) async throws -> OfflineRelease? {
         guard !tracks.isEmpty else { return nil }
-        update(id) { $0.state = .searching; $0.torrentName = Self.bandcampSourceName; $0.progress = 0; $0.speed = 0 }
+        update(id) { $0.state = .searching; $0.torrentName = "Bandcamp, SoundCloud"; $0.progress = 0; $0.speed = 0 }
         let folder = OfflineFileNames.bandcampFolder(releaseId: release.id)
         var kept: [OfflineTrack] = []
         var bytes: Int64 = 0
+        var usedSources: [String] = []
         for (n, track) in tracks.enumerated() {
             try Task.checkCancellation()
-            guard let url = await BandcampSource.shared.stream(for: track, in: release) else { continue }
+            guard let hit = await DirectSources.stream(for: track, in: release) else { continue }
+            let url = hit.url
+            if !usedSources.contains(hit.source) { usedSources.append(hit.source) }
             update(id) { $0.state = .downloading; $0.progress = Double(n) / Double(tracks.count) }
             guard let (temp, response) = try? await URLSession.shared.download(from: url),
                   (response as? HTTPURLResponse)?.statusCode == 200 else { continue }
@@ -382,7 +385,7 @@ final class DownloadManager {
         }
         guard !kept.isEmpty else { return nil }
         update(id) { $0.progress = 1 }
-        return OfflineRelease(release: release, infoHash: folder, torrentName: Self.bandcampSourceName, tracks: kept,
+        return OfflineRelease(release: release, infoHash: folder, torrentName: usedSources.joined(separator: " + "), tracks: kept,
                               bytes: bytes, isPartial: kept.count < release.tracks.count)
     }
 

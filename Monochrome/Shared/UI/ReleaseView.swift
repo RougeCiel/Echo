@@ -12,8 +12,9 @@ struct ReleaseView: View {
     @State private var release: Release?
     @State private var error: String?
     @State private var sources: [ReleaseMatching.Ranked]?
-    /// Without a torrent: how many tracks Bandcamp streams (nil: not looked yet).
-    @State private var bandcampTracks: Int?
+    /// Without a torrent: how many tracks Bandcamp or SoundCloud stream, and
+    /// which of them (nil: not looked yet).
+    @State private var direct: (count: Int, sources: [String])?
     #if os(iOS)
     @Environment(\.horizontalSizeClass) private var sizeClass
     private var compact: Bool { sizeClass == .compact }
@@ -174,15 +175,16 @@ struct ReleaseView: View {
                     Label("\(sources.count) source\(sources.count > 1 ? "s" : "") · \(p.format.rawValue.uppercased())\(p.bitDepth.map { " \($0) bits" } ?? "") · \(best.candidate.seeders) seeders",
                           systemImage: "antenna.radiowaves.left.and.right")
                         .foregroundStyle(Mono.mutedForeground)
-                } else if let bandcampTracks, bandcampTracks > 0, let release {
-                    let all = bandcampTracks >= release.tracks.count
-                    Label("Bandcamp · MP3 128 kbit/s" + (all ? "" : " · \(bandcampTracks) titre\(bandcampTracks > 1 ? "s" : "") sur \(release.tracks.count)"),
+                } else if let direct, direct.count > 0, let release {
+                    let all = direct.count >= release.tracks.count
+                    let names = direct.sources.count == 1 ? direct.sources[0] : direct.sources.map { $0.components(separatedBy: " · ")[0] }.joined(separator: " et ") + " · MP3 128 kbit/s"
+                    Label(names + (all ? "" : " · \(direct.count) titre\(direct.count > 1 ? "s" : "") sur \(release.tracks.count)"),
                           systemImage: "dot.radiowaves.left.and.right")
                         .foregroundStyle(Mono.mutedForeground)
-                } else if bandcampTracks == nil {
+                } else if direct == nil {
                     HStack(spacing: 6) {
                         ProgressView().controlSize(.small)
-                        Text("Recherche sur Bandcamp…")
+                        Text("Recherche sur Bandcamp et SoundCloud…")
                     }
                     .foregroundStyle(Mono.mutedForeground)
                 } else {
@@ -221,7 +223,7 @@ struct ReleaseView: View {
             release = r
             let found = await SourceResolver.shared.candidates(for: r)
             sources = found
-            if found.isEmpty { bandcampTracks = await BandcampSource.shared.streamableCount(in: r) }
+            if found.isEmpty { direct = await DirectSources.streamable(in: r) }
         } catch {
             self.error = error.localizedDescription
         }

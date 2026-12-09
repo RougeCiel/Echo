@@ -41,6 +41,8 @@ public actor BandcampSource {
     private var releasePages: [String: URL] = [:]
     static let pageLifetime: TimeInterval = 6 * 3600
 
+    public static let sourceName = "Bandcamp · MP3 128 kbit/s"
+
     public init(transport: HTTPTransport = URLSessionTransport(),
                 searchURL: URL = URL(string: "https://bandcamp.com/api/bcsearch_public_api/1/autocomplete_elastic")!) {
         self.transport = transport
