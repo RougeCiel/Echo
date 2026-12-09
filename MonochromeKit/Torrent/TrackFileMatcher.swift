@@ -13,14 +13,18 @@ public struct TrackFileMatcher: Sendable {
         public let trackNumber: Int?
         public let discNumber: Int?
         public let duration: TimeInterval
-        public init(title: String, trackNumber: Int?, discNumber: Int?, duration: TimeInterval) {
+        /// The release's title: in a discography pack, its folder holds the track.
+        public let release: String?
+        public init(title: String, trackNumber: Int?, discNumber: Int?, duration: TimeInterval, release: String? = nil) {
             self.title = title
             self.trackNumber = trackNumber
             self.discNumber = discNumber
             self.duration = duration
+            self.release = release
         }
-        public init(_ track: Track) {
-            self.init(title: track.title, trackNumber: track.trackNumber, discNumber: track.discNumber, duration: track.duration)
+        public init(_ track: Track, release: String? = nil) {
+            self.init(title: track.title, trackNumber: track.trackNumber, discNumber: track.discNumber,
+                      duration: track.duration, release: release)
         }
     }
 
@@ -146,6 +150,20 @@ public struct TrackFileMatcher: Sendable {
         title = Self.collapsingAcronyms(title)
         let titleWords = TextNormalizer.words(title)
         let wantedDisc = wanted.discNumber ?? 1
+        let normalizedTitle = TextNormalizer.normalize(wanted.title)
+        // Versions the track is not ("Song (Live)" for "Song").
+        let otherVersions = Self.versionWords.filter { !TextNormalizer.words(normalizedTitle).contains($0) }
+        // The release's folder, when the torrent has several (a discography pack).
+        let releaseWords = wanted.release.map {
+            TextNormalizer.words(TextNormalizer.normalize(TextNormalizer.strippingEditionNoise($0)))
+        } ?? []
+        let folders = Set(files.map { ($0.path as NSString).deletingLastPathComponent })
+        func inReleaseFolder(_ path: String) -> Bool {
+            guard folders.count > 1, !releaseWords.isEmpty else { return false }
+            let folder = TextNormalizer.normalize((path as NSString).deletingLastPathComponent)
+            let tokens = Set(folder.split(separator: " ").map(String.init))
+            return releaseWords.allSatisfy { $0.count < 4 ? tokens.contains($0) : folder.contains($0) }
+        }
 
         var best: (index: Int, score: Double)?
         for f in files {
@@ -161,6 +179,8 @@ public struct TrackFileMatcher: Sendable {
                 let found = titleWords.filter(has).count
                 score += 60 * Double(found) / Double(titleWords.count)
             }
+            if otherVersions.contains(where: { fileTokens.contains($0) }) { score -= 100 }
+            if inReleaseFolder(f.path) { score += 30 }
             // Track number (and disc when the release has several).
             if let n = wanted.trackNumber, let fn = f.number, n == fn {
                 if discCount > 1 {
@@ -176,6 +196,9 @@ public struct TrackFileMatcher: Sendable {
         guard let best, best.score >= 60 else { return nil }
         return best.index
     }
+
+    /// Words naming another version of a song.
+    static let versionWords: Set<String> = ["live", "remix", "instrumental", "acoustic", "demo", "karaoke", "rehearsal", "unplugged"]
 
     /// Runs of three or more one-letter words joined ("d a n c e" → "dance").
     static func collapsingAcronyms(_ normalized: String) -> String {

@@ -496,7 +496,7 @@ final class PlayerController {
     /// Plays `track` from one of `release`'s torrents (`listed`: the track as the release
     /// lists it); throws when none of them plays it.
     private func play(_ track: Track, at i: Int, from release: Release, listed: Track) async throws {
-        let wanted = TrackFileMatcher.Wanted(listed)
+        let wanted = TrackFileMatcher.Wanted(listed, release: release.title)
         let matcher = TrackFileMatcher(wanted: wanted, discCount: release.discCount ?? 1)
         var lastError: Error = SourceError.noTorrent(release.title)
         // The release's torrent, on disk or playing: tried alone before the providers are asked.
@@ -649,7 +649,7 @@ final class PlayerController {
                     return
                 }
                 guard !Task.isCancelled, self.index == i else { return }
-                let wanted = TrackFileMatcher.Wanted(listed)
+                let wanted = TrackFileMatcher.Wanted(listed, release: nextRelease.title)
                 let matcher = TrackFileMatcher(wanted: wanted, discCount: nextRelease.discCount ?? 1)
                 self.upcoming = Upcoming(index: n, track: next, torrent: (nextRelease, candidate, matcher, listed))
                 let link = await StreamCache.startLink(for: candidate)

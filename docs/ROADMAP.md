@@ -62,7 +62,7 @@ Décisions prises :
 - [x] **Discographie complète** (page artiste › Tout afficher, dès 7 sorties dans une étagère) : filtre Albums / Singles et EP / Compilations, tri plus récentes, plus anciennes (par année, sans date en dernier) ou par titre (par lettre, accents ignorés, chiffres sous « # »), tri mémorisé.
 - [x] Interface : pagination de la recherche (défilement infini des titres, albums et artistes, page suivante de Deezer).
 - [x] File d'attente résolue à l'avance : pendant la lecture, les 3 pistes suivantes (après la préparation de la suivante) ont leur sortie et leurs torrents cherchés et mis en cache ; celles sans aucune source sont grisées avant leur tour. Recherches simultanées d'une même sortie fusionnées. À vérifier sur un vrai essaim.
-- [ ] Packs de discographie pour les singles et EP, avec vérification par correspondance des fichiers.
+- [x] Packs de discographie pour les singles et EP (recherche « artiste discography », nom du pack vérifié) avec vérification des fichiers : dans un pack, le fichier du dossier de la sortie l'emporte, une autre version (live, remix, instrumental, acoustique, démo) n'est pas prise, et un pack sans le titre est écarté. Un téléchargement ne prend que les fichiers trouvés.
 - [x] Cible de qualité dans les réglages (Hi-Res 24 bits, sans perte CD, MP3 320) et option « sans perte uniquement ».
 - [ ] Qualité adaptée au débit mesuré (repli vers une source plus légère quand le flux ne suit pas).
 - [x] Disponibilité affichée dans les listes : la file regarde les 3 titres suivants et grise ceux sans source.

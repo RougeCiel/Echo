@@ -209,3 +209,28 @@ final class OtherRecordingTests: XCTestCase {
         XCTAssertFalse(SourceResolver.otherRecording(expected: 60, actual: 75), "within 20 s")
     }
 }
+
+final class PackFileMatchTests: XCTestCase {
+    private let pack = [
+        "Artist - Discography/2015 - First Album/01 - Intro.flac",
+        "Artist - Discography/2015 - First Album/02 - Night Drive.flac",
+        "Artist - Discography/2018 - Second Album/01 - Intro.flac",
+        "Artist - Discography/2018 - Second Album/05 - Night Drive (Live).flac",
+        "Artist - Discography/Singles/2019 - Night Drive/01 - Night Drive.flac",
+    ]
+    private func index(_ title: String, number: Int?, release: String) -> Int? {
+        TrackFileMatcher(wanted: .init(title: title, trackNumber: number, discNumber: 1, duration: 200, release: release))
+            .fileIndex(fileNames: pack, fileSizes: pack.map { _ in 1 })
+    }
+
+    func testTheReleaseFolderWinsInAPack() {
+        XCTAssertEqual(index("Intro", number: 1, release: "Second Album"), 2)
+        XCTAssertEqual(index("Intro", number: 1, release: "First Album"), 0)
+        XCTAssertEqual(index("Night Drive", number: 1, release: "Night Drive"), 4)
+    }
+
+    func testAnotherVersionIsNotTaken() {
+        XCTAssertNotEqual(index("Night Drive", number: 5, release: "Second Album (Deluxe)"), 3, "not the live take")
+        XCTAssertEqual(index("Night Drive (Live)", number: 5, release: "Second Album"), 3)
+    }
+}
