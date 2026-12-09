@@ -12,6 +12,8 @@ import UIKit
 @MainActor
 @Observable
 final class PlayerController {
+    /// The app's one player (CarPlay and App Intents reach it here).
+    static let shared = PlayerController()
     enum Phase: Equatable {
         case idle
         case findingSources

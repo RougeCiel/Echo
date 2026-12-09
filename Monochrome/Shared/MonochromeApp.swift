@@ -15,7 +15,7 @@ struct MonochromeApp: App {
         #endif
         DownloadManager.shared.resume()
         ScrobbleCenter.shared.flush()
-        _player = State(initialValue: PlayerController())
+        _player = State(initialValue: PlayerController.shared)
     }
 
     var body: some Scene {
