@@ -7,6 +7,12 @@ struct DownloadsView: View {
     @Environment(PlayerController.self) private var player
     @State private var downloads = DownloadManager.shared
     @State private var confirmRemoveAll = false
+    #if !os(tvOS)
+    @State private var exportFolder: ExportFolder?
+    @State private var showExporter = false
+    @State private var exporting: String?
+    @State private var exportError: String?
+    #endif
 
     var body: some View {
             List {
@@ -29,6 +35,10 @@ struct DownloadsView: View {
                             .buttonStyle(.plain)
                             .contextMenu {
                                 Button { player.playShuffled(offline.playableTracks) } label: { Label("Aléatoire", systemImage: "shuffle") }
+                                #if !os(tvOS)
+                                Button { export(offline) } label: { Label("Exporter…", systemImage: "square.and.arrow.up") }
+                                    .disabled(exporting != nil)
+                                #endif
                                 Button(role: .destructive) { downloads.remove(offline.id) } label: { Label("Supprimer", systemImage: "trash") }
                             }
                             #if !os(tvOS)
@@ -41,6 +51,12 @@ struct DownloadsView: View {
                 } header: {
                     header("Sur l'appareil")
                 } footer: {
+                    #if !os(tvOS)
+                    if let exporting {
+                        HStack(spacing: 6) { ProgressView().controlSize(.small); Text("Préparation de « \(exporting) »…") }
+                            .foregroundStyle(Mono.mutedForeground)
+                    }
+                    #endif
                     if !downloads.library.releases.isEmpty {
                         Text("\(downloads.library.releases.count) album\(downloads.library.releases.count > 1 ? "s" : "") · \(ByteCountFormatter.string(fromByteCount: downloads.library.totalBytes, countStyle: .file))")
                             .foregroundStyle(Mono.mutedForeground)
@@ -63,7 +79,41 @@ struct DownloadsView: View {
             } message: {
                 Text("Les albums ne seront plus disponibles sans réseau.")
             }
+            #if !os(tvOS)
+            .fileExporter(isPresented: $showExporter, document: exportFolder, contentType: .folder,
+                          defaultFilename: exportFolder?.url.lastPathComponent) { result in
+                if case .failure(let error) = result { exportError = error.localizedDescription }
+                finishExport()
+            }
+            .alert("Export impossible", isPresented: Binding(get: { exportError != nil }, set: { if !$0 { exportError = nil } })) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text(exportError ?? "")
+            }
+            #endif
     }
+
+    #if !os(tvOS)
+    /// Tags copies of the release's files, then asks where to put the folder.
+    private func export(_ offline: OfflineRelease) {
+        exporting = offline.release.title
+        Task {
+            do {
+                let url = try await DownloadExporter.prepare(offline)
+                exportFolder = ExportFolder(url: url)
+                showExporter = true
+            } catch {
+                exportError = error.localizedDescription
+            }
+            exporting = nil
+        }
+    }
+
+    private func finishExport() {
+        if let url = exportFolder?.url { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+        exportFolder = nil
+    }
+    #endif
 
     private func header(_ text: String) -> some View {
         Text(text).font(MonoFont.eyebrow).textCase(.uppercase).foregroundStyle(Mono.mutedForeground)

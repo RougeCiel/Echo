@@ -1,3 +1,4 @@
+import AVFoundation
 import XCTest
 @testable import MonochromeKit
 
@@ -304,5 +305,73 @@ final class SoundCloudMatchTests: XCTestCase {
     func testParsesABareArray() throws {
         let data = Data(#"[{"id":7,"title":"T","duration":1000,"user":{"username":"U"}}]"#.utf8)
         XCTAssertEqual(try SoundCloudSource.parseTracks(data).map(\.id), [7])
+    }
+}
+
+final class AudioTagWriterTests: XCTestCase {
+    private let release = Release(id: "r", title: "Discovery", artists: [ArtistRef(id: "1", name: "Daft Punk")],
+                                  releaseDate: Date(timeIntervalSince1970: 978_307_200), label: "Virgin", trackCount: 14, discCount: 1)
+    private var tags: AudioTagWriter.Tags {
+        AudioTagWriter.Tags(track: Track(id: "t", title: "Digital Love", artists: [ArtistRef(id: "1", name: "Daft Punk")],
+                                         isrc: "GBDUW0000059", trackNumber: 3, discNumber: 1), release: release)
+    }
+    /// A 1×1 PNG.
+    private let cover = Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==")!
+
+    private func metadata(of data: Data, ext: String) async throws -> (title: String?, artist: String?, album: String?, art: Data?, duration: Double) {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + "." + ext)
+        try data.write(to: url)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let asset = AVURLAsset(url: url)
+        let items = try await asset.load(.commonMetadata)
+        func value(_ key: AVMetadataKey) async -> String? {
+            guard let item = AVMetadataItem.metadataItems(from: items, withKey: key, keySpace: .common).first else { return nil }
+            return try? await item.load(.stringValue)
+        }
+        let artItem = AVMetadataItem.metadataItems(from: items, withKey: AVMetadataKey.commonKeyArtwork, keySpace: .common).first
+        let art = try? await artItem?.load(.dataValue)
+        return (await value(.commonKeyTitle), await value(.commonKeyArtist), await value(.commonKeyAlbumName), art,
+                try await asset.load(.duration).seconds)
+    }
+
+    func testFlacGetsTagsAndCoverAndStillPlays() async throws {
+        let source = try Fixture.data("tone.flac")
+        let out = AudioTagWriter.tagged(source, tags: tags, cover: cover)
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".flac")
+        try out.write(to: url)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let asset = AVURLAsset(url: url)
+        var fields: [String: String] = [:]
+        for item in try await asset.load(.metadata) {
+            guard let id = item.identifier?.rawValue, let key = id.split(separator: "/").last else { continue }
+            fields[String(key)] = try? await item.load(.stringValue)
+        }
+        XCTAssertEqual(fields["TITLE"], "Digital Love")
+        XCTAssertEqual(fields["ARTIST"], "Daft Punk")
+        XCTAssertEqual(fields["ALBUM"], "Discovery")
+        XCTAssertEqual(fields["TRACKNUMBER"], "3")
+        XCTAssertEqual(fields["DATE"], "2001")
+        XCTAssertEqual(fields["DESCRIPTION"], "keep me", "unknown comments kept")
+        let duration = try await asset.load(.duration).seconds
+        XCTAssertEqual(duration, 1, accuracy: 0.1)
+        XCTAssertNotNil(out.range(of: Data("image/png".utf8)), "a PICTURE block")
+        XCTAssertNotNil(out.range(of: cover))
+        XCTAssertNil(out.range(of: Data("Old Title".utf8)))
+    }
+
+    func testMp3GetsAnID3TagInPlaceOfTheOld() async throws {
+        let source = try Fixture.data("tone.mp3")
+        let out = AudioTagWriter.tagged(source, tags: tags, cover: cover)
+        let m = try await metadata(of: out, ext: "mp3")
+        XCTAssertEqual(m.title, "Digital Love")
+        XCTAssertEqual(m.album, "Discovery")
+        XCTAssertEqual(m.art, cover)
+        XCTAssertEqual(m.duration, 1, accuracy: 0.2)
+        XCTAssertFalse(String(decoding: out.prefix(4096), as: UTF8.self).contains("Old Title"))
+    }
+
+    func testOtherFormatsAreLeftAlone() {
+        let data = Data("RIFF....WAVE".utf8)
+        XCTAssertEqual(AudioTagWriter.tagged(data, tags: tags, cover: cover), data)
     }
 }
