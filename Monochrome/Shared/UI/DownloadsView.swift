@@ -205,3 +205,50 @@ struct DownloadButton: View {
         }
     }
 }
+
+/// A playlist's (or the liked tracks') button: downloads the tracks not yet
+/// kept, each from its album's torrent (only its file); shows how many are
+/// kept, cancels while some are queued.
+struct TracksDownloadButton: View {
+    let tracks: [Track]
+    /// Icon only (a phone), except the count once some are kept or queued.
+    var iconOnly = false
+    @State private var downloads = DownloadManager.shared
+    @State private var confirmCancel = false
+
+    var body: some View {
+        let status = downloads.status(of: tracks)
+        let complete = !tracks.isEmpty && status.kept == tracks.count
+        Button {
+            if status.pending > 0 { confirmCancel = true } else if !complete { downloads.download(tracks: tracks) }
+        } label: {
+            Group {
+                if status.pending > 0 {
+                    Label("\(status.kept)/\(tracks.count)", systemImage: "stop.circle").monospacedDigit()
+                } else if complete {
+                    Label("Téléchargée", systemImage: "checkmark.circle.fill")
+                } else if status.failed {
+                    Label("Réessayer", systemImage: "exclamationmark.arrow.circlepath")
+                } else {
+                    Label(status.kept > 0 ? "\(status.kept)/\(tracks.count)" : "Télécharger", systemImage: "arrow.down.circle")
+                        .monospacedDigit()
+                }
+            }
+            .labelStyle(CompactLabelStyle(iconOnly: iconOnly && status.pending == 0 && status.kept == 0))
+        }
+        .monoSecondaryButtonStyle()
+        .disabled(tracks.isEmpty || complete)
+        .accessibilityLabel(accessibility(status, complete: complete))
+        .confirmationDialog("Arrêter le téléchargement ?", isPresented: $confirmCancel, titleVisibility: .visible) {
+            Button("Arrêter", role: .destructive) { downloads.cancel(tracks: tracks) }
+        } message: {
+            Text("Les titres déjà téléchargés restent sur l'appareil.")
+        }
+    }
+
+    private func accessibility(_ status: (kept: Int, pending: Int, failed: Bool), complete: Bool) -> String {
+        if complete { return "Tous les titres sont téléchargés" }
+        if status.pending > 0 { return "\(status.kept) titres sur \(tracks.count) téléchargés, arrêter" }
+        return status.kept > 0 ? "\(status.kept) titres sur \(tracks.count) téléchargés, télécharger les autres" : "Télécharger"
+    }
+}

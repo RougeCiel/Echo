@@ -370,6 +370,12 @@ struct PlaylistCover: View {
 struct PlaylistView: View {
     @Environment(PlayerController.self) private var player
     @Environment(\.dismiss) private var dismiss
+    #if os(iOS)
+    @Environment(\.horizontalSizeClass) private var sizeClass
+    private var compact: Bool { sizeClass == .compact }
+    #else
+    private let compact = false
+    #endif
     @State private var store = LibraryStore.shared
     @State private var naming: PlaylistNaming?
     @State private var confirmDelete = false
@@ -443,12 +449,16 @@ struct PlaylistView: View {
                 .font(MonoFont.secondary)
                 .foregroundStyle(Mono.mutedForeground)
             HStack(spacing: 10 * Metrics.scale) {
-                Button { player.play(playlist.tracks) } label: { Label("Lire", systemImage: "play.fill") }
+                Button { player.play(playlist.tracks) } label: { Label("Lire", systemImage: "play.fill").labelStyle(.titleAndIcon).lineLimit(1).fixedSize() }
                     .buttonStyle(MonoPrimaryButtonStyle())
                     .disabled(playlist.tracks.isEmpty)
-                Button { player.playShuffled(playlist.tracks) } label: { Label("Aléatoire", systemImage: "shuffle") }
-                    .monoSecondaryButtonStyle()
-                    .disabled(playlist.tracks.count < 2)
+                Button { player.playShuffled(playlist.tracks) } label: {
+                    Label("Aléatoire", systemImage: "shuffle").labelStyle(CompactLabelStyle(iconOnly: compact))
+                }
+                .monoSecondaryButtonStyle()
+                .disabled(playlist.tracks.count < 2)
+                .accessibilityLabel("Aléatoire")
+                TracksDownloadButton(tracks: playlist.tracks, iconOnly: compact)
                 Menu {
                     Button { naming = .rename(playlist) } label: { Label("Renommer", systemImage: "pencil") }
                     Button(role: .destructive) { confirmDelete = true } label: { Label("Supprimer", systemImage: "trash") }
@@ -627,10 +637,11 @@ private struct LikedTracksView: View {
     @State private var store = LibraryStore.shared
 
     var body: some View {
-        TrackListPage(title: "Titres aimés", tracks: store.library.likedTracks.map(\.item)) {
+        let tracks = store.library.likedTracks.map(\.item)
+        TrackListPage(title: "Titres aimés", tracks: tracks, empty: {
             MonoMessage(symbol: "heart", title: "Aucun titre aimé",
                         message: "Touche le cœur sur l'écran de lecture, ou touche longuement un titre.")
-        }
+        }, trailing: AnyView(TracksDownloadButton(tracks: tracks)))
     }
 }
 

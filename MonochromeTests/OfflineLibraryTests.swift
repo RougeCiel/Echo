@@ -24,6 +24,52 @@ final class OfflineLibraryTests: XCTestCase {
         XCTAssertTrue(plan.missing.isEmpty)
     }
 
+    /// A playlist's track: only its file.
+    func testPartialPlanFetchesOnlyTheWantedTracks() {
+        let names = ["Discovery/01 - One More Time.flac", "Discovery/02 - Aerodynamic.flac", "Discovery/03 - Digital Love.flac"]
+        let plan = DownloadPlan(release: release, fileNames: names, fileSizes: [30, 20, 25], only: ["t3"])
+        XCTAssertEqual(plan.entries.map(\.trackId), ["t3"])
+        XCTAssertEqual(plan.fileIndices, [2])
+        XCTAssertEqual(plan.totalBytes, 25)
+        XCTAssertEqual(plan.firstFile, 2)
+        XCTAssertTrue(plan.missing.isEmpty)
+    }
+
+    func testMergingAddsTracksAndTracksWholeness() {
+        let a = String(repeating: "A", count: 40), b = String(repeating: "B", count: 40)
+        let first = OfflineRelease(release: release, infoHash: a, torrentName: "x", addedAt: Date(timeIntervalSince1970: 1),
+                                   tracks: [OfflineTrack(track: track(3, "Digital Love"), path: "\(a)/03.flac")], bytes: 25, isPartial: true)
+        let second = OfflineRelease(release: release, infoHash: b, torrentName: "y",
+                                    tracks: [OfflineTrack(track: track(1, "One More Time"), path: "\(b)/01.flac")], bytes: 30, isPartial: true)
+        let merged = first.merging(second)
+        XCTAssertEqual(Set(merged.tracks.map(\.track.id)), ["t1", "t3"])
+        XCTAssertEqual(merged.playableTracks.map(\.id), ["t1", "t3"]) // album order
+        XCTAssertTrue(merged.isPartial)
+        XCTAssertEqual(merged.bytes, 55)
+        XCTAssertEqual(merged.folders, [a, b])
+        XCTAssertEqual(merged.addedAt, Date(timeIntervalSince1970: 1))
+
+        // Then the whole album from the first torrent: complete, its size.
+        let whole = OfflineRelease(release: release, infoHash: a, torrentName: "x",
+                                   tracks: (1...3).map { OfflineTrack(track: track($0, "T\($0)"), path: "\(a)/0\($0).flac") }, bytes: 75)
+        let full = merged.merging(whole)
+        XCTAssertEqual(merged.orphans(mergingIn: whole), ["\(b)/01.flac"])
+        XCTAssertFalse(full.isPartial)
+        XCTAssertEqual(full.tracks.count, 3)
+        XCTAssertEqual(full.bytes, 75)
+    }
+
+    /// Libraries saved before playlist downloads still load, as whole albums.
+    func testOldLibraryDecodesAsComplete() throws {
+        let offline = OfflineRelease(release: release, infoHash: "h", torrentName: "x", addedAt: Date(timeIntervalSince1970: 5),
+                                     tracks: [], bytes: 1)
+        var json = try JSONSerialization.jsonObject(with: JSONEncoder().encode(offline)) as! [String: Any]
+        json.removeValue(forKey: "isPartial")
+        let decoded = try JSONDecoder().decode(OfflineRelease.self, from: JSONSerialization.data(withJSONObject: json))
+        XCTAssertFalse(decoded.isPartial)
+        XCTAssertEqual(decoded.bytes, 1)
+    }
+
     func testPlanReportsTracksTheTorrentLacks() {
         let names = ["Discovery/01 - One More Time.flac", "Discovery/03 - Digital Love.flac"]
         let plan = DownloadPlan(release: release, fileNames: names, fileSizes: [30, 25])

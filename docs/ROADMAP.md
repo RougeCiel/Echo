@@ -81,7 +81,7 @@ Décisions prises :
   - un torrent fini avant que les autres fichiers soient demandés est relancé sur un fichier manquant (le moteur ne reprend pas un torrent fini mis en pause : voir plus bas).
 - [ ] Moteur : `prefetchFileAtIndex:` sur un torrent fini (mis en pause par `finishTorrent:`) ne télécharge rien, même après `resume()` (la priorité du fichier ne prend pas). Touche aussi la lecture : piste en cache complète, puis préchargement de la suivante. Contourné pour les téléchargements : l'app demande les autres fichiers à chaque seconde dès que le flux a choisi son fichier (avant que celui-ci ne se termine), et repart sans données de reprise (`resumeData.fastresume`, part file) : reprise, le moteur remet à « ne pas télécharger » les fichiers demandés avant, ce qui déplace leurs données dans le part file et échoue (`partfile_read`, `file_open`) sur un fichier pas encore écrit.
 - [ ] Téléchargements en arrière-plan sur iOS (ils s'arrêtent quand l'app est suspendue).
-- [ ] Playlists et discographies.
+- [x] **Playlists et discographies** : bouton Télécharger sur une playlist et sur les titres aimés (de chaque album, seul le fichier du titre est récupéré ; compteur « 2/5 », arrêt) ; « Tout télécharger » sur la discographie (sorties affichées par le filtre, un album à la fois). Les titres pris un par un s'ajoutent à l'album déjà présent ; l'album entier téléchargé ensuite remplace les fichiers venus d'un autre torrent. La sortie du titre est celle du catalogue (pas d'autre sortie du même morceau comme à la lecture).
 - [ ] Étiquetage (métadonnées du catalogue et pochette), export vers Fichiers / Finder.
 
 ## Phase 6 — Fonctions

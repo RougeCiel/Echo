@@ -7,6 +7,8 @@ struct DiscographyView: View {
     let artist: Artist
     @State var filter: Discography.Filter
     @AppStorage("discography.sort") private var sortRaw = Discography.Sort.newest.rawValue
+    @State private var downloads = DownloadManager.shared
+    @State private var confirmDownload = false
 
     private var sort: Discography.Sort { Discography.Sort(rawValue: sortRaw) ?? .newest }
     private var releases: [Release] { artist.albums + artist.singles + artist.compilations }
@@ -14,6 +16,16 @@ struct DiscographyView: View {
     init(artist: Artist, filter: Discography.Filter = .all) {
         self.artist = artist
         _filter = State(initialValue: filter)
+    }
+
+    /// The releases shown that are neither kept nor queued, in the order shown.
+    private var notDownloaded: [Release] {
+        Discography.sections(releases, filter: filter, sort: sort).flatMap(\.releases)
+            .filter { downloads.status(of: $0.id) == .none }
+    }
+
+    private func downloadQuestion(_ count: Int) -> String {
+        count == 1 ? "Télécharger 1 sortie ?" : "Télécharger \(count) sorties ?"
     }
 
     var body: some View {
@@ -73,6 +85,18 @@ struct DiscographyView: View {
                 }
                 .buttonStyle(MonoPillButtonStyle(selected: false))
                 .accessibilityLabel("Trier : \(sort.rawValue)")
+                let missing = notDownloaded
+                if !missing.isEmpty {
+                    Button { confirmDownload = true } label: {
+                        Label("Tout télécharger", systemImage: "arrow.down.circle")
+                    }
+                    .buttonStyle(MonoPillButtonStyle(selected: false))
+                    .confirmationDialog(downloadQuestion(missing.count), isPresented: $confirmDownload, titleVisibility: .visible) {
+                        Button("Télécharger") { for r in missing { downloads.download(r) } }
+                    } message: {
+                        Text("Un album à la fois, dans l'ordre affiché. Chaque album prend de la place sur l'appareil.")
+                    }
+                }
             }
             .padding(.horizontal, Metrics.pagePadding)
             .padding(.vertical, 8 * Metrics.scale)

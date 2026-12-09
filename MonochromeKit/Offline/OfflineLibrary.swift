@@ -31,16 +31,59 @@ public struct OfflineRelease: Codable, Hashable, Sendable, Identifiable {
     public var tracks: [OfflineTrack]
     /// On disk, every file counted once.
     public var bytes: Int64
+    /// Only some of its tracks were asked for (a playlist's): the album
+    /// itself still offers to download.
+    public var isPartial: Bool
 
     public var id: String { release.id }
 
-    public init(release: Release, infoHash: String, torrentName: String, addedAt: Date = Date(), tracks: [OfflineTrack], bytes: Int64) {
+    public init(release: Release, infoHash: String, torrentName: String, addedAt: Date = Date(), tracks: [OfflineTrack], bytes: Int64,
+                isPartial: Bool = false) {
         self.release = release
         self.infoHash = infoHash
         self.torrentName = torrentName
         self.addedAt = addedAt
         self.tracks = tracks
         self.bytes = bytes
+        self.isPartial = isPartial
+    }
+
+    enum CodingKeys: String, CodingKey { case release, infoHash, torrentName, addedAt, tracks, bytes, isPartial }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        release = try c.decode(Release.self, forKey: .release)
+        infoHash = try c.decode(String.self, forKey: .infoHash)
+        torrentName = try c.decode(String.self, forKey: .torrentName)
+        addedAt = try c.decode(Date.self, forKey: .addedAt)
+        tracks = try c.decode([OfflineTrack].self, forKey: .tracks)
+        bytes = try c.decode(Int64.self, forKey: .bytes)
+        isPartial = try c.decodeIfPresent(Bool.self, forKey: .isPartial) ?? false
+    }
+
+    /// This release with the tracks of a later download of it added (theirs
+    /// replace the same tracks here).
+    public func merging(_ newer: OfflineRelease) -> OfflineRelease {
+        let replaced = Set(newer.tracks.map(\.track.id))
+        var merged = newer
+        merged.tracks = tracks.filter { !replaced.contains($0.track.id) } + newer.tracks
+        merged.isPartial = isPartial && newer.isPartial
+        // The whole album replaces every track (the files it replaced are
+        // deleted, see `orphans`).
+        merged.bytes = newer.isPartial ? bytes + newer.bytes : newer.bytes
+        merged.addedAt = addedAt
+        return merged
+    }
+
+    /// Files of this release no longer used once `newer` is merged in.
+    public func orphans(mergingIn newer: OfflineRelease) -> Set<String> {
+        Set(tracks.map(\.path)).subtracting(merging(newer).tracks.map(\.path))
+    }
+
+    /// The torrent folders its files are in (several when its tracks came
+    /// from different downloads).
+    public var folders: Set<String> {
+        Set(tracks.compactMap { $0.path.split(separator: "/").first.map(String.init) })
     }
 
     /// The release's tracks that are kept, in its order.
@@ -76,6 +119,11 @@ public struct OfflineLibrary: Codable, Equatable, Sendable {
     public mutating func remove(id: String) -> OfflineRelease? {
         guard let i = releases.firstIndex(where: { $0.id == id }) else { return nil }
         return releases.remove(at: i)
+    }
+
+    /// Whether a release uses this file (hard links share paths across releases).
+    public func usesFile(_ path: String) -> Bool {
+        releases.contains { $0.tracks.contains { $0.path == path } }
     }
 
     /// Whether another release still uses the files under `path`'s torrent folder.
@@ -124,11 +172,12 @@ public struct DownloadPlan: Equatable, Sendable {
     public let missing: [String]
     public let totalBytes: Int64
 
-    public init(release: Release, fileNames: [String], fileSizes: [Int64]) {
+    /// `only`: the tracks wanted (a playlist's), else every one.
+    public init(release: Release, fileNames: [String], fileSizes: [Int64], only: Set<String>? = nil) {
         var entries: [Entry] = []
         var missing: [String] = []
         var files: [Int] = []
-        for track in release.tracks {
+        for track in release.tracks where only?.contains(track.id) ?? true {
             let matcher = TrackFileMatcher(wanted: .init(track), discCount: release.discCount ?? 1)
             guard let location = matcher.locate(fileNames: fileNames, fileSizes: fileSizes) else {
                 missing.append(track.id)

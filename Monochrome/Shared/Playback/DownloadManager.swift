@@ -45,6 +45,8 @@ final class DownloadManager {
         }
 
         let release: Release
+        /// The tracks wanted (a playlist's), else the whole release.
+        var only: Set<String>? = nil
         var state: State = .queued
         /// 0…1, by bytes.
         var progress: Double = 0
@@ -70,15 +72,22 @@ final class DownloadManager {
     private(set) var jobs: [Job] = [] {
         didSet {
             // Saved when the queue changes, not at every progress tick.
-            func pending(_ list: [Job]) -> [Release] {
-                list.filter { if case .failed = $0.state { return false } else { return true } }.map(\.release)
+            func pending(_ list: [Job]) -> [SavedJob] {
+                list.filter { if case .failed = $0.state { return false } else { return true } }
+                    .map { SavedJob(release: $0.release, only: $0.only) }
             }
             let now = pending(jobs)
-            guard now.map(\.id) != pending(oldValue).map(\.id) else { return }
+            guard now != pending(oldValue) else { return }
             if let data = try? JSONEncoder().encode(now) { UserDefaults.standard.set(data, forKey: Self.queueKey) }
         }
     }
     private static let queueKey = "downloads.queue"
+
+    /// A queued job as saved between launches.
+    private struct SavedJob: Codable, Equatable {
+        let release: Release
+        let only: Set<String>?
+    }
 
     @ObservationIgnored private var active: ActiveDownload?
     @ObservationIgnored private var runTask: Task<Void, Never>?
@@ -90,8 +99,13 @@ final class DownloadManager {
         self.catalog = catalog
         library = OfflineLibrary.load(from: Self.libraryURL)
         // The queue of the last launch goes on (a torrent resumes from its data on disk).
-        let saved = UserDefaults.standard.data(forKey: Self.queueKey).flatMap { try? JSONDecoder().decode([Release].self, from: $0) } ?? []
-        jobs = saved.filter { library.release(id: $0.id) == nil }.map { Job(release: $0) }
+        let data = UserDefaults.standard.data(forKey: Self.queueKey)
+        let saved = data.flatMap { try? JSONDecoder().decode([SavedJob].self, from: $0) }
+            // Saved before playlist downloads: whole releases.
+            ?? data.flatMap { try? JSONDecoder().decode([Release].self, from: $0) }?.map { SavedJob(release: $0, only: nil) }
+            ?? []
+        let lib = library
+        jobs = saved.filter { lib.release(id: $0.release.id)?.isPartial ?? true }.map { Job(release: $0.release, only: $0.only) }
     }
 
     /// At launch: starts the saved queue.
@@ -99,9 +113,24 @@ final class DownloadManager {
 
     // MARK: Queries
 
+    /// A release's download, as its album page shows it: some of its tracks
+    /// kept for a playlist do not count as downloaded.
     func status(of releaseId: String) -> Status {
         if let job = jobs.first(where: { $0.id == releaseId }) { return .pending(job.state, job.progress) }
-        return library.release(id: releaseId) != nil ? .done : .none
+        if let kept = library.release(id: releaseId), !kept.isPartial { return .done }
+        return .none
+    }
+
+    /// A list of tracks' downloads (a playlist): how many are kept, how many
+    /// are queued or downloading, and whether one of their downloads failed.
+    func status(of tracks: [Track]) -> (kept: Int, pending: Int, failed: Bool) {
+        var kept = 0, pending = 0, failed = false
+        for track in tracks {
+            if isDownloaded(track.id) { kept += 1; continue }
+            guard let job = jobs.first(where: { $0.id == track.releaseId }), job.only?.contains(track.id) ?? true else { continue }
+            if case .failed = job.state { failed = true } else { pending += 1 }
+        }
+        return (kept, pending, failed)
     }
 
     /// A downloaded track's file and its range in it (a disc image).
@@ -119,12 +148,51 @@ final class DownloadManager {
 
     // MARK: Actions
 
-    /// Queues a release (its track list fetched when missing).
-    func download(_ release: Release) {
-        guard status(of: release.id) == .none || isFailed(release.id) else { return }
-        jobs.removeAll { $0.id == release.id }
-        jobs.append(Job(release: release))
+    /// Queues a release (its track list fetched when missing), or only some
+    /// of its tracks (`only`, a playlist's). Tracks asked for again join the
+    /// release's queued download.
+    func download(_ release: Release, only: Set<String>? = nil) {
+        let kept = Set(library.release(id: release.id)?.tracks.map(\.track.id) ?? [])
+        if let only, only.subtracting(kept).isEmpty { return }
+        if only == nil, status(of: release.id) == .done { return }
+        let wanted = only.map { $0.subtracting(kept) }
+        if let i = jobs.firstIndex(where: { $0.id == release.id }) {
+            let failed: Bool
+            if case .failed = jobs[i].state { failed = true } else { failed = false }
+            // A running download keeps the files it was started with.
+            if active?.releaseId == release.id && !failed { return }
+            jobs[i].only = jobs[i].only.flatMap { current in wanted.map { current.union($0) } }
+            if failed { jobs[i].state = .queued; jobs[i].progress = 0 }
+        } else {
+            jobs.append(Job(release: release, only: wanted))
+        }
         pump()
+    }
+
+    /// Queues the tracks not yet kept (a playlist, the liked tracks): from
+    /// each one's release, only its file.
+    func download(tracks: [Track]) {
+        var order: [String] = []
+        var byRelease: [String: [Track]] = [:]
+        for track in tracks where !isDownloaded(track.id) {
+            guard let id = track.releaseId else { continue }
+            if byRelease[id] == nil { order.append(id) }
+            byRelease[id, default: []].append(track)
+        }
+        for id in order {
+            let list = byRelease[id] ?? []
+            guard let first = list.first else { continue }
+            // Its track list is fetched when the job starts.
+            let stub = Release(id: id, title: first.releaseTitle ?? first.title, artists: first.artists, artworkURL: first.artworkURL)
+            download(stub, only: Set(list.map(\.id)))
+        }
+    }
+
+    /// Cancels the queued downloads of these tracks' releases that were
+    /// started for tracks only.
+    func cancel(tracks: [Track]) {
+        let ids = Set(tracks.compactMap(\.releaseId))
+        for job in jobs where ids.contains(job.id) && job.only != nil { cancel(job.id) }
     }
 
     func cancel(_ releaseId: String) {
@@ -144,26 +212,24 @@ final class DownloadManager {
     func remove(_ releaseId: String) {
         guard let removed = library.remove(id: releaseId) else { return }
         save()
-        let folder = removed.infoHash
-        let shared = library.isFolderShared(folder, except: releaseId)
-        let paths = removed.tracks.map(\.path)
+        // Per torrent folder: its files only when another release uses it too.
+        let folders = removed.folders.map { folder in
+            (folder, library.isFolderShared(folder, except: releaseId), removed.tracks.map(\.path).filter { $0.hasPrefix(folder + "/") })
+        }
         DispatchQueue.global(qos: .utility).async {
             let fm = FileManager.default
-            if shared {
-                for path in paths { try? fm.removeItem(at: Self.directory.appendingPathComponent(path)) }
-            } else {
-                try? fm.removeItem(at: Self.directory.appendingPathComponent(folder))
+            for (folder, shared, paths) in folders {
+                if shared {
+                    for path in paths { try? fm.removeItem(at: Self.directory.appendingPathComponent(path)) }
+                } else {
+                    try? fm.removeItem(at: Self.directory.appendingPathComponent(folder))
+                }
             }
         }
     }
 
     func removeAll() {
         for release in library.releases { remove(release.id) }
-    }
-
-    private func isFailed(_ id: String) -> Bool {
-        if case .failed? = jobs.first(where: { $0.id == id })?.state { return true }
-        return false
     }
 
     // MARK: Running
@@ -186,7 +252,9 @@ final class DownloadManager {
     }
 
     private func run(_ id: String) async {
-        guard var release = jobs.first(where: { $0.id == id })?.release else { return }
+        guard let job = jobs.first(where: { $0.id == id }) else { return }
+        var release = job.release
+        let only = job.only
         update(id) { $0.state = .searching }
         do {
             if release.tracks.isEmpty { release = try await catalog.release(id: release.id) }
@@ -201,7 +269,7 @@ final class DownloadManager {
                     try await Task.sleep(nanoseconds: 5_000_000_000)
                 }
                 update(id) { $0.state = .connecting(peers: 0); $0.torrentName = candidate.name; $0.progress = 0 }
-                let download = ActiveDownload(release: release, candidate: candidate) { [weak self] state, progress, speed in
+                let download = ActiveDownload(release: release, only: only, candidate: candidate) { [weak self] state, progress, speed in
                     self?.update(id) { $0.state = state; $0.progress = progress; $0.speed = speed }
                 }
                 active = download
@@ -214,7 +282,15 @@ final class DownloadManager {
                     }
                     active = nil
                     StreamCache.shared.downloading = []
-                    library.upsert(offline)
+                    let previous = library.release(id: release.id)
+                    library.upsert(previous?.merging(offline) ?? offline)
+                    // Tracks the new download replaced: their old files go.
+                    let orphans = (previous?.orphans(mergingIn: offline) ?? []).filter { !library.usesFile($0) }
+                    if !orphans.isEmpty {
+                        DispatchQueue.global(qos: .utility).async {
+                            for path in orphans { try? FileManager.default.removeItem(at: Self.directory.appendingPathComponent(path)) }
+                        }
+                    }
                     save()
                     jobs.removeAll { $0.id == id }
                     log.info("Downloaded \(release.title, privacy: .public): \(offline.tracks.count) tracks")
@@ -266,6 +342,7 @@ private final class ActiveDownload {
     }
 
     let release: Release
+    let only: Set<String>?
     let candidate: TorrentCandidate
     var releaseId: String { release.id }
     var infoHash: String { candidate.infoHash }
@@ -289,8 +366,9 @@ private final class ActiveDownload {
     /// Streamed file complete and nothing new for this long: the torrent finished early.
     static let finishedTimeout: TimeInterval = 20
 
-    init(release: Release, candidate: TorrentCandidate, report: @escaping (DownloadManager.Job.State, Double, Int) -> Void) {
+    init(release: Release, only: Set<String>?, candidate: TorrentCandidate, report: @escaping (DownloadManager.Job.State, Double, Int) -> Void) {
         self.release = release
+        self.only = only
         self.candidate = candidate
         self.report = report
     }
@@ -308,6 +386,7 @@ private final class ActiveDownload {
         streamer.directoryName = StreamCache.folderName(for: infoHash)
         Self.forgetResumeState(in: StreamCache.directory.appendingPathComponent(StreamCache.folderName(for: infoHash)))
         let release = self.release
+        let only = self.only
         let sizes = self.sizes
         let current = streamer
         streamer.startStreaming(
@@ -333,7 +412,7 @@ private final class ActiveDownload {
                 let list = fileSizes.map { $0.int64Value }
                 sizes.withLock { $0 = list }
                 if let index, index < fileNames.count { return Int32(index) }
-                let plan = DownloadPlan(release: release, fileNames: fileNames, fileSizes: list)
+                let plan = DownloadPlan(release: release, fileNames: fileNames, fileSizes: list, only: only)
                 return plan.firstFile.map { Int32($0) } ?? PTTorrentStreamerNoFileIndex
             })
         timer?.invalidate()
@@ -360,7 +439,7 @@ private final class ActiveDownload {
         let names = streamer.torrentFileNames
         let fileSizes = sizes.withLock { $0 }
         if plan == nil {
-            let made = DownloadPlan(release: release, fileNames: names, fileSizes: fileSizes)
+            let made = DownloadPlan(release: release, fileNames: names, fileSizes: fileSizes, only: only)
             guard !made.entries.isEmpty else { return fail(.notInTorrent) }
             plan = made
         }
@@ -463,7 +542,7 @@ private final class ActiveDownload {
         report(.downloading, 1, 0)
         streamer.cancelStreamingAndDeleteData(false)
         finish(.success(OfflineRelease(release: release, infoHash: infoHash, torrentName: candidate.name,
-                                       tracks: tracks, bytes: plan.totalBytes)))
+                                       tracks: tracks, bytes: plan.totalBytes, isPartial: only != nil)))
     }
 
     private func fail(_ failure: Failure) {
