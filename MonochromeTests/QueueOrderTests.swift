@@ -268,3 +268,13 @@ final class QualityFallbackTests: XCTestCase {
         XCTAssertEqual(QualityFallback.bitrate(of: flac, release: release) ?? 0, 110_000, accuracy: 1)
     }
 }
+
+final class OggPlaybackTests: XCTestCase {
+    func testOggOpusFilesArePlayableWhereAVFoundationPlaysThem() throws {
+        try XCTSkipUnless(TrackFileMatcher.oggPlayable, "this system's AVFoundation does not play Ogg")
+        let files = ["Artist - Album [OPUS]/01 - First.opus", "Artist - Album [OPUS]/02 - Second.opus"]
+        let m = TrackFileMatcher(wanted: .init(title: "Second", trackNumber: 2, discNumber: 1, duration: 200))
+        XCTAssertEqual(m.fileIndex(fileNames: files, fileSizes: [1, 1]), 1)
+        XCTAssertTrue(ReleaseNameParser.parse("Artist - Album (2020) [Opus 160]").format.isNativelyPlayable)
+    }
+}

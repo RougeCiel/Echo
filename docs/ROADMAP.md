@@ -76,7 +76,7 @@ Décisions prises :
 - [x] AutoEQ : correction par casque (8 850 mesures, index gardé une semaine), appliquée avant l'égaliseur.
 - [x] **Aléatoire et répétition** (`QueueOrder`) : la file est mélangée autour du titre en cours et reprend son ordre quand on désactive l'aléatoire. Répétition de la file ou du titre, préparée sans blanc. **Minuteur de sommeil** (5 à 90 min ou fin du titre). La vitesse de lecture a été retirée. Commandes de répétition et d'aléatoire sur l'écran verrouillé.
 - [x] Radio d'artiste ou de titre et lecture automatique en fin de file (radio Deezer, titres populaires d'abord).
-- [ ] VLCKit (optionnel) pour l'Ogg/Opus.
+- [x] Ogg Opus et Vorbis sans VLCKit : AVFoundation les lit sur les systèmes récents, en HTTP aussi (vérifié sur macOS 26). Les fichiers `.ogg`, `.opus`, `.oga` et les torrents Opus/Ogg sont pris quand le système les lit (test à l'exécution), écartés sinon.
 
 ## Phase 5 — Hors ligne
 - [x] **Albums téléchargés** (onglet Bibliothèque, bouton sur la page d'un album) :

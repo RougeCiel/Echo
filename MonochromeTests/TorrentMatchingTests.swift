@@ -160,7 +160,7 @@ final class TrackFileMatcherTests: XCTestCase {
     }
 
     func testIgnoresUnplayableFormats() {
-        let ogg = ["Album/01 - One More Time.ogg"]
+        let ogg = ["Album/01 - One More Time.ape"]
         XCTAssertNil(index("One More Time", 1, in: ogg))
     }
 

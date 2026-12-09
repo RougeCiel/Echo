@@ -1,10 +1,16 @@
+import AVFoundation
 import Foundation
 
 /// Finds the file of a track inside an album torrent. Pure and `Sendable`: it
 /// runs inside PopcornTorrent's selection block, on libtorrent's alerts thread.
 public struct TrackFileMatcher: Sendable {
     /// Extensions AVPlayer streams from the local HTTP server.
-    public static let playableExtensions: Set<String> = ["flac", "mp3", "m4a", "aac", "wav", "aif", "aiff", "caf", "alac"]
+    public static let playableExtensions = Set(["flac", "mp3", "m4a", "aac", "wav", "aif", "aiff", "caf", "alac"])
+        .union(oggPlayable ? ["ogg", "opus", "oga"] : [])
+    /// Whether this system's AVFoundation plays Ogg Opus and Vorbis (recent
+    /// Apple systems do, over HTTP too): then no other player is needed.
+    public static let oggPlayable = AVURLAsset.isPlayableExtendedMIMEType("audio/ogg; codecs=opus")
+        && AVURLAsset.isPlayableExtendedMIMEType("audio/ogg; codecs=vorbis")
     public static let audioExtensions: Set<String> = playableExtensions.union(["ogg", "opus", "ape", "wv", "dsf", "dff", "wma"])
 
     /// What the matcher needs of a track (a value copy, safe off the main thread).

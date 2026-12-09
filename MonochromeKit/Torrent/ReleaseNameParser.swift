@@ -9,7 +9,8 @@ public struct ParsedReleaseName: Hashable, Sendable {
         public var isNativelyPlayable: Bool {
             switch self {
             case .flac, .alac, .mp3, .aac, .wav, .unknown: return true
-            case .opus, .ogg, .ape, .wavpack, .dsd: return false
+            case .opus, .ogg: return TrackFileMatcher.oggPlayable
+            case .ape, .wavpack, .dsd: return false
             }
         }
 
