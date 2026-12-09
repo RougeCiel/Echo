@@ -101,3 +101,28 @@ final class PlayedSourcesTests: XCTestCase {
         XCTAssertEqual(s.entries.map(\.trackId), ["t2"])
     }
 }
+
+final class InternetArchiveProviderTests: XCTestCase {
+    func testParsesItemsWithTorrent() throws {
+        let json = """
+        {"response":{"docs":[
+          {"identifier":"discovery_202507","title":"Discovery (CD Rip)","creator":"Daft Punk","btih":"b23129ae7db496c944f70d20e3e35381bce91efc","item_size":118444400},
+          {"identifier":"no-torrent","title":"Random Access Memories","creator":"Daft Punk","item_size":5},
+          {"identifier":"gd1977","title":"Grateful Dead Live at Barton Hall on 1977-05-08","creator":["Grateful Dead","Taper"],"btih":"52c3099c2b6ffa703d72c6f89e113e7c659c94c7"}
+        ]}}
+        """
+        let found = try InternetArchiveProvider.parse(Data(json.utf8))
+        XCTAssertEqual(found.count, 2)
+        XCTAssertEqual(found[0].name, "Daft Punk - Discovery (CD Rip)")
+        XCTAssertEqual(found[0].infoHash, "B23129AE7DB496C944F70D20E3E35381BCE91EFC")
+        XCTAssertEqual(found[0].torrentURL?.absoluteString, "https://archive.org/download/discovery_202507/discovery_202507_archive.torrent")
+        XCTAssertTrue(found[0].magnet.contains("&ws=https://archive.org/download/"))
+        XCTAssertTrue(found[0].magnet.contains("bt1.archive.org"))
+        XCTAssertEqual(found[1].name, "Grateful Dead Live at Barton Hall on 1977-05-08")
+    }
+
+    func testQueryMatchesEveryWordInTitleOrCreator() {
+        XCTAssertEqual(InternetArchiveProvider.query("Daft Punk"),
+                       "(title:Daft OR creator:Daft) AND (title:Punk OR creator:Punk) AND mediatype:audio")
+    }
+}

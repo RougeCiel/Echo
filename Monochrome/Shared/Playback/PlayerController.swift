@@ -520,7 +520,10 @@ final class PlayerController {
             phase = .connecting(peers: 0)
             sourceName = batch[0].name
             do {
-                let result = try await session.race(batch.map { ($0.magnet, $0.infoHash) }, matcher: matcher) { [weak self] status in
+                var links: [(magnet: String, infoHash: String)] = []
+                for c in batch { links.append((await StreamCache.startLink(for: c), c.infoHash)) }
+                try Task.checkCancellation()
+                let result = try await session.race(links, matcher: matcher) { [weak self] status in
                     self?.streamStatus = status
                     guard let self, self.phase.isLoading else { return }
                     self.phase = status.hasMetadata ? .buffering(Double(status.bufferingProgress)) : .connecting(peers: status.peers)
@@ -618,7 +621,9 @@ final class PlayerController {
                 let wanted = TrackFileMatcher.Wanted(listed)
                 let matcher = TrackFileMatcher(wanted: wanted, discCount: nextRelease.discCount ?? 1)
                 self.upcoming = Upcoming(index: n, track: next, torrent: (nextRelease, candidate, matcher, listed))
-                self.session.prepare(magnet: candidate.magnet, infoHash: candidate.infoHash, matcher: matcher)
+                let link = await StreamCache.startLink(for: candidate)
+                guard !Task.isCancelled, self.index == i else { return }
+                self.session.prepare(magnet: link, infoHash: candidate.infoHash, matcher: matcher)
             } catch {
                 // Nothing prepared: the track starts from scratch when it comes up.
             }

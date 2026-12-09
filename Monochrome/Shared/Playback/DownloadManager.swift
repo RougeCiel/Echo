@@ -390,7 +390,7 @@ private final class ActiveDownload {
         let sizes = self.sizes
         let current = streamer
         streamer.startStreaming(
-            fromMultiTorrentFileOrMagnetLink: candidate.magnet,
+            fromMultiTorrentFileOrMagnetLink: StreamCache.localTorrentFileOrMagnet(for: candidate),
             progress: { _ in },
             readyToPlay: { _, _ in },
             failure: { [weak self] error in

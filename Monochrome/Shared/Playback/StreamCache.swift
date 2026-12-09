@@ -61,6 +61,34 @@ final class StreamCache {
             .appendingPathComponent("resumeData.fastresume").path)
     }
 
+    /// Caches/Monochrome/Torrents: `.torrent` files fetched from providers that serve them.
+    nonisolated static let torrentFilesDirectory: URL = {
+        let dir = directory.deletingLastPathComponent().appendingPathComponent("Torrents", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir
+    }()
+
+    /// What to start a candidate's stream from: its `.torrent` file when the
+    /// provider serves one and the torrent is not on disk yet (metadata at once,
+    /// web seeds), else its magnet (the resume data then holds the metadata).
+    /// The candidate's `.torrent` file if fetched before, else its magnet.
+    nonisolated static func localTorrentFileOrMagnet(for candidate: TorrentCandidate) -> String {
+        let local = torrentFilesDirectory.appendingPathComponent(folderName(for: candidate.infoHash) + ".torrent")
+        return FileManager.default.fileExists(atPath: local.path) ? local.path : candidate.magnet
+    }
+
+    nonisolated static func startLink(for candidate: TorrentCandidate) async -> String {
+        guard let remote = candidate.torrentURL, !isCached(candidate.infoHash) else { return candidate.magnet }
+        let local = torrentFilesDirectory.appendingPathComponent(folderName(for: candidate.infoHash) + ".torrent")
+        if FileManager.default.fileExists(atPath: local.path) { return local.path }
+        var request = URLRequest(url: remote)
+        request.timeoutInterval = 10
+        guard let (data, response) = try? await URLSession.shared.data(for: request),
+              (response as? HTTPURLResponse)?.statusCode == 200, data.first == UInt8(ascii: "d"),
+              (try? data.write(to: local, options: .atomic)) != nil else { return candidate.magnet }
+        return local.path
+    }
+
     /// The folder name of a torrent's data.
     nonisolated static func folderName(for infoHash: String) -> String { infoHash.uppercased() }
 

@@ -32,7 +32,7 @@ public actor SourceResolver {
     public let providerDeadline: TimeInterval
 
     /// Every built-in provider, searched concurrently.
-    public static let defaultProviders: [MusicTorrentProvider] = [ApibayProvider(), KnabenProvider(), TorrentsCSVProvider(), BitsearchProvider()]
+    public static let defaultProviders: [MusicTorrentProvider] = [ApibayProvider(), KnabenProvider(), TorrentsCSVProvider(), BitsearchProvider(), InternetArchiveProvider()]
 
     public init(providers: [MusicTorrentProvider] = SourceResolver.defaultProviders,
                 catalog: any MusicCatalog = Catalog.shared,

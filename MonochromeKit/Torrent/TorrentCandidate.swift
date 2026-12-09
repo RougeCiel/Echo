@@ -11,9 +11,14 @@ public struct TorrentCandidate: Codable, Hashable, Sendable, Identifiable {
     public let leechers: Int
     public let fileCount: Int?
     public let provider: String
+    /// The `.torrent` file, when the provider serves one (Internet Archive): its
+    /// metadata at once, and its web seeds (HTTP), without waiting for peers.
+    public let torrentURL: URL?
+    /// Trackers and web seeds of the provider, appended to the magnet (`&tr=…&ws=…`).
+    public let magnetExtras: String?
 
     public init(name: String, infoHash: String, size: Int64, seeders: Int, leechers: Int,
-                fileCount: Int? = nil, provider: String) {
+                fileCount: Int? = nil, provider: String, torrentURL: URL? = nil, magnetExtras: String? = nil) {
         self.name = name
         self.infoHash = infoHash.uppercased()
         self.size = size
@@ -21,12 +26,14 @@ public struct TorrentCandidate: Codable, Hashable, Sendable, Identifiable {
         self.leechers = leechers
         self.fileCount = fileCount
         self.provider = provider
+        self.torrentURL = torrentURL
+        self.magnetExtras = magnetExtras
     }
 
     public var parsed: ParsedReleaseName { ReleaseNameParser.parse(name) }
 
     /// A magnet with the public trackers PopcornTorrent also appends.
-    public var magnet: String { MagnetLink.make(infoHash: infoHash, name: name) }
+    public var magnet: String { MagnetLink.make(infoHash: infoHash, name: name) + (magnetExtras ?? "") }
 }
 
 public enum MagnetLink {
