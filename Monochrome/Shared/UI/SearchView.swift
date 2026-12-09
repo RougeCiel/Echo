@@ -50,6 +50,8 @@ struct SearchView: View {
         .task(id: query) { await search() }
         .navigationDestination(for: Release.self) { ReleaseView(releaseId: $0.id, preview: $0) }
         .navigationDestination(for: ArtistLink.self) { ArtistView(artistId: $0.id) }
+        .navigationDestination(for: Genre.self) { GenreView(genre: $0) }
+        .navigationDestination(for: CatalogPlaylist.self) { CatalogPlaylistView(playlist: $0) }
         .alert("Lien introuvable", isPresented: Binding(get: { model.linkError != nil }, set: { if !$0 { model.linkError = nil } })) {
             Button("OK", role: .cancel) {}
         } message: {

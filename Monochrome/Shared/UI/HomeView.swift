@@ -28,6 +28,10 @@ struct HomeView: View {
                 NavigationLink(value: release) { ReleaseCard(release: release) }
                     .buttonStyle(MonoCardButtonStyle())
             }
+            Shelf(title: "Artistes à découvrir", items: model.recommended) { artist in
+                NavigationLink(value: ArtistLink(id: artist.id)) { ArtistCard(name: artist.name, avatarURL: artist.avatarURL) }
+                    .buttonStyle(MonoCardButtonStyle())
+            }
             if let feed = model.feed {
                 Shelf(title: "Sélection de la rédaction", items: feed.selection) { release in
                     NavigationLink(value: release) { ReleaseCard(release: release) }
@@ -40,6 +44,14 @@ struct HomeView: View {
                 }
                 Shelf(title: "Artistes populaires", items: feed.topArtists) { artist in
                     NavigationLink(value: ArtistLink(id: artist.id)) { ArtistCard(name: artist.name, avatarURL: artist.avatarURL) }
+                        .buttonStyle(MonoCardButtonStyle())
+                }
+                Shelf(title: "Playlists du moment", items: feed.playlists) { playlist in
+                    NavigationLink(value: playlist) { PlaylistCard(playlist: playlist) }
+                        .buttonStyle(MonoCardButtonStyle())
+                }
+                Shelf(title: "Explorer par genre", items: model.genres) { genre in
+                    NavigationLink(value: genre) { GenreCard(genre: genre) }
                         .buttonStyle(MonoCardButtonStyle())
                 }
             } else if let error = model.error {
@@ -55,6 +67,9 @@ struct HomeView: View {
             }
         }
         .task { await model.load() }
+        .task(id: Recommender.seeds(store.library).map(\.id)) {
+            await model.loadRecommendations(store.library)
+        }
         .task(id: store.library.followedArtists.map(\.item.id)) {
             await model.loadFollowedReleases(store.library.followedArtists.map(\.item))
         }
@@ -123,6 +138,9 @@ final class HomeModel {
     private(set) var feed: HomeFeed?
     private(set) var error: String?
     private(set) var followedReleases: [Release] = []
+    private(set) var recommended: [ArtistSummary] = []
+    private(set) var genres: [Genre] = []
+    private var recommendedKey: [String] = []
 
     private var loadedAt: Date?
     private var followedKey: [String] = []
@@ -140,11 +158,29 @@ final class HomeModel {
         do {
             let f = try await Catalog.shared.home()
             feed = f
+            if genres.isEmpty { genres = (try? await Catalog.shared.genres()) ?? [] }
             error = nil
             loadedAt = Date()
         } catch {
             if feed == nil { self.error = error.localizedDescription }
         }
+    }
+
+    /// Artists similar to the ones the library is most about.
+    func loadRecommendations(_ library: UserLibrary) async {
+        let seeds = Recommender.seeds(library)
+        let key = seeds.map(\.id)
+        guard key != recommendedKey else { return }
+        guard !seeds.isEmpty else { recommended = []; recommendedKey = key; return }
+        let related = await withTaskGroup(of: [ArtistSummary].self) { group in
+            for seed in seeds { group.addTask { (try? await Catalog.shared.relatedArtists(of: seed.id)) ?? [] } }
+            var all: [[ArtistSummary]] = []
+            for await list in group { all.append(list) }
+            return all
+        }
+        if Task.isCancelled { return }
+        recommended = Recommender.artists(related: related, known: Recommender.known(library))
+        recommendedKey = key
     }
 
     func loadFollowedReleases(_ artists: [FollowedArtist]) async {

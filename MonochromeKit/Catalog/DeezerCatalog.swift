@@ -24,6 +24,14 @@ public protocol MusicCatalog: Sendable {
     func matchArtist(name: String) async throws -> ArtistSummary?
     /// One track by its id, with its release.
     func track(id: String) async throws -> Track?
+    /// Genres to explore.
+    func genres() async throws -> [Genre]
+    /// A genre's charts.
+    func genreFeed(id: String) async throws -> GenreFeed
+    /// A catalog playlist's tracks.
+    func playlistTracks(id: String) async throws -> [Track]
+    /// Artists similar to this one.
+    func relatedArtists(of id: String) async throws -> [ArtistSummary]
 }
 
 public extension MusicCatalog {
@@ -36,6 +44,10 @@ public extension MusicCatalog {
     func matchRelease(title: String, artist: String) async throws -> Release? { nil }
     func matchArtist(name: String) async throws -> ArtistSummary? { nil }
     func track(id: String) async throws -> Track? { nil }
+    func genres() async throws -> [Genre] { [] }
+    func genreFeed(id: String) async throws -> GenreFeed { .empty }
+    func playlistTracks(id: String) async throws -> [Track] { [] }
+    func relatedArtists(of id: String) async throws -> [ArtistSummary] { [] }
 }
 
 /// The home page's catalog shelves.
@@ -45,14 +57,18 @@ public struct HomeFeed: Sendable {
     public var topArtists: [ArtistSummary]
     /// Recent releases picked by the catalog's editors.
     public var selection: [Release]
+    /// Popular playlists of the catalog.
+    public var playlists: [CatalogPlaylist]
 
     public static let empty = HomeFeed(topTracks: [], topReleases: [], topArtists: [], selection: [])
 
-    public init(topTracks: [Track], topReleases: [Release], topArtists: [ArtistSummary], selection: [Release]) {
+    public init(topTracks: [Track], topReleases: [Release], topArtists: [ArtistSummary], selection: [Release],
+                playlists: [CatalogPlaylist] = []) {
         self.topTracks = topTracks
         self.topReleases = topReleases
         self.topArtists = topArtists
         self.selection = selection
+        self.playlists = playlists
     }
 
     public var isEmpty: Bool { topTracks.isEmpty && topReleases.isEmpty && topArtists.isEmpty && selection.isEmpty }
@@ -179,7 +195,32 @@ public actor DeezerCatalog: MusicCatalog {
         return HomeFeed(topTracks: (c?.tracks?.data ?? []).map { $0.track() },
                         topReleases: Self.distinctReleases((c?.albums?.data ?? []).map { $0.release() }),
                         topArtists: (c?.artists?.data ?? []).map(\.summary),
-                        selection: picks)
+                        selection: picks,
+                        playlists: (c?.playlists?.data ?? []).map(\.playlist))
+    }
+
+    public func genres() async throws -> [Genre] {
+        let page: Page<DGenre> = try await get("genre", [:])
+        // "All" and audiobooks are not genres to explore.
+        return page.data.filter { $0.id != 0 && $0.id != 457 }.map(\.genre)
+    }
+
+    public func genreFeed(id: String) async throws -> GenreFeed {
+        let c: DChart = try await get("chart/\(id)", ["limit": "20"])
+        return GenreFeed(tracks: (c.tracks?.data ?? []).map { $0.track() },
+                         releases: Self.distinctReleases((c.albums?.data ?? []).map { $0.release() }),
+                         artists: (c.artists?.data ?? []).map(\.summary),
+                         playlists: (c.playlists?.data ?? []).map(\.playlist))
+    }
+
+    public func playlistTracks(id: String) async throws -> [Track] {
+        let page: Page<DTrack> = try await get("playlist/\(id)/tracks", ["limit": "200"])
+        return page.data.map { $0.track() }
+    }
+
+    public func relatedArtists(of id: String) async throws -> [ArtistSummary] {
+        let page: Page<DArtist> = try await get("artist/\(id)/related", ["limit": "20"])
+        return page.data.map(\.summary)
     }
 
     public func latestReleases(of artist: ArtistRef) async throws -> [Release] {
@@ -312,6 +353,27 @@ private struct DChart: Decodable {
     let tracks: Page<DTrack>?
     let albums: Page<DAlbum>?
     let artists: Page<DArtist>?
+    let playlists: Page<DPlaylist>?
+}
+
+struct DGenre: Decodable {
+    let id: Int64
+    let name: String?
+    let picture_xl: String?
+    var genre: Genre { Genre(id: String(id), name: name ?? "", pictureURL: picture_xl.flatMap(URL.init(string:))) }
+}
+
+struct DPlaylist: Decodable {
+    struct User: Decodable { let name: String? }
+    let id: Int64
+    let title: String?
+    let nb_tracks: Int?
+    let picture_xl: String?
+    let user: User?
+    var playlist: CatalogPlaylist {
+        CatalogPlaylist(id: String(id), title: title ?? "", curator: user?.name, trackCount: nb_tracks,
+                        pictureURL: picture_xl.flatMap(URL.init(string:)))
+    }
 }
 
 struct DError: Decodable {

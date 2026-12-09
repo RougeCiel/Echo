@@ -75,6 +75,8 @@ struct LibraryView: View {
             }
             .navigationDestination(for: Release.self) { ReleaseView(releaseId: $0.id, preview: $0) }
             .navigationDestination(for: ArtistLink.self) { ArtistView(artistId: $0.id) }
+            .navigationDestination(for: Genre.self) { GenreView(genre: $0) }
+            .navigationDestination(for: CatalogPlaylist.self) { CatalogPlaylistView(playlist: $0) }
             .playlistNaming($naming)
             #if !os(tvOS)
             .toolbar {

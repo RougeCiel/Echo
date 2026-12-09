@@ -12,6 +12,7 @@ struct ArtistView: View {
     @State private var error: String?
     @State private var showsAllTracks = false
     @State private var bioExpanded = false
+    @State private var related: [ArtistSummary] = []
     #if os(iOS)
     @Environment(\.horizontalSizeClass) private var sizeClass
     private var compact: Bool { sizeClass == .compact }
@@ -29,6 +30,10 @@ struct ArtistView: View {
                     releasesShelf("Albums", a.albums, artist: a, filter: .albums)
                     releasesShelf("Singles et EP", a.singles, artist: a, filter: .singles)
                     releasesShelf("Compilations", a.compilations, artist: a, filter: .compilations)
+                    Shelf(title: "Artistes similaires", items: related) { artist in
+                        NavigationLink(value: ArtistLink(id: artist.id)) { ArtistCard(name: artist.name, avatarURL: artist.avatarURL) }
+                            .buttonStyle(MonoCardButtonStyle())
+                    }
                 } else if let error {
                     MonoMessage(symbol: "exclamationmark.triangle", title: "Artiste indisponible", message: error)
                 } else {
@@ -60,6 +65,7 @@ struct ArtistView: View {
             guard artist == nil else { return }
             do { artist = try await Catalog.shared.artist(id: artistId) }
             catch { self.error = error.localizedDescription }
+            related = (try? await Catalog.shared.relatedArtists(of: artistId)) ?? []
         }
     }
 
