@@ -163,7 +163,7 @@ final class PlayerController {
         let index: Int
         let track: Track
         /// From a torrent: its release, torrent and file.
-        var torrent: (release: Release, candidate: TorrentCandidate, matcher: TrackFileMatcher)?
+        var torrent: (release: Release, candidate: TorrentCandidate, matcher: TrackFileMatcher, listed: Track)?
         /// Downloaded: its file (never a range of an image, which loads as usual).
         var offlineURL: URL?
     }
@@ -436,6 +436,19 @@ final class PlayerController {
             prefetchNext(after: i, release: nil)
             return
         }
+        // Played before from a torrent still in the stream cache: straight from it,
+        // without the catalog and the providers (its other torrents if it fails).
+        if let known = PlayedSourcesStore.shared.entry(for: track.id), StreamCache.isCached(known.candidate.infoHash) {
+            chosenTorrent[known.release.id] = known.candidate
+            do {
+                try await play(track, at: i, from: known.release, listed: known.listed)
+                return
+            } catch is CancellationError {
+                return
+            } catch {
+                // Searched afresh below.
+            }
+        }
         do {
             let (release, listed) = try await resolver.playableRelease(for: track)
             try Task.checkCancellation()
@@ -478,20 +491,26 @@ final class PlayerController {
     /// Plays `track` from one of `release`'s torrents (`listed`: the track as the release
     /// lists it); throws when none of them plays it.
     private func play(_ track: Track, at i: Int, from release: Release, listed: Track) async throws {
-        var candidates = await resolver.candidates(for: release).map(\.candidate)
-        if let chosen = chosenTorrent[release.id] {
-            candidates.removeAll { $0.infoHash == chosen.infoHash }
-            candidates.insert(chosen, at: 0)
-        }
-        try Task.checkCancellation()
-        guard !candidates.isEmpty else { throw SourceError.noTorrent(release.title) }
-
         let wanted = TrackFileMatcher.Wanted(listed)
         let matcher = TrackFileMatcher(wanted: wanted, discCount: release.discCount ?? 1)
         var lastError: Error = SourceError.noTorrent(release.title)
-        let pool = Array(candidates.prefix(6))
+        // The release's torrent, on disk or playing: tried alone before the providers are asked.
+        var pool: [TorrentCandidate] = []
+        if let chosen = chosenTorrent[release.id], StreamCache.isCached(chosen.infoHash) || session.canReuse(chosen.infoHash) {
+            pool = [chosen]
+        } else {
+            pool = try await ranked(release)
+        }
         var next = 0
-        while next < pool.count {
+        var searched = pool.count != 1 || chosenTorrent[release.id] == nil
+        while next < pool.count || !searched {
+            if next >= pool.count {
+                // The torrent on disk failed: the others.
+                searched = true
+                let tried = Set(pool.map(\.infoHash))
+                pool += try await ranked(release).filter { !tried.contains($0.infoHash) }
+                guard next < pool.count else { break }
+            }
             try Task.checkCancellation()
             // The torrent playing or prepared resumes alone; others race, a few at a time:
             // the first one ready plays.
@@ -512,6 +531,7 @@ final class PlayerController {
                 sourceName = candidate.name
                 chosenTorrent[release.id] = candidate
                 currentSource = (release, candidate)
+                PlayedSourcesStore.shared.record(trackId: track.id, release: release, listed: listed, candidate: candidate)
                 let range = await clipRange(for: track, matcher: matcher, release: release)
                 try Task.checkCancellation()
                 // A file already complete on disk (the cache, a prefetch) plays from it:
@@ -537,12 +557,25 @@ final class PlayerController {
         throw lastError
     }
 
+    /// The release's torrents, best first (the one picked earlier first), at most 6.
+    private func ranked(_ release: Release) async throws -> [TorrentCandidate] {
+        var candidates = await resolver.candidates(for: release).map(\.candidate)
+        if let chosen = chosenTorrent[release.id] {
+            candidates.removeAll { $0.infoHash == chosen.infoHash }
+            candidates.insert(chosen, at: 0)
+        }
+        try Task.checkCancellation()
+        guard !candidates.isEmpty else { throw SourceError.noTorrent(release.title) }
+        return Array(candidates.prefix(6))
+    }
+
     /// Torrents started at once for a track (the first one ready plays).
     nonisolated static let raceWidth = 3
 
     /// A torrent that does not hold the release's track: not offered again.
     private func discard(_ candidate: TorrentCandidate, of release: Release) async {
         await resolver.discard(candidate.infoHash, for: release.id)
+        PlayedSourcesStore.shared.forget(infoHash: candidate.infoHash, releaseId: release.id)
         if chosenTorrent[release.id]?.infoHash == candidate.infoHash { chosenTorrent[release.id] = nil }
     }
 
@@ -564,7 +597,11 @@ final class PlayerController {
             guard let self else { return }
             do {
                 let nextRelease: Release, listed: Track
-                if let release, next.releaseId == release.id {
+                let known = PlayedSourcesStore.shared.entry(for: next.id).flatMap { StreamCache.isCached($0.candidate.infoHash) ? $0 : nil }
+                if let known {
+                    (nextRelease, listed) = (known.release, known.listed)
+                    if self.chosenTorrent[nextRelease.id] == nil { self.chosenTorrent[nextRelease.id] = known.candidate }
+                } else if let release, next.releaseId == release.id {
                     (nextRelease, listed) = (release, release.tracks.first { $0.id == next.id } ?? next)
                 } else {
                     (nextRelease, listed) = try await self.resolver.playableRelease(for: next)
@@ -580,7 +617,7 @@ final class PlayerController {
                 guard !Task.isCancelled, self.index == i else { return }
                 let wanted = TrackFileMatcher.Wanted(listed)
                 let matcher = TrackFileMatcher(wanted: wanted, discCount: nextRelease.discCount ?? 1)
-                self.upcoming = Upcoming(index: n, track: next, torrent: (nextRelease, candidate, matcher))
+                self.upcoming = Upcoming(index: n, track: next, torrent: (nextRelease, candidate, matcher, listed))
                 self.session.prepare(magnet: candidate.magnet, infoHash: candidate.infoHash, matcher: matcher)
             } catch {
                 // Nothing prepared: the track starts from scratch when it comes up.
@@ -804,6 +841,9 @@ final class PlayerController {
         }
         sourceName = torrent.candidate.name
         chosenTorrent[torrent.release.id] = torrent.candidate
+        PlayedSourcesStore.shared.record(trackId: upcoming.track.id, release: torrent.release,
+                                         listed: torrent.listed,
+                                         candidate: torrent.candidate)
         currentSource = (torrent.release, torrent.candidate)
         updateNowPlaying()
         loadTask = Task { [weak self] in

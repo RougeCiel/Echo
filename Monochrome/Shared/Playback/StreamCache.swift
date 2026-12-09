@@ -54,6 +54,13 @@ final class StreamCache {
         quota = stored > 0 ? stored : fallback
     }
 
+    /// Whether a torrent is on disk with its resume data: it starts from there,
+    /// without the providers' search or the peers' metadata.
+    nonisolated static func isCached(_ infoHash: String) -> Bool {
+        FileManager.default.fileExists(atPath: directory.appendingPathComponent(folderName(for: infoHash))
+            .appendingPathComponent("resumeData.fastresume").path)
+    }
+
     /// The folder name of a torrent's data.
     nonisolated static func folderName(for infoHash: String) -> String { infoHash.uppercased() }
 

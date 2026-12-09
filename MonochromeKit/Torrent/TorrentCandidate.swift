@@ -1,7 +1,7 @@
 import Foundation
 
 /// A torrent a provider found for a release.
-public struct TorrentCandidate: Hashable, Sendable, Identifiable {
+public struct TorrentCandidate: Codable, Hashable, Sendable, Identifiable {
     public var id: String { infoHash }
     public let name: String
     /// Uppercase hex, 40 chars.

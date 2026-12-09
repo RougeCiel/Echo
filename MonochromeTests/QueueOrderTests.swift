@@ -69,3 +69,35 @@ struct SeededGenerator: RandomNumberGenerator {
     }
 
 }
+
+final class PlayedSourcesTests: XCTestCase {
+    private func release(_ id: String) -> Release {
+        Release(id: id, title: "R\(id)", artists: [ArtistRef(id: "a", name: "A")], kind: .album, releaseDate: nil)
+    }
+    private func candidate(_ hash: String) -> TorrentCandidate {
+        TorrentCandidate(name: "T", infoHash: hash, size: 1, seeders: 1, leechers: 0, provider: "p")
+    }
+
+    func testRecordReplacesAndOrdersByRecency() {
+        var s = PlayedSources()
+        let t = Track(id: "t1", title: "One", artists: [], duration: 10)
+        s.record(trackId: "t1", release: release("r1"), listed: t, candidate: candidate(String(repeating: "a", count: 40)))
+        s.record(trackId: "t2", release: release("r1"), listed: t, candidate: candidate(String(repeating: "b", count: 40)))
+        s.record(trackId: "t1", release: release("r2"), listed: t, candidate: candidate(String(repeating: "c", count: 40)))
+        XCTAssertEqual(s.entries.map(\.trackId), ["t1", "t2"])
+        XCTAssertEqual(s.entry(for: "t1")?.release.id, "r2")
+        XCTAssertEqual(s.candidate(forRelease: "r1")?.infoHash, String(repeating: "B", count: 40))
+    }
+
+    func testForgetAndRoundTrip() throws {
+        var s = PlayedSources()
+        let t = Track(id: "t1", title: "One", artists: [], duration: 10)
+        s.record(trackId: "t1", release: release("r1"), listed: t, candidate: candidate(String(repeating: "a", count: 40)))
+        s.record(trackId: "t2", release: release("r2"), listed: t, candidate: candidate(String(repeating: "a", count: 40)))
+        let decoded = try JSONDecoder().decode(PlayedSources.self, from: JSONEncoder().encode(s))
+        XCTAssertEqual(decoded.entries.count, 2)
+        XCTAssertEqual(decoded.entry(for: "t2")?.listed.title, "One")
+        s.forget(infoHash: String(repeating: "a", count: 40), releaseId: "r1")
+        XCTAssertEqual(s.entries.map(\.trackId), ["t2"])
+    }
+}

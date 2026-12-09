@@ -1,6 +1,11 @@
 import Foundation
 import MonochromeKit
 import PopcornTorrent
+#if os(macOS)
+import AppKit
+#else
+import UIKit
+#endif
 
 /// The torrent streams of the player: the one playing, and at most one
 /// prepared for the next track when it lives in another torrent. Main thread only.
@@ -50,6 +55,26 @@ final class TorrentStreamSession {
     private var limitTimer: Timer?
 
     var streamer: PTTorrentStreamer? { current?.streamer }
+
+    private var backgroundObserver: NSObjectProtocol?
+
+    init() {
+        // Pieces on disk recorded before the app may be killed: played again, the
+        // torrent resumes from disk instead of checking every file.
+        #if os(macOS)
+        let name = NSApplication.willTerminateNotification
+        #else
+        let name = UIApplication.didEnterBackgroundNotification
+        #endif
+        backgroundObserver = NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.saveResumeData() }
+        }
+    }
+
+    func saveResumeData() {
+        current?.streamer.saveResumeData()
+        prepared?.streamer.saveResumeData()
+    }
 
     // MARK: Playing
 
@@ -332,6 +357,8 @@ extension TorrentStreamSession {
         private(set) var failure: Error?
         var onStatus: ((Status) -> Void)?
         private var waiters: [CheckedContinuation<URL, Error>] = []
+        /// The file streamed was complete at the last status: its resume data written then.
+        private var savedComplete = false
 
         init(magnet: String, infoHash: String, matcher: TrackFileMatcher, metadataTimeout: TimeInterval,
              rateLimit: Int32 = 0) {
@@ -355,6 +382,10 @@ extension TorrentStreamSession {
                 progress: { [weak self] status in
                     DispatchQueue.main.async {
                         guard let self else { return }
+                        if self.streamer.isFileComplete != self.savedComplete {
+                            self.savedComplete.toggle()
+                            if self.savedComplete { self.streamer.saveResumeData() }
+                        }
                         self.onStatus?(Status(hasMetadata: self.streamer.hasMetadata,
                                               bufferingProgress: status.bufferingProgress,
                                               totalProgress: status.totalProgress,

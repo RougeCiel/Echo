@@ -31,6 +31,7 @@ Décisions prises :
 - [x] 3 tests hors ligne : changement de fichier, préchargement, métadonnée dans la reprise. 52 tests au total, 0 échec.
 - [x] **Plusieurs torrents actifs par session** : la piste suivante d'un autre album démarre sur un deuxième streamer préparé à l'avance, bridé à 512 Kio/s (`downloadRateLimit`) tant que le fichier en cours n'est pas complet, puis promu quand le titre arrive. Testé sur deux torrents en parallèle, un serveur chacun.
 - [x] **Course entre torrents** : au démarrage d'un titre, les 3 meilleurs torrents candidats démarrent ensemble et le premier prêt joue ; les autres s'arrêtent (leurs données restent en cache). Ceux qui ne contiennent pas le titre sont écartés. Le torrent en cours ou préparé reprend seul, sans course.
+- [x] **Relecture depuis le cache** : le torrent de chaque titre joué est mémorisé (1 500 titres). Rejoué, un titre dont le torrent est en cache démarre de là sans recherche catalogue ni fournisseurs (environ 1 s au lieu de 8 après relance). Les données de reprise sont écrites dès les métadonnées, à la fin du fichier et en arrière-plan, plus seulement à l'arrêt : une app tuée pendant la lecture reprend aussi depuis le disque.
 - [x] **Profil « audio »** (`PTStreamProfileAudio`) : tête prête de 512 Kio, fenêtre de 8 Mio devant le lecteur (seule la tête en priorité maximale), dernière pièce attendue seulement pour M4A/MP4/ALAC (`moov` en fin), ni FLAC ni MP3.
 - [x] **Cache persistant** :
   - un dossier par torrent, nommé par son info-hash (`directoryName`) ;
