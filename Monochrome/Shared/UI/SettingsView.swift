@@ -48,7 +48,7 @@ struct SettingsView: View {
                         SourcesView()
                     } label: {
                         LabeledContent("Sources") {
-                            Text(SourceSettings.shared.provider != nil ? "4 + Torznab" : "4 intégrées").foregroundStyle(Mono.mutedForeground)
+                            Text("4 intégrées").foregroundStyle(Mono.mutedForeground)
                         }
                     }
                     .monoRow()

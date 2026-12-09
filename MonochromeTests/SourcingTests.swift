@@ -143,21 +143,6 @@ final class ProviderParsingTests: XCTestCase {
         XCTAssertEqual(BitsearchProvider.parseSize("1.5 GB"), 1_610_612_736)
     }
 
-    func testTorznabParsesHashesFromAttributesOrMagnets() throws {
-        let found = try TorznabProvider.parse(Fixture.data("torznab-discovery.xml"))
-        XCTAssertEqual(found.count, 2)
-        XCTAssertEqual(found[0].infoHash, "CB40EE0A2FB0867684AEC8B51178FAA5E15E01F8")
-        XCTAssertEqual(found[0].seeders, 42)
-        XCTAssertEqual(found[0].leechers, 3)
-        XCTAssertEqual(found[0].size, 412_000_000)
-        XCTAssertEqual(found[0].fileCount, 16)
-        XCTAssertEqual(found[1].infoHash, "AB40EE0A2FB0867684AEC8B51178FAA5E15E01F8")
-        let error = Data(#"<?xml version="1.0"?><error code="100" description="Invalid API Key" />"#.utf8)
-        XCTAssertThrowsError(try TorznabProvider.parse(error))
-        XCTAssertEqual(TorznabProvider.apiURL(URL(string: "http://h:9696/1/")!).absoluteString, "http://h:9696/1/api")
-        XCTAssertEqual(TorznabProvider.apiURL(URL(string: "http://h:9117/torznab/api")!).absoluteString, "http://h:9117/torznab/api")
-    }
-
     func testTorrentsCSVParsesAndDropsVideo() throws {
         let found = try TorrentsCSVProvider.parse(Fixture.data("torrents-csv-discovery.json"))
         XCTAssertFalse(found.isEmpty)

@@ -18,10 +18,7 @@ public enum SourceError: Error, LocalizedError, Sendable {
 public actor SourceResolver {
     public static let shared = SourceResolver()
 
-    private let builtInProviders: [MusicTorrentProvider]
-    /// The user's own sources (`TorznabProvider`), searched with the built-in ones.
-    private var extraProviders: [MusicTorrentProvider] = []
-    private var providers: [MusicTorrentProvider] { builtInProviders + extraProviders }
+    private let providers: [MusicTorrentProvider]
     private let catalog: any MusicCatalog
     private var rankings: [String: [ReleaseMatching.Ranked]] = [:]
     /// Searches running, by release id: a second caller (the look-ahead and
@@ -37,14 +34,9 @@ public actor SourceResolver {
     public init(providers: [MusicTorrentProvider] = SourceResolver.defaultProviders,
                 catalog: any MusicCatalog = Catalog.shared,
                 providerDeadline: TimeInterval = 3) {
-        self.builtInProviders = providers
+        self.providers = providers
         self.catalog = catalog
         self.providerDeadline = providerDeadline
-    }
-
-    public func setExtraProviders(_ list: [MusicTorrentProvider]) {
-        extraProviders = list
-        rankings.removeAll()
     }
 
     public func setPreferences(_ p: ReleaseMatching.Preferences) {
