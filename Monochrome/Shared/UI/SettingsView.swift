@@ -63,7 +63,9 @@ struct SettingsView: View {
                     Task { await SourceResolver.shared.setPreferences(new) }
                 }
                 Section {
-                    Picker("Fondu enchaîné", selection: Bindable(player).crossfade) {
+                    Toggle("AutoMix", isOn: Bindable(player).automix)
+                        .monoRow()
+                    Picker(player.automix ? "Sinon, fondu enchaîné" : "Fondu enchaîné", selection: Bindable(player).crossfade) {
                         ForEach(TransitionPolicy.crossfadeChoices, id: \.self) { seconds in
                             Text(seconds == 0 ? "Désactivé" : "\(Int(seconds)) s").tag(seconds)
                         }
@@ -90,7 +92,7 @@ struct SettingsView: View {
                 } header: {
                     sectionTitle("Lecture")
                 } footer: {
-                    Text("Avec la lecture automatique, des titres proches de ceux écoutés suivent quand la file se termine. Sans fondu, les titres s'enchaînent sans blanc. Le titre suivant démarre depuis l'appareil une fois téléchargé en entier, ce qui arrive presque toujours pendant le titre en cours.")
+                    Text("Avec la lecture automatique, des titres proches de ceux écoutés suivent quand la file se termine. AutoMix enchaîne les titres comme un DJ : tempo calé, entrée sur un temps fort, échange des basses ; entre deux titres sans rythme commun, un fondu saute les silences. Sans AutoMix ni fondu, les titres s'enchaînent sans blanc. Le titre suivant démarre depuis l'appareil une fois téléchargé en entier, ce qui arrive presque toujours pendant le titre en cours.")
                         .foregroundStyle(Mono.mutedForeground)
                 }
                 Section {

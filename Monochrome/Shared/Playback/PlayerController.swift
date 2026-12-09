@@ -3,12 +3,16 @@ import Foundation
 import MediaPlayer
 import MonochromeKit
 import Observation
+import os
 #if os(iOS) || os(tvOS)
 import UIKit
 #endif
 
 /// The queue and the audio: resolves each track's torrent, streams its file
 /// through PopcornTorrent and plays it with AVPlayer. Main thread only.
+
+private let log = Logger(subsystem: "com.monochrome", category: "player")
+
 @MainActor
 @Observable
 final class PlayerController {
@@ -65,6 +69,11 @@ final class PlayerController {
     /// Tracks no torrent could provide in this session.
     private(set) var unavailable: Set<String> = []
 
+    /// AutoMix: beatmatched transitions between downloaded or cached tracks
+    /// (`AutoMixPlanner`); the crossfade setting covers the others.
+    var automix: Bool = UserDefaults.standard.bool(forKey: "playback.automix") {
+        didSet { UserDefaults.standard.set(automix, forKey: "playback.automix") }
+    }
     /// Seconds of crossfade between tracks; 0: gapless (`TransitionPolicy`).
     var crossfade: TimeInterval = UserDefaults.standard.double(forKey: "playback.crossfade") {
         didSet { UserDefaults.standard.set(crossfade, forKey: "playback.crossfade") }
@@ -113,6 +122,14 @@ final class PlayerController {
     /// The previous track's player while it fades out.
     @ObservationIgnored private var fadingOut: AVQueuePlayer?
     @ObservationIgnored private var fadeTimer: Timer?
+    /// AutoMix's bass cut on the current item and on the one fading out.
+    @ObservationIgnored private var bass = BassControl()
+    @ObservationIgnored private var fadingBass: BassControl?
+    /// The plan for "current id>next id", computed from both files; nil plan: none possible.
+    @ObservationIgnored private var autoMix: (key: String, plan: AutoMixPlan?)?
+    @ObservationIgnored private var autoMixTask: Task<Void, Never>?
+    /// The next track, prerolled and set to start on the outgoing one's downbeat.
+    @ObservationIgnored private var pendingMix: (player: AVQueuePlayer, work: DispatchWorkItem)?
     /// The next track, as prepared (`prefetchNext`): gapless or crossfaded in
     /// from its file once it is complete on disk.
     @ObservationIgnored private var upcoming: Upcoming?
@@ -837,7 +854,7 @@ final class PlayerController {
     /// Queues the next track (gapless) or starts its crossfade, once its file
     /// is complete on disk. Not for CUE tracks (ranges of one image).
     private func watchTransition() {
-        guard phase == .playing, playing != nil, clipStart == 0, clipEnd == nil, fadingOut == nil,
+        guard phase == .playing, playing != nil, clipStart == 0, clipEnd == nil, fadingOut == nil, pendingMix == nil,
               !sleepAtTrackEnd, let i = index, let upcoming,
               upcoming.index == QueueOrder.next(after: i, count: queue.count, repeat: repeatMode),
               upcoming.index != i, queue.indices.contains(upcoming.index),
@@ -845,6 +862,8 @@ final class PlayerController {
         let alreadyHandled = queuedItem != nil
         let url = alreadyHandled ? nil : upcoming.offlineURL
             ?? upcoming.torrent.flatMap { session.localFileURL(for: $0.matcher, infoHash: $0.candidate.infoHash) }
+        if automix, let url, !alreadyHandled, let current = playing, current.url.isFileURL, url.isFileURL,
+           watchAutoMix(from: current, to: upcoming, url: url) { return }
         // In seconds of real time: the fade runs on the wall clock.
         let remaining = duration > 0 ? max(0, duration - elapsed) : nil
         switch TransitionPolicy.plan(crossfade: crossfade, remaining: remaining, duration: duration,
@@ -859,6 +878,129 @@ final class PlayerController {
         case .crossfade(let seconds):
             guard let url else { return }
             startCrossfade(to: upcoming, url: url, over: seconds)
+        }
+    }
+
+    /// AutoMix's part of the transition watch: analyses both files once, then
+    /// starts the mix a few seconds before its exit. False: no plan, the
+    /// usual crossfade or gapless follows.
+    private func watchAutoMix(from current: (url: URL, track: Track), to upcoming: Upcoming, url: URL) -> Bool {
+        let key = "\(current.track.id)>\(upcoming.track.id)"
+        guard let autoMix, autoMix.key == key else {
+            if autoMixTask == nil || self.autoMix?.key != key {
+                self.autoMix = (key, nil)
+                autoMixTask?.cancel()
+                let outgoing = current.url
+                autoMixTask = Task { [weak self] in
+                    let plan = await Task.detached(priority: .utility) { () -> AutoMixPlan? in
+                        guard let out = AudioAnalyzer.analyze(file: outgoing, from: -60, seconds: 60),
+                              let inc = AudioAnalyzer.analyze(file: url, from: 0, seconds: 45) else { return nil }
+                        return AutoMixPlanner.plan(outgoing: out.analysis, outgoingDuration: out.duration, incoming: inc.analysis)
+                    }.value
+                    guard let self, !Task.isCancelled, self.autoMix?.key == key else { return }
+                    self.autoMix = (key, plan)
+                    self.autoMixTask = nil
+                    if let plan { log.info("AutoMix \(String(describing: plan.style), privacy: .public): exit \(plan.exit, privacy: .public) s, entry \(plan.entry, privacy: .public) s, rate \(plan.rate, privacy: .public)") }
+                }
+                return true
+            }
+            return autoMixTask != nil
+        }
+        if autoMixTask != nil { return true }
+        guard let plan = autoMix.plan else { return false }
+        let now = player.currentTime().seconds
+        guard now.isFinite else { return true }
+        // Missed (a seek, a pause): the usual transition.
+        if now > plan.exit + 0.5 { return false }
+        if now >= plan.exit - 4 { prepareAutoMix(plan, to: upcoming, url: url) }
+        return true
+    }
+
+    /// Prerolls the next track at its entry and starts it on the host clock
+    /// when the outgoing one reaches the exit downbeat.
+    private func prepareAutoMix(_ plan: AutoMixPlan, to upcoming: Upcoming, url: URL) {
+        let incoming = AVQueuePlayer()
+        // Required by setRate(_:time:atHostTime:).
+        incoming.automaticallyWaitsToMinimizeStalling = false
+        let incomingBass = BassControl()
+        incomingBass.gainDB = plan.mix(at: 0).incomingBassDB
+        let item = makeItem(url, bass: incomingBass)
+        item.audioTimePitchAlgorithm = .spectral
+        incoming.volume = 0
+        incoming.insert(item, after: nil)
+        let work = DispatchWorkItem { [weak self] in
+            MainActor.assumeIsolated { self?.startAutoMix(plan, incoming: incoming, item: item, bass: incomingBass, upcoming: upcoming) }
+        }
+        pendingMix = (incoming, work)
+        let entry = CMTime(seconds: plan.entry, preferredTimescale: 44100)
+        Task { [weak self] in
+            // Seek and preroll need a ready player (preroll throws otherwise).
+            for _ in 0..<60 where incoming.status != .readyToPlay || item.status != .readyToPlay {
+                try? await Task.sleep(for: .milliseconds(50))
+            }
+            guard let self, self.pendingMix?.player === incoming else { return }
+            guard incoming.status == .readyToPlay, item.status == .readyToPlay,
+                  await incoming.seek(to: entry, toleranceBefore: .zero, toleranceAfter: .zero),
+                  self.pendingMix?.player === incoming else {
+                if self.pendingMix?.player === incoming { self.finishFade() }
+                return
+            }
+            _ = await withCheckedContinuation { (done: CheckedContinuation<Bool, Never>) in
+                incoming.preroll(atRate: Float(plan.rate)) { done.resume(returning: $0) }
+            }
+            guard self.pendingMix?.player === incoming else { return }
+            // Both on the host clock: the incoming downbeat lands on the outgoing one.
+            let hostNow = CMClockGetTime(CMClockGetHostTimeClock())
+            let outTime = self.player.currentTime().seconds
+            let rate = max(Double(self.player.rate), 0.5)
+            let delay = (plan.exit - outTime) / rate
+            if delay > 0.02 {
+                incoming.setRate(Float(plan.rate), time: entry,
+                                 atHostTime: CMTimeAdd(hostNow, CMTime(seconds: delay, preferredTimescale: 1_000_000_000)))
+            } else {
+                // Late by a little: the incoming track starts as far in.
+                incoming.setRate(Float(plan.rate), time: CMTime(seconds: plan.entry - delay * plan.rate, preferredTimescale: 44100),
+                                 atHostTime: hostNow)
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + max(0, delay), execute: work)
+        }
+    }
+
+    /// The incoming track has started: it becomes the current one, and the
+    /// overlap (volumes, bass swap, tempo glide) runs on the wall clock.
+    private func startAutoMix(_ plan: AutoMixPlan, incoming: AVQueuePlayer, item: AVPlayerItem, bass incomingBass: BassControl, upcoming: Upcoming) {
+        guard pendingMix?.player === incoming else { return }
+        pendingMix = nil
+        let outgoing = player
+        if let endObserver { NotificationCenter.default.removeObserver(endObserver) }
+        endObserver = nil
+        fadingOut = outgoing
+        fadingBass = bass
+        bass = incomingBass
+        attach(incoming)
+        incoming.automaticallyWaitsToMinimizeStalling = false
+        adopt(upcoming, item: item)
+        let start = ProcessInfo.processInfo.systemUptime
+        fadeTimer?.invalidate()
+        fadeTimer = Timer.scheduledTimer(withTimeInterval: 0.03, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                let t = ProcessInfo.processInfo.systemUptime - start
+                let mix = plan.mix(at: t / plan.length)
+                self.fadingOut?.volume = mix.outgoing
+                self.fadingBass?.gainDB = mix.outgoingBassDB
+                self.player.volume = mix.incoming
+                self.bass.gainDB = mix.incomingBassDB
+                let rate = Float(plan.incomingRate(after: t))
+                if self.phase == .playing, abs(self.player.rate - rate) > 0.0005 { self.player.rate = rate }
+                if t >= plan.length, let fadingOut = self.fadingOut {
+                    fadingOut.pause()
+                    fadingOut.removeAllItems()
+                    self.fadingOut = nil
+                    self.fadingBass = nil
+                }
+                if t >= plan.length + plan.recovery { self.finishFade() }
+            }
         }
     }
 
@@ -897,12 +1039,25 @@ final class PlayerController {
             fadingOut.removeAllItems()
             self.fadingOut = nil
         }
+        if let pendingMix {
+            pendingMix.work.cancel()
+            pendingMix.player.pause()
+            pendingMix.player.removeAllItems()
+            self.pendingMix = nil
+        }
+        fadingBass = nil
+        bass.gainDB = 0
         player.volume = 1
+        if player.rate != 0, player.rate != 1 { player.rate = 1 }
+        player.automaticallyWaitsToMinimizeStalling = true
     }
 
     /// Forgets the queued next item and any crossfade (a new track is loaded).
     private func clearTransition() {
         finishFade()
+        autoMixTask?.cancel()
+        autoMixTask = nil
+        autoMix = nil
         queuedItem = nil
         upcoming = nil
     }
@@ -1022,9 +1177,9 @@ final class PlayerController {
     }
 
     /// An item for `url`, pitch kept when the speed changes, through the equalizer.
-    private func makeItem(_ url: URL) -> AVPlayerItem {
+    private func makeItem(_ url: URL, bass: BassControl? = nil) -> AVPlayerItem {
         let item = AVPlayerItem(url: url)
-        EqualizerTap.attach(to: item, url: url, box: EqualizerStore.shared.box)
+        EqualizerTap.attach(to: item, url: url, box: EqualizerStore.shared.box, bass: bass ?? self.bass)
         return item
     }
 
