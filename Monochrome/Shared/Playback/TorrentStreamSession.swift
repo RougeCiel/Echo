@@ -45,6 +45,8 @@ final class TorrentStreamSession {
 
     private(set) var current: Stream?
     private(set) var prepared: Stream?
+    /// Streams racing to play the same track (see `race`).
+    private var racing: [Stream] = []
     private var limitTimer: Timer?
 
     var streamer: PTTorrentStreamer? { current?.streamer }
@@ -96,6 +98,108 @@ final class TorrentStreamSession {
         }
     }
 
+    /// The torrents of a race that failed, each with its error.
+    struct RaceError: Error, LocalizedError {
+        let failures: [(index: Int, error: Error)]
+        var errorDescription: String? { failures.last?.error.localizedDescription }
+    }
+
+    /// Whether `infoHash` is the torrent playing or the one prepared: it
+    /// resumes alone (file switch, promotion), without a race.
+    func canReuse(_ infoHash: String) -> Bool {
+        let hash = infoHash.uppercased()
+        if let current, current.infoHash == hash, current.streamer.hasMetadata { return true }
+        if let prepared, prepared.infoHash == hash, prepared.failure == nil { return true }
+        return false
+    }
+
+    /// Starts several torrents of the same track at once and plays the first
+    /// one ready; the others stop (their data stays in the cache). Fails with
+    /// `RaceError` once all failed. One torrent: `start`.
+    func race(_ torrents: [(magnet: String, infoHash: String)], matcher: TrackFileMatcher, metadataTimeout: TimeInterval = 25,
+              onStatus: @escaping (Status) -> Void) async throws -> (url: URL, winner: Int, missing: [Int]) {
+        guard torrents.count > 1 else {
+            guard let only = torrents.first else { throw RaceError(failures: []) }
+            do {
+                return (try await start(magnet: only.magnet, infoHash: only.infoHash, matcher: matcher,
+                                        metadataTimeout: metadataTimeout, onStatus: onStatus), 0, [])
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                throw RaceError(failures: [(0, error)])
+            }
+        }
+        current?.cancel(deleteData: false)
+        current = nil
+        let hashes = Set(torrents.map { $0.infoHash.uppercased() })
+        if let prepared, hashes.contains(prepared.infoHash) {
+            prepared.cancel(deleteData: false)
+            self.prepared = nil
+        }
+        let streams = torrents.map { Stream(magnet: $0.magnet, infoHash: $0.infoHash.uppercased(), matcher: matcher, metadataTimeout: metadataTimeout) }
+        // The status shown: the stream furthest along.
+        var statuses = [Status?](repeating: nil, count: streams.count)
+        for (i, stream) in streams.enumerated() {
+            stream.onStatus = { status in
+                statuses[i] = status
+                if let best = statuses.compactMap({ $0 }).max(by: { ($0.hasMetadata ? 1 : 0, $0.bufferingProgress, $0.peers) < ($1.hasMetadata ? 1 : 0, $1.bufferingProgress, $1.peers) }) {
+                    onStatus(best)
+                }
+            }
+        }
+        racing = streams
+        cacheChanged()
+        let state = RaceState(count: streams.count)
+        defer {
+            racing = []
+            cacheChanged()
+        }
+        let winner: (index: Int, url: URL) = try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                state.continuation = continuation
+                for (i, stream) in streams.enumerated() {
+                    Task { @MainActor in
+                        do { state.won(i, try await stream.waitUntilReady()) } catch { state.failed(i, error) }
+                    }
+                }
+            }
+        } onCancel: {
+            Task { @MainActor in streams.forEach { $0.cancel(deleteData: false) } }
+        }
+        for (i, stream) in streams.enumerated() where i != winner.index { stream.cancel(deleteData: false) }
+        let chosen = streams[winner.index]
+        chosen.onStatus = onStatus
+        current = chosen
+        let missing = state.failures.filter { if case StreamError.notInTorrent = $0.error { return true } else { return false } }.map(\.index)
+        return (winner.url, winner.index, missing)
+    }
+
+    /// The outcome of a race: the first stream ready, or every failure.
+    @MainActor
+    private final class RaceState {
+        var continuation: CheckedContinuation<(index: Int, url: URL), Error>?
+        var failures: [(index: Int, error: Error)] = []
+        private let count: Int
+        init(count: Int) { self.count = count }
+
+        func won(_ index: Int, _ url: URL) {
+            continuation?.resume(returning: (index, url))
+            continuation = nil
+        }
+
+        func failed(_ index: Int, _ error: Error) {
+            guard continuation != nil else { return }
+            failures.append((index, error))
+            guard failures.count == count else { return }
+            if failures.allSatisfy({ $0.error is CancellationError }) {
+                continuation?.resume(throwing: CancellationError())
+            } else {
+                continuation?.resume(throwing: RaceError(failures: failures.filter { !($0.error is CancellationError) }))
+            }
+            continuation = nil
+        }
+    }
+
     /// Starts the stream of an upcoming track ahead of time. In the torrent
     /// playing: prefetches its file. In another one: a rate-limited second
     /// streamer (replacing an earlier prepared one).
@@ -117,8 +221,10 @@ final class TorrentStreamSession {
     func cancel(deleteData: Bool) {
         current?.cancel(deleteData: deleteData)
         prepared?.cancel(deleteData: deleteData)
+        racing.forEach { $0.cancel(deleteData: deleteData) }
         current = nil
         prepared = nil
+        racing = []
         limitTimer?.invalidate()
         limitTimer = nil
         StreamCache.shared.inUse = []
@@ -133,7 +239,7 @@ final class TorrentStreamSession {
     /// Keeps the cache's "in use" set and its quota up to date.
     private func cacheChanged() {
         let cache = StreamCache.shared
-        cache.inUse = Set([current?.infoHash, prepared?.infoHash].compactMap { $0 })
+        cache.inUse = Set([current?.infoHash, prepared?.infoHash].compactMap { $0 } + racing.map(\.infoHash))
         cache.inUse.forEach(cache.touch)
         cache.prune(inUse: cache.inUse)
     }

@@ -212,13 +212,25 @@ private let tapProcess: MTAudioProcessingTapProcessCallback = { tap, frames, _, 
     }
     if gainChanged { ctx.gain = ctx.effects.gain(for: ctx.fileTags) }
     let list = UnsafeMutableAudioBufferListPointer(buffers)
-    let channels = list.compactMap { $0.mData?.assumingMemoryBound(to: Float.self) }
     let frames = Int(framesOut.pointee)
-    // Normalization first (it mostly lowers the level), then the headphone correction and the curve, then the stereo image.
-    if ctx.gain != 1 {
-        for samples in channels { for i in 0..<frames { samples[i] *= ctx.gain } }
+    // Per channel, without building an array (no allocation on the render thread).
+    // Normalization first (it mostly lowers the level), then the headphone correction and the curve.
+    let gain = ctx.gain
+    var c = 0
+    while c < list.count {
+        if let samples = list[c].mData?.assumingMemoryBound(to: Float.self) {
+            if gain != 1 {
+                var i = 0
+                while i < frames { samples[i] *= gain; i += 1 }
+            }
+            correction.process(channel: c, samples, frames: frames)
+            chain.process(channel: c, samples, frames: frames)
+        }
+        c += 1
     }
-    correction.process(channels, frames: frames)
-    chain.process(channels, frames: frames)
-    if !ctx.effects.isNeutral { effectsChain.process(channels, frames: frames, gain: 1) }
+    // Then the stereo image (needs both channels at once).
+    if !ctx.effects.isNeutral {
+        let channels = list.compactMap { $0.mData?.assumingMemoryBound(to: Float.self) }
+        effectsChain.process(channels, frames: frames, gain: 1)
+    }
 }

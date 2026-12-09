@@ -138,13 +138,19 @@ public final class EqualizerChain {
     private var filters: [Biquad] = []
     private var preampGain: Float = 1
     private var bypass = true
-    /// [channel][band]: (z1, z2), transposed direct form II.
-    private var state: [[(Float, Float)]] = []
+    /// (z1, z2) per channel and band, flat: [(c * bands + b) * 2], transposed
+    /// direct form II. Raw memory: the render thread neither allocates nor
+    /// goes through generic collections.
+    private var state: UnsafeMutablePointer<Float>
+    private var stateCount = 0
 
     public init(sampleRate: Double, channels: Int) {
         self.sampleRate = sampleRate
         self.channels = max(channels, 1)
+        state = .allocate(capacity: 1)
     }
+
+    deinit { state.deallocate() }
 
     public func configure(_ settings: EqualizerSettings) {
         let q = EqualizerSettings.q(bandCount: settings.bandCount)
@@ -158,33 +164,54 @@ public final class EqualizerChain {
         let next = filters.filter { $0 != .identity }
         bypass = !enabled || (next.isEmpty && preampDB == 0)
         preampGain = Float(pow(10, preampDB / 20))
-        if next.count != self.filters.count { state = [] }
-        self.filters = next
-        if state.count != channels || state.first?.count != self.filters.count {
-            state = Array(repeating: Array(repeating: (0, 0), count: self.filters.count), count: channels)
+        let count = channels * next.count * 2
+        if next.count != self.filters.count || count != stateCount {
+            state.deallocate()
+            state = .allocate(capacity: max(count, 1))
+            state.initialize(repeating: 0, count: max(count, 1))
+            stateCount = count
         }
+        self.filters = next
     }
 
     /// `buffers`: one pointer per channel, `frames` samples each.
     public func process(_ buffers: [UnsafeMutablePointer<Float>], frames: Int) {
-        guard !bypass else { return }
-        for (c, samples) in buffers.prefix(channels).enumerated() {
-            if preampGain != 1 {
-                for i in 0..<frames { samples[i] *= preampGain }
-            }
-            for (b, f) in filters.enumerated() {
-                var (z1, z2) = state[c][b]
-                for i in 0..<frames {
+        var c = 0
+        while c < buffers.count {
+            process(channel: c, buffers[c], frames: frames)
+            c += 1
+        }
+    }
+
+    /// One channel's samples, in place.
+    public func process(channel c: Int, _ samples: UnsafeMutablePointer<Float>, frames: Int) {
+        guard !bypass, c < channels, frames > 0 else { return }
+        if preampGain != 1 {
+            let g = preampGain
+            var i = 0
+            while i < frames { samples[i] *= g; i += 1 }
+        }
+        filters.withUnsafeBufferPointer { bands in
+            let base = state + c * bands.count * 2
+            var b = 0
+            while b < bands.count {
+                let f = bands[b]
+                var z1 = base[b * 2], z2 = base[b * 2 + 1]
+                var i = 0
+                while i < frames {
                     let x = samples[i]
                     let y = f.b0 * x + z1
                     z1 = f.b1 * x - f.a1 * y + z2
                     z2 = f.b2 * x - f.a2 * y
                     samples[i] = y
+                    i += 1
                 }
                 // Flush denormals so silence does not slow the CPU down.
                 if abs(z1) < 1e-15 { z1 = 0 }
                 if abs(z2) < 1e-15 { z2 = 0 }
-                state[c][b] = (z1, z2)
+                base[b * 2] = z1
+                base[b * 2 + 1] = z2
+                b += 1
             }
         }
     }

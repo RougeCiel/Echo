@@ -30,6 +30,7 @@ Décisions prises :
 - [x] `applyPriorities` ne remet plus à zéro les autres fichiers du torrent.
 - [x] 3 tests hors ligne : changement de fichier, préchargement, métadonnée dans la reprise. 52 tests au total, 0 échec.
 - [x] **Plusieurs torrents actifs par session** : la piste suivante d'un autre album démarre sur un deuxième streamer préparé à l'avance, bridé à 512 Kio/s (`downloadRateLimit`) tant que le fichier en cours n'est pas complet, puis promu quand le titre arrive. Testé sur deux torrents en parallèle, un serveur chacun.
+- [x] **Course entre torrents** : au démarrage d'un titre, les 3 meilleurs torrents candidats démarrent ensemble et le premier prêt joue ; les autres s'arrêtent (leurs données restent en cache). Ceux qui ne contiennent pas le titre sont écartés. Le torrent en cours ou préparé reprend seul, sans course.
 - [x] **Profil « audio »** (`PTStreamProfileAudio`) : tête prête de 512 Kio, fenêtre de 8 Mio devant le lecteur (seule la tête en priorité maximale), dernière pièce attendue seulement pour M4A/MP4/ALAC (`moov` en fin), ni FLAC ni MP3.
 - [x] **Cache persistant** :
   - un dossier par torrent, nommé par son info-hash (`directoryName`) ;
@@ -66,6 +67,7 @@ Décisions prises :
 - [x] **Enchaînement sans blanc et fondu enchaîné** (`TransitionPolicy`) : le titre suivant est mis en file dans l'`AVQueuePlayer` dès que son fichier est prêt (lu depuis le disque s'il est complet). Le fondu enchaîné (réglage de 1 à 12 s) passe par un second lecteur avec une courbe à puissance égale. Reste à faire : l'élément HTTP du moteur ne signale pas sa fin, donc un repli (temps ≥ durée + 0,3 s) laisse un court blanc après une piste diffusée ; à corriger côté PopcornTorrent (fin de la réponse à porte).
 - [x] **Reprise sur blocage** (`StallPolicy`) : un élément en échec ou bloqué 12 s (36 s si des octets arrivent encore) est rouvert à la même position, au plus 2 fois par minute. Au-delà, la source est abandonnée et le titre suivant démarre. Reste à faire : diagnostic via `firstMissingOffset` et bascule vers un autre torrent.
 - [x] Égaliseur par `MTAudioProcessingTap` : biquads de 3 à 32 bandes, préampli, préréglages (iOS, macOS, tvOS).
+- [x] **Fluidité** : pochettes demandées au CDN Deezer à la taille affichée (120 à 1000 px), réduites hors du fil principal et gardées en cache mémoire et disque ; tap d'égaliseur sans allocation (environ 6 fois moins de CPU pendant la lecture).
 - [x] **Sortie audio** dans le même tap : normalisation ReplayGain (par titre ou par album, préampli, limitée par le pic) lue dans les commentaires Vorbis des FLAC et les trames TXXX des MP3, mono, crossfeed pour le casque (3 niveaux).
 - [x] AutoEQ : correction par casque (8 850 mesures, index gardé une semaine), appliquée avant l'égaliseur.
 - [x] **Aléatoire et répétition** (`QueueOrder`) : la file est mélangée autour du titre en cours et reprend son ordre quand on désactive l'aléatoire. Répétition de la file ou du titre, préparée sans blanc. **Minuteur de sommeil** (5 à 90 min ou fin du titre). La vitesse de lecture a été retirée. Commandes de répétition et d'aléatoire sur l'écran verrouillé.

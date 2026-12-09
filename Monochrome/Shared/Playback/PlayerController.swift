@@ -489,17 +489,27 @@ final class PlayerController {
         let wanted = TrackFileMatcher.Wanted(listed)
         let matcher = TrackFileMatcher(wanted: wanted, discCount: release.discCount ?? 1)
         var lastError: Error = SourceError.noTorrent(release.title)
-        for candidate in candidates.prefix(6) {
+        let pool = Array(candidates.prefix(6))
+        var next = 0
+        while next < pool.count {
             try Task.checkCancellation()
+            // The torrent playing or prepared resumes alone; others race, a few at a time:
+            // the first one ready plays.
+            let batch = session.canReuse(pool[next].infoHash)
+                ? [pool[next]] : Array(pool[next..<min(next + Self.raceWidth, pool.count)])
+            next += batch.count
             phase = .connecting(peers: 0)
-            sourceName = candidate.name
+            sourceName = batch[0].name
             do {
-                let url = try await session.start(magnet: candidate.magnet, infoHash: candidate.infoHash, matcher: matcher) { [weak self] status in
+                let result = try await session.race(batch.map { ($0.magnet, $0.infoHash) }, matcher: matcher) { [weak self] status in
                     self?.streamStatus = status
                     guard let self, self.phase.isLoading else { return }
                     self.phase = status.hasMetadata ? .buffering(Double(status.bufferingProgress)) : .connecting(peers: status.peers)
                 }
+                for i in result.missing { await discard(batch[i], of: release) }
                 try Task.checkCancellation()
+                let candidate = batch[result.winner]
+                sourceName = candidate.name
                 chosenTorrent[release.id] = candidate
                 currentSource = (release, candidate)
                 let range = await clipRange(for: track, matcher: matcher, release: release)
@@ -508,20 +518,32 @@ final class PlayerController {
                 // AVPlayer sees its end, which a stream from the local server does not
                 // always post (watchEnd), so the next track follows without a gap.
                 let local = range == nil ? session.localFileURL(for: matcher, infoHash: candidate.infoHash) : nil
-                startPlayback(local ?? url, track: track, range: range)
+                startPlayback(local ?? result.url, track: track, range: range)
                 prefetchNext(after: i, release: release)
                 return
             } catch is CancellationError {
                 throw CancellationError()
-            } catch TorrentStreamSession.StreamError.notInTorrent {
-                await resolver.discard(candidate.infoHash, for: release.id)
-                if chosenTorrent[release.id]?.infoHash == candidate.infoHash { chosenTorrent[release.id] = nil }
-                lastError = TorrentStreamSession.StreamError.notInTorrent
+            } catch let race as TorrentStreamSession.RaceError {
+                for failure in race.failures {
+                    if case TorrentStreamSession.StreamError.notInTorrent = failure.error {
+                        await discard(batch[failure.index], of: release)
+                    }
+                }
+                lastError = race.failures.last?.error ?? lastError
             } catch {
                 lastError = error
             }
         }
         throw lastError
+    }
+
+    /// Torrents started at once for a track (the first one ready plays).
+    nonisolated static let raceWidth = 3
+
+    /// A torrent that does not hold the release's track: not offered again.
+    private func discard(_ candidate: TorrentCandidate, of release: Release) async {
+        await resolver.discard(candidate.infoHash, for: release.id)
+        if chosenTorrent[release.id]?.infoHash == candidate.infoHash { chosenTorrent[release.id] = nil }
     }
 
     /// Prepares the next track while this one plays: its file prefetched when

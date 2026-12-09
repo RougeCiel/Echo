@@ -1,3 +1,4 @@
+import MonochromeKit
 import SwiftUI
 
 /// A square cover with the web's muted placeholder (--muted + a note glyph).
@@ -8,22 +9,25 @@ struct ArtworkView: View {
     var circle = false
     var placeholderSymbol = "music.note"
 
+    @Environment(\.displayScale) private var displayScale
+
     var body: some View {
-        AsyncImage(url: url, transaction: Transaction(animation: .easeInOut(duration: 0.3))) { phase in
-            if let image = phase.image {
-                image.resizable().scaledToFill()
-            } else {
-                Rectangle().fill(Mono.secondary)
-                    .overlay {
-                        GeometryReader { geo in
+        Rectangle().fill(Mono.secondary)
+            .overlay {
+                GeometryReader { geo in
+                    // Not before its size is known: no request at the wrong size.
+                    if geo.size.width > 0 {
+                        CachedImage(url: url, size: ArtworkSizing.bucket(for: geo.size.width * displayScale)) {
                             Image(systemName: placeholderSymbol)
                                 .font(.system(size: max(10, geo.size.width * 0.3)))
                                 .foregroundStyle(Mono.mutedForeground.opacity(0.6))
                                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                         }
+                        .frame(width: geo.size.width, height: geo.size.height)
+                        .clipped()
                     }
+                }
             }
-        }
         .aspectRatio(1, contentMode: .fit)
         .clipShape(circle ? AnyShape(Circle()) : AnyShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)))
         .accessibilityHidden(true)
@@ -41,22 +45,18 @@ struct PageBackdrop: View {
         ZStack(alignment: .top) {
             Mono.background
             if let url {
-                AsyncImage(url: url, transaction: Transaction(animation: .easeInOut(duration: 0.5))) { phase in
-                    if let image = phase.image {
-                        image.resizable().scaledToFill()
-                            .frame(height: height)
-                            .frame(maxWidth: .infinity)
-                            .clipped()
-                            .blur(radius: 60, opaque: true)
-                            .brightness(-0.35)
-                            .saturation(1.2)
-                            .mask(LinearGradient(stops: [.init(color: .black, location: 0),
-                                                         .init(color: .black.opacity(0.8), location: 0.4),
-                                                         .init(color: .clear, location: 1)],
-                                                 startPoint: .top, endPoint: .bottom))
-                            .transition(.opacity)
-                    }
-                }
+                // Small: it is blurred anyway.
+                CachedImage(url: url, size: 250, fade: 0.5) { Color.clear }
+                    .frame(height: height)
+                    .frame(maxWidth: .infinity)
+                    .clipped()
+                    .blur(radius: 60, opaque: true)
+                    .brightness(-0.35)
+                    .saturation(1.2)
+                    .mask(LinearGradient(stops: [.init(color: .black, location: 0),
+                                                 .init(color: .black.opacity(0.8), location: 0.4),
+                                                 .init(color: .clear, location: 1)],
+                                         startPoint: .top, endPoint: .bottom))
                 .frame(height: height)
             }
         }

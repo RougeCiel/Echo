@@ -255,17 +255,11 @@ struct NowPlayingView: View {
         Color(red: 11 / 255, green: 13 / 255, blue: 17 / 255)
             .overlay {
                 if let url = player.current?.artworkURL {
-                    AsyncImage(url: url, transaction: Transaction(animation: .easeInOut(duration: 0.6))) { phase in
-                        if let image = phase.image {
-                            image.resizable().scaledToFill()
-                                .blur(radius: 80, opaque: true)
-                                .brightness(-0.3)
-                                .saturation(1.3)
-                                .opacity(0.75)
-                                .transition(.opacity)
-                        }
-                    }
-                    .id(url)
+                    CachedImage(url: url, size: 250, fade: 0.6) { Color.clear }
+                        .blur(radius: 80, opaque: true)
+                        .brightness(-0.3)
+                        .saturation(1.3)
+                        .opacity(0.75)
                 }
             }
             .overlay {
