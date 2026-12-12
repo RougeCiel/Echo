@@ -348,11 +348,17 @@ struct NowPlayingView: View {
 
     private var transport: some View {
         VStack(spacing: 14 * Metrics.scale) {
-            HStack(spacing: 20 * Metrics.scale) {
+            // Flexible gaps: on a narrow screen (an iPhone with Display Zoom,
+            // 375 pt) the fixed ones made the row wider than the column, which
+            // pushed the whole column (cover included) to the left.
+            HStack(spacing: 0) {
                 shuffleButton
+                Spacer(minLength: 4 * Metrics.scale)
                 transportButtons
+                Spacer(minLength: 4 * Metrics.scale)
                 repeatButton
             }
+            .frame(maxWidth: 346 * Metrics.scale)
             HStack(spacing: 16 * Metrics.scale) {
                 likeButton
                 sleepMenu
