@@ -77,7 +77,11 @@ private struct PhoneRoot: View {
         // The picker is presented by whatever is on top: the tabs, or the player.
         .playlistPicker(active: !showsPlayer)
         .fullScreenCover(isPresented: $showsPlayer) {
-            NowPlayingView(onDismiss: { showsPlayer = false })
+            NowPlayingView(onDismiss: { showsPlayer = false }, onOpen: { link in
+                showsPlayer = false
+                section = .search
+                Task { await search.open(link, player: player) }
+            })
                 .playlistPicker()
         }
         .onChange(of: player.current == nil) { _, isEmpty in
@@ -151,7 +155,10 @@ private struct MacRoot: View {
             LibraryView()
                 .modifier(MiniPlayerInset { section = .nowPlaying })
         case .nowPlaying:
-            NowPlayingView()
+            NowPlayingView(onOpen: { link in
+                section = .search
+                Task { await search.open(link, player: player) }
+            })
         case .settings:
             SettingsView()
                 .modifier(MiniPlayerInset { section = .nowPlaying })
@@ -261,7 +268,11 @@ private struct TVRoot: View {
         switch section {
         case .search: NavigationStack(path: $search.path) { SearchView(model: search) }
         case .downloads: LibraryView()
-        case .nowPlaying: NowPlayingView()
+        case .nowPlaying:
+            NowPlayingView(onOpen: { link in
+                self.section = .search
+                Task { await search.open(link, player: player) }
+            })
         case .settings: SettingsView()
         }
     }

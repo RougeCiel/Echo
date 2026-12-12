@@ -193,6 +193,8 @@ struct NowPlayingView: View {
     @State private var library = LibraryStore.shared
     /// Set when presented modally (iOS): shows the dismiss button.
     var onDismiss: (() -> Void)?
+    /// Opens an artist or album page (the player gives way to the browser).
+    var onOpen: ((DeepLink) -> Void)?
     @State private var scrubbing: TimeInterval?
     @AppStorage("player.showsLyrics") private var showsLyrics = false
 
@@ -304,15 +306,9 @@ struct NowPlayingView: View {
                         .lineLimit(2)
                     if track.explicit { ExplicitBadge() }
                 }
-                Text(track.artistLine)
-                    .font(MonoFont.body)
-                    .foregroundStyle(Color.white.opacity(0.72))
-                    .lineLimit(1)
+                artistLink(track)
                 if let album = track.releaseTitle {
-                    Text(album)
-                        .font(MonoFont.secondary)
-                        .foregroundStyle(Color.white.opacity(0.5))
-                        .lineLimit(1)
+                    albumLink(track, title: album)
                 }
             }
                 Spacer(minLength: 0)
@@ -344,6 +340,57 @@ struct NowPlayingView: View {
             sourceInfo
         }
         .frame(width: width)
+    }
+
+    /// Catalog ids only: direct sources (Bandcamp, Audiomack, hearthis) have
+    /// no artist or album page.
+    private static func catalogId(_ id: String?) -> String? {
+        guard let id, !id.isEmpty, !id.contains(":") else { return nil }
+        return id
+    }
+
+    /// The artists, opening the artist's page; a menu when there are several.
+    @ViewBuilder
+    private func artistLink(_ track: Track) -> some View {
+        let label = Text(track.artistLine)
+            .font(MonoFont.body)
+            .foregroundStyle(Color.white.opacity(0.72))
+            .lineLimit(1)
+        let linkable = track.artists.filter { Self.catalogId($0.id) != nil }
+        if let onOpen, Self.catalogId(track.id) != nil, !linkable.isEmpty {
+            if linkable.count == 1 {
+                Button { onOpen(.artist(linkable[0].id)) } label: { label }
+                    .buttonStyle(.plain)
+                    .accessibilityHint("Ouvre la page de l'artiste")
+            } else {
+                Menu {
+                    ForEach(linkable) { artist in
+                        Button(artist.name) { onOpen(.artist(artist.id)) }
+                    }
+                } label: { label }
+                .menuStyle(.button)
+                .buttonStyle(.plain)
+                .accessibilityHint("Choisir un artiste à ouvrir")
+            }
+        } else {
+            label
+        }
+    }
+
+    /// The album title, opening the album's page.
+    @ViewBuilder
+    private func albumLink(_ track: Track, title: String) -> some View {
+        let label = Text(title)
+            .font(MonoFont.secondary)
+            .foregroundStyle(Color.white.opacity(0.5))
+            .lineLimit(1)
+        if let onOpen, Self.catalogId(track.id) != nil, let releaseId = Self.catalogId(track.releaseId) {
+            Button { onOpen(.album(releaseId)) } label: { label }
+                .buttonStyle(.plain)
+                .accessibilityHint("Ouvre la page de l'album")
+        } else {
+            label
+        }
     }
 
     private var transport: some View {
