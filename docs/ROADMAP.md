@@ -1,118 +1,119 @@
-# Feuille de route
+# Roadmap
 
-Décisions prises :
-- **Source audio : torrent uniquement.** Le catalogue sert aux métadonnées seulement.
-- Repo séparé du fork web.
-- **SwiftUI partout**, tvOS compris.
-- Structure calquée sur PopcornTimeTV.
+Decisions made:
+- **Audio source: torrents first.** The catalog is used for metadata only. Direct sources (Bandcamp, Audiomack, hearthis.at) are fallbacks.
+- A separate repository from the web fork.
+- **SwiftUI everywhere**, tvOS included.
+- Structure modelled on PopcornTimeTV.
 
-## Phase 1 — Squelette ✅ (v0.1.0)
-- [x] Projet XcodeGen : 3 apps, `MonochromeKit` ×3, tests macOS hors ligne.
-- [x] Client catalogue (`search`, `releases/:id`, `artists/:id`) : retry 502/503/504, cache mémoire, fusion des requêtes identiques en cours.
-- [x] **Catalogue Deezer** (`DeezerCatalog`, derrière le protocole `MusicCatalog`) à la place de tracks.monochrome.st, qui avait des semaines de retard (le single « Pusher » de Justice manquait encore un mois après sa sortie). Recherche titres, albums et artistes, numéros de piste et de disque, ISRC, labels, discographie complète, doublons d'éditions retirés, nouvelle tentative sur l'erreur de quota.
-- [x] Fournisseur apibay (catégories 101/104/199).
-- [x] Analyse des noms de releases (format, 24 bits, bitrate, année, collection, 5.1, vinyle, image + CUE).
-- [x] Classement des releases (artiste requis, titre, année, format, seeders, taille).
-- [x] Choix du fichier d'une piste dans un torrent d'album (numéro, titre, disque).
-- [x] `TorrentStreamSession` (un streamer neuf par lecture, adresse 127.0.0.1, purge en deux temps au lancement).
-- [x] `PlayerController` :
-  - essaie jusqu'à 4 torrents par album et reste sur celui choisi ;
-  - passe automatiquement les titres sans source ;
-  - Now Playing et commandes à distance ;
-  - session audio en arrière-plan.
-- [x] Interface : recherche, album (sources disponibles), artiste, mini-lecteur, écran de lecture (santé du torrent, file d'attente).
-- [x] **Lecture de bout en bout vérifiée** sur de vrais essaims (albums, singles, packs, course entre torrents).
+## Phase 1 — Skeleton ✅ (v0.1.0)
+- [x] XcodeGen project: 3 apps, `MonochromeKit` ×3, offline macOS tests.
+- [x] Catalog client (`search`, `releases/:id`, `artists/:id`): retries on 502/503/504, in-memory cache, identical in-flight requests merged.
+- [x] **Deezer catalog** (`DeezerCatalog`, behind the `MusicCatalog` protocol) instead of tracks.monochrome.st, which lagged weeks behind (Justice's single "Pusher" was still missing a month after release). Searches tracks, albums and artists; track and disc numbers, ISRC, labels, full discography, duplicate editions removed, retry on the quota error.
+- [x] apibay provider (categories 101/104/199).
+- [x] Release name parsing (format, 24-bit, bitrate, year, collection, 5.1, vinyl, image + CUE).
+- [x] Release ranking (artist required, title, year, format, seeders, size).
+- [x] Picking a track's file inside an album torrent (number, title, disc).
+- [x] `TorrentStreamSession` (a new streamer per play, 127.0.0.1 address, two-step purge at launch).
+- [x] `PlayerController`:
+  - tries up to 4 torrents per album and stays on the chosen one;
+  - skips tracks with no source automatically;
+  - Now Playing and remote commands;
+  - background audio session.
+- [x] Interface: search, album (available sources), artist, mini player, player screen (torrent health, queue).
+- [x] **End-to-end playback verified** on real swarms (albums, singles, packs, race between torrents).
 
-## Phase 2 — Moteur PopcornTorrent (branche `music-multifile`, clone local `../PopcornTorrent`)
-- [x] **Changer de fichier dans un même torrent sans le relancer** : `switchToFileWithSelection:readyToPlay:failure:error:`. Les pairs, la métadonnée et les morceaux déjà téléchargés sont gardés. L'app l'utilise pour la piste suivante d'un même album.
-- [x] **Préchargement de la piste suivante** : `prefetchFileAtIndex:`, à basse priorité derrière la fenêtre, dans le vrai fichier et non dans le part file. L'app précharge la piste suivante d'un même album.
-- [x] **Métadonnée dans les données de reprise** (`save_info_dict`) : un magnet déjà joué redémarre sans DHT.
-- [x] `applyPriorities` ne remet plus à zéro les autres fichiers du torrent.
-- [x] 3 tests hors ligne : changement de fichier, préchargement, métadonnée dans la reprise. 52 tests au total, 0 échec.
-- [x] **Plusieurs torrents actifs par session** : la piste suivante d'un autre album démarre sur un deuxième streamer préparé à l'avance, bridé à 512 Kio/s (`downloadRateLimit`) tant que le fichier en cours n'est pas complet, puis promu quand le titre arrive. Testé sur deux torrents en parallèle, un serveur chacun.
-- [x] **Course entre torrents** : au démarrage d'un titre, les 3 meilleurs torrents candidats démarrent ensemble et le premier prêt joue ; les autres s'arrêtent (leurs données restent en cache). Ceux qui ne contiennent pas le titre sont écartés. Le torrent en cours ou préparé reprend seul, sans course.
-- [x] **Relecture depuis le cache** : le torrent de chaque titre joué est mémorisé (1 500 titres). Rejoué, un titre dont le torrent est en cache démarre de là sans recherche catalogue ni fournisseurs (environ 1 s au lieu de 8 après relance). Les données de reprise sont écrites dès les métadonnées, à la fin du fichier et en arrière-plan, plus seulement à l'arrêt : une app tuée pendant la lecture reprend aussi depuis le disque.
-- [x] **Profil « audio »** (`PTStreamProfileAudio`) : tête prête de 512 Kio, fenêtre de 8 Mio devant le lecteur (seule la tête en priorité maximale), dernière pièce attendue seulement pour M4A/MP4/ALAC (`moov` en fin), ni FLAC ni MP3.
-- [x] **Cache persistant** :
-  - un dossier par torrent, nommé par son info-hash (`directoryName`) ;
-  - les données de reprise sont gardées après la lecture ;
-  - au-delà du quota, les moins récemment écoutés partent en premier ;
-  - jamais le torrent en cours ni le préparé ;
-  - réglages : taille utilisée, quota, vider.
-  Politique de partage : aucun seeding en dehors de la lecture.
-- [x] **Partage pendant la lecture** : limite d'envoi pour toute la session (`uploadRateLimit`, 128 Kio/s par défaut) ; envoi coupé (`uploadsAllowed`) sur réseau mobile, sauf si autorisé, et en mode données réduites (`NWPathMonitor`). Coupé veut dire aucun créneau d'envoi, pas de pièces « allowed fast », et plus d'exemption pour le réseau local. Réglages : limite, réseau mobile (iOS), état actuel.
-- [x] **Arrière-plan iOS** :
-  - les flux tournent tant que l'audio joue (iOS ne suspend pas l'app) ;
-  - un détecteur de suspension dans le moteur rouvre le réseau au réveil après une pause, par exemple pour une reprise depuis l'écran verrouillé ;
-  - une tâche d'arrière-plan couvre le chargement entre deux titres ;
-  - les interruptions (appels) et le débranchement du casque mettent en pause.
-- [ ] Vérifier l'arrière-plan sur un vrai iPhone : écran verrouillé, enchaînement de titres d'albums différents, reprise après 5 min de pause.
-- [x] **Pistes découpées par CUE** : une image par disque avec sa feuille. La feuille est lue à part, tout de suite (`fetchFileAtIndex:`, pièces avec échéance). La piste est jouée comme une plage de temps de l'image (`forwardPlaybackEndTime`). La piste suivante de la même image ne change pas de fichier. Sans feuille lisible, la plage est estimée d'après les durées du catalogue. Analyse UTF-8 ou Windows-1252, numérotation différente du catalogue rattrapée par le titre.
-- [ ] Remettre `project.yml` sur l'URL GitHub une fois la branche fusionnée et poussée.
+## Phase 2 — PopcornTorrent engine (branch `music-multifile` of [RougeCiel/PopcornTorrent](https://github.com/RougeCiel/PopcornTorrent/tree/music-multifile), proposed upstream in [Radiomyme/PopcornTorrent#1](https://github.com/Radiomyme/PopcornTorrent/pull/1))
+- [x] **Switch files within a torrent without restarting it**: `switchToFileWithSelection:readyToPlay:failure:error:`. Peers, metadata and pieces already downloaded are kept. The app uses it for the next track of the same album.
+- [x] **Prefetching the next track**: `prefetchFileAtIndex:`, at low priority behind the window, into the real file rather than the part file. The app prefetches the next track of the same album.
+- [x] **Metadata in the resume data** (`save_info_dict`): a magnet played before restarts without the DHT.
+- [x] `applyPriorities` no longer resets the torrent's other files.
+- [x] 3 offline tests: file switch, prefetch, metadata in resume data. 52 tests in total, 0 failures.
+- [x] **Several active torrents per session**: the next track from another album starts on a second streamer prepared ahead of time, capped at 512 KiB/s (`downloadRateLimit`) until the current file is complete, then promoted when its track comes up. Tested on two torrents in parallel, one server each.
+- [x] **Race between torrents**: when a track starts, the 3 best candidate torrents start together and the first one ready plays; the others stop (their data stays in the cache). Those that do not contain the track are discarded. The current or prepared torrent resumes alone, without a race.
+- [x] **Replay from the cache**: the torrent of every track played is remembered (1,500 tracks). Played again, a track whose torrent is cached starts from there without a catalog or provider search (about 1 s instead of 8 after a relaunch). Resume data is written as soon as the metadata arrives, at the end of the file and in the background, not only on stop: an app killed during playback also resumes from disk.
+- [x] **"Audio" profile** (`PTStreamProfileAudio`): 512 KiB ready head, an 8 MiB window ahead of the player (only the head at top priority), last piece awaited only for M4A/MP4/ALAC (`moov` at the end), neither FLAC nor MP3.
+- [x] **Persistent cache**:
+  - one folder per torrent, named after its info-hash (`directoryName`);
+  - resume data is kept after playback;
+  - over the quota, the least recently played go first;
+  - never the current or the prepared torrent;
+  - settings: size used, quota, clear.
+  Sharing policy: no seeding outside playback.
+- [x] **Sharing during playback**: an upload limit for the whole session (`uploadRateLimit`, 128 KiB/s by default); uploads turned off (`uploadsAllowed`) on cellular unless allowed, and in Low Data Mode (`NWPathMonitor`). Off means no upload slot, no "allowed fast" pieces, and no more exemption for the local network. Settings: limit, cellular (iOS), current state.
+- [x] **No local network discovery**: UPnP, NAT-PMP and LSD off on every platform (`localNetworkDiscoveryAllowed`): no port opened on the router, no torrent announced to the local network.
+- [x] **iOS background**:
+  - streams keep running while audio plays (iOS does not suspend the app);
+  - a suspension detector in the engine (`reopensNetworkAfterSuspension`) reopens the network on wake after a pause, for example when resuming from the lock screen;
+  - a background task covers loading between two tracks;
+  - interruptions (calls) and unplugging headphones pause playback.
+- [ ] Check the background behaviour on a real iPhone: locked screen, tracks from different albums in a row, resuming after a 5 min pause.
+- [x] **Tracks split by CUE**: one image per disc with its sheet. The sheet is read separately, right away (`fetchFileAtIndex:`, pieces with deadlines). The track plays as a time range of the image (`forwardPlaybackEndTime`). The next track of the same image does not switch files. Without a readable sheet, the range is estimated from the catalog durations. UTF-8 or Windows-1252 parsing; numbering that differs from the catalog is matched by title.
+- [x] `project.yml` points to the GitHub fork (URL + branch) instead of the local clone.
 
 ## Phase 3 — Sources
-- [x] **Fournisseurs Knaben et torrents-csv** en parallèle d'apibay, fusionnés par info-hash. Requêtes courtes (titre nettoyé, deux premiers artistes, sans accents, artiste seul, « discography » pour les singles). Correspondance d'artiste et de titre par mots entiers, noms HTML décodés. Sur 90 sorties tirées au hasard, 64 ont un torrent accepté au lieu de 33. Le lecteur essaie 6 torrents au lieu de 4.
-- [x] **Internet Archive** (archive.org) comme fournisseur : chaque élément a un torrent, seedé par l'Archive avec ses serveurs en web seeds (HTTP), donc lisible sans pair. Le `.torrent` est récupéré à la première lecture (métadonnées immédiates), le magnet ensuite. Couvre le Live Music Archive d'eTree (concerts), les netlabels et des albums déposés par les utilisateurs. Prêt en 7 s sur un FLAC de test.
-- [x] **Bandcamp en secours** (HTTP direct, MP3 128 kbit/s) : quand aucun torrent ne joue un titre, la page Bandcamp de l'artiste (recherche du site, `data-tralbum`) le joue si elle le diffuse. Correspondance par artiste et titre de l'album ou du titre, puis par titre de piste (ou numéro et durée). La file grise un titre seulement s'il n'a ni torrent ni flux Bandcamp. Téléchargements hors ligne aussi : sans torrent, les titres viennent de Bandcamp (dossier `bandcamp-<id>`) ; les titres absents du torrent téléchargé sont complétés depuis Bandcamp.
-- [x] ~~**SoundCloud en secours**~~ : retiré, jamais utilisé (il fallait les identifiants d'une app SoundCloud). Les sources directes sont Bandcamp, Audiomack et hearthis.at.
-- [x] **hearthis.at** (API publique, sans clé) : sets DJ, mixes et lives de 20 min et plus, lus en MP3 depuis hearthis. « Sets du moment » à l'accueil, « Sets et lives » sur la page d'un artiste (ses propres sets et ceux enregistrés par d'autres, sans ses homonymes), « Sets DJ » dans les résultats de recherche. C'est aussi la dernière source directe pour un titre du catalogue, après Bandcamp et SoundCloud, quand l'artiste l'y a mis (même titre, même durée). Vérifié dans le simulateur (Justice, live à Glastonbury 2024).
-- [x] **Audiomack** (Data API officielle, OAuth 1.0a signé avec la clé de l'utilisateur, demandée à Audiomack) : une étagère « Audiomack » dans la recherche, et une source directe pour un titre du catalogue sans torrent, si son artiste l'a publié (même titre, même durée quand l'API la donne). La recherche de correspondance n'appelle jamais `/play`. Comme l'URL signée expire en quelques secondes, le MP3 est récupéré d'une seule requête dans un cache d'écoute (les 40 derniers) puis lu en local ; l'AutoMix s'applique donc aussi. Écoute seulement : exclu des téléchargements. Signature vérifiée sur l'exemple de la RFC 5849 ; non vérifié en direct faute de clé. À confirmer à la première clé : la forme exacte des réponses de recherche et de `/play` (lecture tolérante en attendant).
-- [x] **Bitsearch** (index DHT, catégorie musique) en 4e fournisseur. **Autres sorties du même morceau** : quand l'album d'un titre n'a pas de torrent, ou seulement avec moins de 3 seeders, l'app cherche le morceau sur d'autres disques de l'artiste (album d'un single, best-of) via Deezer et prend la sortie la mieux partagée. (La source Torznab optionnelle a été retirée, jamais utilisée.) Sur 47 albums de radios, 39 ont maintenant une source au lieu de 37 ; 3 des 9 titres restants se lisent depuis une autre sortie. Les autres sites publics testés (1337x, TorrentGalaxy, LimeTorrents, BTDigg, TheRARBG…) sont bloqués par DNS ou Cloudflare.
-- [x] Catalogue : la recherche ajoute `/search/releases`, et la page artiste complète sa discographie (l'API la limite à 10 albums et 10 singles).
-- [x] Correspondance plus stricte : un torrent « Lone Justice - … » n'est plus pris pour un album de Justice (dans « Artiste - Album », pas d'autres mots avant le nom, « The » excepté) ; les sigles (« D.A.N.C.E. ») et les mots courts se comparent en mots entiers dans les noms de fichiers.
-- [x] Durées comparées pour écarter un autre enregistrement : une autre sortie du titre (single → album) doit avoir la même durée à 3 % près, Bandcamp aussi, et un fichier de torrent beaucoup plus court ou plus long que la piste du catalogue (live, version radio) écarte ce torrent et relance la piste sur une autre source.
-- [ ] Singles récents et sorties de niche sans torrent public ni page Bandcamp : rien à faire côté app, faute de source.
-- [x] **Discographie complète** (page artiste › Tout afficher, dès 7 sorties dans une étagère) : filtre Albums / Singles et EP / Compilations, tri plus récentes, plus anciennes (par année, sans date en dernier) ou par titre (par lettre, accents ignorés, chiffres sous « # »), tri mémorisé.
-- [x] Interface : pagination de la recherche (défilement infini des titres, albums et artistes, page suivante de Deezer).
-- [x] File d'attente résolue à l'avance : pendant la lecture, les 3 pistes suivantes (après la préparation de la suivante) ont leur sortie et leurs torrents cherchés et mis en cache ; celles sans aucune source sont grisées avant leur tour. Recherches simultanées d'une même sortie fusionnées. À vérifier sur un vrai essaim.
-- [x] Packs de discographie pour les singles et EP (recherche « artiste discography », nom du pack vérifié) avec vérification des fichiers : dans un pack, le fichier du dossier de la sortie l'emporte, une autre version (live, remix, instrumental, acoustique, démo) n'est pas prise, et un pack sans le titre est écarté. Un téléchargement ne prend que les fichiers trouvés.
-- [x] Cible de qualité dans les réglages (Hi-Res 24 bits, sans perte CD, MP3 320) et option « sans perte uniquement ».
-- [x] Qualité adaptée au débit mesuré : après 15 s d'attente en 90 s pendant que l'essaim livre moins que le débit du fichier (taille du torrent / durée de la sortie), la piste reprend au même endroit depuis un torrent de la sortie au plus 60 % aussi lourd (MP3 pour un FLAC), le mieux partagé ; le reste de la sortie suit. « Sans perte uniquement » est respecté. À vérifier sur un vrai essaim lent.
-- [x] Disponibilité affichée dans les listes : la file regarde les 3 titres suivants et grise ceux sans source.
+- [x] **Knaben and torrents-csv providers** alongside apibay, merged by info-hash. Short queries (cleaned title, first two artists, no accents, artist alone, "discography" for singles). Artist and title matched on whole words, HTML-decoded names. Out of 90 random releases, 64 have an accepted torrent instead of 33. The player tries 6 torrents instead of 4.
+- [x] **Internet Archive** (archive.org) as a provider: every item has a torrent, seeded by the Archive with its servers as web seeds (HTTP), so it plays without peers. The `.torrent` is fetched on the first play (immediate metadata), the magnet afterwards. Covers eTree's Live Music Archive (concerts), netlabels and albums uploaded by users. Ready in 7 s on a test FLAC.
+- [x] **Bandcamp as a fallback** (direct HTTP, 128 kbit/s MP3): when no torrent plays a track, the artist's Bandcamp page (site search, `data-tralbum`) plays it if it streams it. Matched on artist and album or track title, then on track title (or number and duration). The queue greys out a track only if it has neither a torrent nor a Bandcamp stream. Offline downloads too: without a torrent, tracks come from Bandcamp (folder `bandcamp-<id>`); tracks missing from the downloaded torrent are completed from Bandcamp.
+- [x] ~~**SoundCloud as a fallback**~~: removed, never used (it needed a SoundCloud app's credentials). The direct sources are Bandcamp, Audiomack and hearthis.at.
+- [x] **hearthis.at** (public API, no key): DJ sets, mixes and live sets of 20 min or more, played as MP3 from hearthis. "Trending sets" on the home screen, "Sets and live" on an artist page (their own sets and those recorded by others, without namesakes), "DJ sets" in the search results. It is also the last direct source for a catalog track, after Bandcamp, when the artist uploaded it there (same title, same duration). Verified in the simulator (Justice, live at Glastonbury 2024).
+- [x] **Audiomack** (official Data API, OAuth 1.0a signed with the user's own key, requested from Audiomack): an "Audiomack" shelf in search, and a direct source for a catalog track without a torrent, if its artist published it (same title, same duration when the API gives it). Matching never calls `/play`. As the signed URL expires within seconds, the MP3 is fetched in a single request into a listening cache (the last 40) and then played locally, so AutoMix applies too. Listening only: excluded from downloads. Signature verified against the RFC 5849 example; not verified live for lack of a key. To confirm with the first key: the exact shape of the search and `/play` responses (tolerant parsing until then).
+- [x] **Bitsearch** (DHT index, music category) as a 4th provider. **Other releases of the same song**: when a track's album has no torrent, or only with fewer than 3 seeders, the app looks for the song on the artist's other records (a single's album, a best-of) through Deezer and takes the best-seeded release. (The optional Torznab source was removed, never used.) Out of 47 radio albums, 39 now have a source instead of 37; 3 of the 9 remaining tracks play from another release. The other public sites tried (1337x, TorrentGalaxy, LimeTorrents, BTDigg, TheRARBG…) are blocked by DNS or Cloudflare.
+- [x] Catalog: search adds `/search/releases`, and the artist page completes the discography (the API caps it at 10 albums and 10 singles).
+- [x] Stricter matching: a "Lone Justice - …" torrent is no longer taken for a Justice album (in "Artist - Album", no other words before the name, "The" excepted); acronyms ("D.A.N.C.E.") and short words are compared as whole words in file names.
+- [x] Durations compared to rule out another recording: another release of the track (single → album) must have the same duration within 3 %, Bandcamp too, and a torrent file much shorter or longer than the catalog track (live, radio edit) rules that torrent out and restarts the track on another source.
+- [ ] Recent singles and niche releases with no public torrent or Bandcamp page: nothing to do on the app side, for lack of a source.
+- [x] **Full discography** (artist page › Show all, from 7 releases in a shelf): Albums / Singles and EPs / Compilations filter; sort by newest, oldest (by year, undated last) or by title (by letter, accents ignored, digits under "#"); the sort is remembered.
+- [x] Interface: search pagination (infinite scrolling of tracks, albums and artists, Deezer's next page).
+- [x] Queue resolved ahead of time: during playback, the next 3 tracks (after preparing the next one) have their release and torrents looked up and cached; those with no source at all are greyed out before their turn. Simultaneous searches for the same release are merged. To verify on a real swarm.
+- [x] Discography packs for singles and EPs (search "artist discography", pack name checked) with file checks: in a pack, the file in the release's folder wins, another version (live, remix, instrumental, acoustic, demo) is not taken, and a pack without the track is discarded. A download takes only the files found.
+- [x] Quality target in the settings (Hi-Res 24-bit, CD lossless, MP3 320) and a "lossless only" option.
+- [x] Quality adapted to the measured throughput: after 15 s of waiting within 90 s while the swarm delivers less than the file's bitrate (torrent size / release duration), the track resumes at the same position from a torrent of the release at most 60 % as heavy (MP3 for a FLAC), the best seeded; the rest of the release follows. "Lossless only" is respected. To verify on a real slow swarm.
+- [x] Availability shown in lists: the queue checks the next 3 tracks and greys out those with no source.
 
-## Phase 4 — Lecteur
-- [x] **Enchaînement sans blanc et fondu enchaîné** (`TransitionPolicy`) : le titre suivant est mis en file dans l'`AVQueuePlayer` dès que son fichier est prêt (lu depuis le disque s'il est complet). Le fondu enchaîné (réglage de 1 à 12 s) passe par un second lecteur avec une courbe à puissance égale. Reste à faire : l'élément HTTP du moteur ne signale pas sa fin, donc un repli (temps ≥ durée + 0,3 s) laisse un court blanc après une piste diffusée ; à corriger côté PopcornTorrent (fin de la réponse à porte).
-- [x] **AutoMix** (comme celui d'Apple Music, d'après les idées de VertexSelection/automix-engine, réécrit en Swift sans son code ni ses modèles) : `AudioAnalyzer` (Accelerate) lit la dernière minute du titre en cours et le début du suivant. Il en tire le tempo, la grille de temps et les temps forts (temps marqué au kick), le volume, et la part de voix (bande 300 Hz–3,4 kHz tonale). `AutoMixPlanner` fait entrer le suivant sur un temps fort, calé au tempo du premier (±6 %), avec 32, 16 ou 8 temps de chevauchement. Il choisit la sortie pour ne pas couper une phrase chantée, échange les basses sur une mesure (shelf dans le tap) et ramène le titre entrant à son tempo en 6,5 s. Quand le rythme n'est pas commun, il fait un fondu qui saute les silences. Les deux lecteurs démarrent sur l'horloge hôte. Le réglage est dans Lecture et vaut pour les titres téléchargés ou en cache ; le fondu enchaîné reste le repli. Différences avec automix-engine : pas de séparation de stems (Demucs) ni de CUE-DETR, donc pas d'échange de voix stem par stem. Vérifié dans le simulateur (Genesis → Let There Be Light : 32 temps, ×1,0018) et sur 4 enchaînements réels (tempos justes, analyse en 0,7 s).
-- [x] **Reprise sur blocage** (`StallPolicy`) : un élément en échec ou bloqué 12 s (36 s si des octets arrivent encore) est rouvert à la même position, au plus 2 fois par minute. Au-delà, la source est abandonnée et le titre suivant démarre. Reste à faire : diagnostic via `firstMissingOffset` et bascule vers un autre torrent.
-- [x] Égaliseur par `MTAudioProcessingTap` : biquads de 3 à 32 bandes, préampli, préréglages (iOS, macOS, tvOS).
-- [x] **Fluidité** : pochettes demandées au CDN Deezer à la taille affichée (120 à 1000 px), réduites hors du fil principal et gardées en cache mémoire et disque ; tap d'égaliseur sans allocation (environ 6 fois moins de CPU pendant la lecture).
-- [x] **Sortie audio** dans le même tap : normalisation ReplayGain (par titre ou par album, préampli, limitée par le pic) lue dans les commentaires Vorbis des FLAC et les trames TXXX des MP3, mono, crossfeed pour le casque (3 niveaux).
-- [x] AutoEQ : correction par casque (8 850 mesures, index gardé une semaine), appliquée avant l'égaliseur.
-- [x] **Aléatoire et répétition** (`QueueOrder`) : la file est mélangée autour du titre en cours et reprend son ordre quand on désactive l'aléatoire. Répétition de la file ou du titre, préparée sans blanc. **Minuteur de sommeil** (5 à 90 min ou fin du titre). La vitesse de lecture a été retirée. Commandes de répétition et d'aléatoire sur l'écran verrouillé.
-- [x] Radio d'artiste ou de titre et lecture automatique en fin de file (radio Deezer, titres populaires d'abord).
-- [x] Ogg Opus et Vorbis sans VLCKit : AVFoundation les lit sur les systèmes récents, en HTTP aussi (vérifié sur macOS 26). Les fichiers `.ogg`, `.opus`, `.oga` et les torrents Opus/Ogg sont pris quand le système les lit (test à l'exécution), écartés sinon.
+## Phase 4 — Player
+- [x] **Gapless playback and crossfade** (`TransitionPolicy`): the next track is queued in the `AVQueuePlayer` as soon as its file is ready (read from disk if complete). The crossfade (1 to 12 s setting) goes through a second player with an equal-power curve. Still to do: the engine's HTTP item does not signal its end, so a fallback (time ≥ duration + 0.3 s) leaves a short gap after a streamed track; to fix in PopcornTorrent (end of the gated response).
+- [x] **AutoMix** (like Apple Music's, from the ideas of VertexSelection/automix-engine, rewritten in Swift without its code or models): `AudioAnalyzer` (Accelerate) reads the last minute of the current track and the start of the next. It derives the tempo, the beat grid and the downbeats (kick-marked beats), the loudness, and the vocal share (tonal 300 Hz–3.4 kHz band). `AutoMixPlanner` brings the next track in on a downbeat, matched to the first one's tempo (±6 %), with 32, 16 or 8 beats of overlap. It picks the exit point so as not to cut a sung phrase, swaps the bass over one bar (shelf in the tap) and brings the incoming track back to its own tempo over 6.5 s. When there is no common rhythm, it does a fade that skips silences. Both players start on the host clock. The setting is under Playback and applies to downloaded or cached tracks; the crossfade remains the fallback. Differences from automix-engine: no stem separation (Demucs) or CUE-DETR, so no stem-by-stem vocal swap. Verified in the simulator (Genesis → Let There Be Light: 32 beats, ×1.0018) and on 4 real transitions (correct tempos, analysis in 0.7 s).
+- [x] **Recovery from stalls** (`StallPolicy`): an item that failed or stalled for 12 s (36 s if bytes are still arriving) is reopened at the same position, at most twice a minute. Beyond that, the source is dropped and the next track starts. Still to do: diagnosis via `firstMissingOffset` and switching to another torrent.
+- [x] Equalizer via `MTAudioProcessingTap`: biquads with 3 to 32 bands, preamp, presets (iOS, macOS, tvOS).
+- [x] **Smoothness**: covers requested from the Deezer CDN at the displayed size (120 to 1000 px), downscaled off the main thread and kept in memory and disk caches; allocation-free equalizer tap (about 6 times less CPU during playback).
+- [x] **Audio output** in the same tap: ReplayGain normalization (track or album, preamp, peak-limited) read from FLAC Vorbis comments and MP3 TXXX frames, mono, headphone crossfeed (3 levels).
+- [x] AutoEQ: per-headphone correction (8,850 measurements, index kept for a week), applied before the equalizer.
+- [x] **Shuffle and repeat** (`QueueOrder`): the queue is shuffled around the current track and returns to its order when shuffle is turned off. Repeat queue or track, prepared gaplessly. **Sleep timer** (5 to 90 min or end of track). Playback speed was removed. Repeat and shuffle controls on the lock screen.
+- [x] Artist or track radio and autoplay at the end of the queue (Deezer radio, popular tracks first).
+- [x] Ogg Opus and Vorbis without VLCKit: AVFoundation plays them on recent systems, over HTTP too (verified on macOS 26). `.ogg`, `.opus`, `.oga` files and Opus/Ogg torrents are taken when the system plays them (runtime check), discarded otherwise.
 
-## Phase 5 — Hors ligne
-- [x] **Albums téléchargés** (onglet Bibliothèque, bouton sur la page d'un album) :
-  - un album à la fois, par un `PTTorrentStreamer` (le `PTTorrentDownloadManager` ne prend qu'un fichier vidéo par torrent) : le premier titre « streamé », les autres préchargés (`DownloadPlan`), images et feuilles CUE comprises ;
-  - dans le dossier du cache (ce qui a déjà été écouté resservira), puis chaque fichier complet est lié en dur dans Application Support/Monochrome/Downloads/<info-hash>/ : il reste quand le cache libère le torrent, sans seconde copie ;
-  - lecture hors ligne depuis les fichiers (plages des images CUE comprises), enchaînement sans blanc entre titres téléchargés ;
-  - file d'attente reprise au lancement ; un torrent tenu par le lecteur attend la fin de la lecture ;
-  - un torrent fini avant que les autres fichiers soient demandés est relancé sur un fichier manquant (le moteur ne reprend pas un torrent fini mis en pause : voir plus bas).
-- [x] Moteur : `prefetchFileAtIndex:` (et `fetchFileAtIndex:`) sur un torrent fini le relance : reprise s'il était en pause, nouvelle annonce aux trackers et au DHT, et une tentative de connexion qui remet ses seeds parmi les candidats (libtorrent les en avait retirés). Test hors ligne : la piste suivante se télécharge en 3 s sans redonner le seed.
-- [x] Téléchargements en arrière-plan sur iOS : sur iOS 26, une tâche de traitement continu (`BGContinuedProcessingTask`) démarre avec le téléchargement et le poursuit en arrière-plan, progression affichée par le système ; en quittant l'app, les ~30 s accordées ; une tâche de traitement (`BGProcessingTask`, réseau requis) reprend la file inachevée quand l'appareil est au repos. À vérifier sur un vrai iPhone (le simulateur ne lance pas ces tâches seul).
-- [x] **Playlists et discographies** : bouton Télécharger sur une playlist et sur les titres aimés (de chaque album, seul le fichier du titre est récupéré ; compteur « 2/5 », arrêt) ; « Tout télécharger » sur la discographie (sorties affichées par le filtre, un album à la fois). Les titres pris un par un s'ajoutent à l'album déjà présent ; l'album entier téléchargé ensuite remplace les fichiers venus d'un autre torrent. La sortie du titre est celle du catalogue (pas d'autre sortie du même morceau comme à la lecture).
-- [x] Étiquetage et export : Téléchargements › appui long › Exporter… copie l'album dans un dossier « Artiste - Album (Année) » choisi dans Fichiers ou le Finder, pistes « 03 Titre.flac », étiquetées depuis le catalogue (titre, artistes, album, numéros de piste et de disque, année, ISRC, label) avec la pochette 1000×1000 intégrée (FLAC : commentaires Vorbis et bloc PICTURE, MP3 : ID3v2.4), et `cover.jpg` à côté. Les fichiers de l'app ne sont pas modifiés (liés au cache des flux). Images de disque copiées telles quelles avec leur CUE. Vérifié dans le simulateur et avec ffprobe.
+## Phase 5 — Offline
+- [x] **Downloaded albums** (Library tab, button on an album page):
+  - one album at a time, through a `PTTorrentStreamer` (`PTTorrentDownloadManager` takes only one video file per torrent): the first track "streamed", the others prefetched (`DownloadPlan`), images and CUE sheets included;
+  - in the cache folder (what has already been played is reused), then every complete file is hard-linked into Application Support/Monochrome/Downloads/<info-hash>/: it stays when the cache releases the torrent, without a second copy;
+  - offline playback from the files (CUE image ranges included), gapless between downloaded tracks;
+  - the queue resumes at launch; a torrent held by the player waits for playback to end;
+  - a torrent finished before its other files were requested is restarted on a missing file (the engine does not resume a finished torrent that was paused: see below).
+- [x] Engine: `prefetchFileAtIndex:` (and `fetchFileAtIndex:`) on a finished torrent restarts it: resume if it was paused, a new announce to trackers and the DHT, and a connection attempt that puts its seeds back among the candidates (libtorrent had removed them). Offline test: the next track downloads in 3 s without the seed being given again.
+- [x] Background downloads on iOS: on iOS 26, a continued processing task (`BGContinuedProcessingTask`) starts with the download and carries it on in the background, with progress shown by the system; on leaving the app, the ~30 s granted; a processing task (`BGProcessingTask`, network required) resumes the unfinished queue when the device is idle. To verify on a real iPhone (the simulator does not launch these tasks by itself).
+- [x] **Playlists and discographies**: Download button on a playlist and on liked tracks (from each album, only the track's file is fetched; "2/5" counter, stop); "Download all" on the discography (releases shown by the filter, one album at a time). Tracks taken one by one are added to the album already present; the whole album downloaded later replaces the files that came from another torrent. The track's release is the catalog's (not another release of the same song, as during playback).
+- [x] Tagging and export: Downloads › long press › Export… copies the album into an "Artist - Album (Year)" folder chosen in Files or the Finder, tracks named "03 Title.flac", tagged from the catalog (title, artists, album, track and disc numbers, year, ISRC, label) with the 1000×1000 cover embedded (FLAC: Vorbis comments and PICTURE block, MP3: ID3v2.4), and `cover.jpg` next to them. The app's files are not modified (linked to the stream cache). Disc images copied as they are with their CUE. Verified in the simulator and with ffprobe.
 
-## Phase 6 — Fonctions
+## Phase 6 — Features
 
-- Aucun appel aux domaines de Monochrome (`*.monochrome.st`, `*.monochrome.tf`) : catalogue Deezer, pas de comptes ni de synchronisation Monochrome. L'ancien client `tracks.monochrome.st` est retiré.
-- [x] **Bibliothèque locale** (onglet Bibliothèque, `UserLibrary`, Application Support/Monochrome/user-library.json) :
-  - titres aimés (cœur sur l'écran de lecture, menu d'un titre), albums ajoutés (cœur sur la page d'un album), artistes suivis (bouton Suivre) ;
-  - historique : 500 écoutes, une réécoute dans les 30 min remonte l'entrée au lieu d'en ajouter une ; « Écoutés récemment » en tête de la Bibliothèque ;
-  - playlists : création, renommage, suppression, ajout depuis le menu d'un titre, l'écran de lecture ou la page d'un album, réordonnancement et retrait (iOS, macOS), pochette en mosaïque ;
-  - les téléchargements deviennent une page de la Bibliothèque.
-- [x] **Dossiers et épingles** : une playlist dans un dossier au plus (supprimer un dossier garde ses playlists), playlists et dossiers épinglés en tête (appui long › Épingler, Déplacer vers).
-- [x] **Import de la version web** (Bibliothèque › … › Importer depuis Monochrome web, iOS et macOS) : le JSON de Réglages › Exporter la bibliothèque. Titres aimés, albums, artistes, playlists et dossiers retrouvés dans Deezer (ISRC d'abord, sinon titre, artiste et durée à 5 s près) ; l'historique n'est pas repris (l'export perd ses dates). Ce qui existe déjà n'est pas doublé ; une playlist déjà importée n'est pas complétée par un second import.
-- [x] **Paroles** (LRCLIB) : bouton à côté du titre sur l'écran de lecture. Sur iPhone elles prennent la place de la pochette, sur grand écran celle de la file d'attente. Synchronisées : la ligne chantée est surlignée et centrée, un toucher sur une ligne y saute. Sinon texte brut, ou « Instrumental ». Recherche exacte (titre sans « feat. » ni mention de bande originale, artiste, album, durée), puis recherche libre à 5 s près, synchronisées d'abord. Cache disque (une absence est recherchée à nouveau après une semaine).
-- [x] **Scrobbling** (Réglages › Scrobbling) : ListenBrainz (jeton) ou un serveur Maloja (même API, autre adresse), Last.fm (clé d'API et secret de l'utilisateur, puis identifiants) et Libre.fm (identifiants). « En cours d'écoute » au début du titre, écoute comptée après la moitié du titre ou 4 min réellement entendues (les sauts ne comptent pas, titres de plus de 30 s). File sur disque, envoyée par lots de 50, gardée en cas d'échec. Jetons et clés de session dans le trousseau, mot de passe jamais gardé.
-- [ ] Scrobbling : vérifier une vraie connexion Last.fm et Libre.fm (seul le refus de ListenBrainz a été essayé).
-- [x] **Accueil** (Rechercher sans requête) : écoutés récemment (un titre par chanson), nouveautés des artistes suivis (90 derniers jours, 3 par artiste, 24 artistes au plus), sélection de la rédaction Deezer, titres, albums et artistes du classement Deezer. Rafraîchi après 30 min.
-- [x] Recommandations et exploration (Deezer) : « Artistes à découvrir » à l'accueil (artistes similaires à ceux que vous suivez, aimez et écoutez, sans ceux que vous connaissez déjà), « Artistes similaires » sur la page d'un artiste, « Playlists du moment » (playlists éditoriales et communautaires, avec leur page : lire, aléatoire), « Explorer par genre » (classements par genre : albums, titres, playlists, artistes). La sélection de la rédaction était déjà là.
-- [x] Liens profonds : `echo://` et `monochrome://` (album, artiste, titre, recherche), liens Deezer collés dans la recherche, bouton Partager sur albums et artistes.
-- [x] Intégrations Apple :
-  - CarPlay (iOS) : onglets Bibliothèque (titres aimés, écoutés récemment, playlists, albums), Téléchargements et Accueil (titres populaires, playlists du moment, sélection de la rédaction) ; choisir un titre lit la liste et ouvre « À l'écoute ». L'autorisation `com.apple.developer.carplay-audio` doit être accordée par Apple pour signer sur un appareil ; pas encore essayé sur un écran CarPlay.
-  - Widget « En cours de lecture » (iOS : petit, moyen, écran verrouillé) avec pochette, lecture/pause, précédent et suivant ; ses boutons agissent dans l'app. Vérifié dans le simulateur.
-  - App Intents (iOS et macOS) : lire une playlist, les titres aimés, les téléchargements, lecture/pause, titre suivant et précédent, avec des phrases Siri en français et dans Raccourcis.
-  - Top Shelf (tvOS) : écoutés récemment, titres aimés et albums ; un élément ouvre l'album ou lit le titre. Testé par tests unitaires, pas encore sur une Apple TV.
-  - Le partage passe par l'App Group `group.com.monochrome`, à déclarer dans le compte développeur.
+- No calls to Monochrome's domains (`*.monochrome.st`, `*.monochrome.tf`): Deezer catalog, no Monochrome accounts or sync. The old `tracks.monochrome.st` client is removed.
+- [x] **Local library** (Library tab, `UserLibrary`, Application Support/Monochrome/user-library.json):
+  - liked tracks (heart on the player screen, track menu), saved albums (heart on an album page), followed artists (Follow button);
+  - history: 500 plays, a replay within 30 min moves the entry up instead of adding one; "Recently played" at the top of the Library;
+  - playlists: create, rename, delete, add from a track's menu, the player screen or an album page, reorder and remove (iOS, macOS), mosaic cover;
+  - downloads become a page of the Library.
+- [x] **Folders and pins**: a playlist in at most one folder (deleting a folder keeps its playlists), pinned playlists and folders at the top (long press › Pin, Move to).
+- [x] **Import from the web version** (Library › … › Import from Monochrome web, iOS and macOS): the JSON from Settings › Export library. Liked tracks, albums, artists, playlists and folders found in Deezer (ISRC first, otherwise title, artist and duration within 5 s); history is not imported (the export loses its dates). What already exists is not duplicated; a playlist already imported is not completed by a second import.
+- [x] **Lyrics** (LRCLIB): button next to the title on the player screen. On iPhone they replace the cover, on large screens the queue. Synced: the line being sung is highlighted and centered, tapping a line jumps to it. Otherwise plain text, or "Instrumental". Exact search (title without "feat." or soundtrack mention, artist, album, duration), then a free search within 5 s, synced first. Disk cache (a miss is searched again after a week).
+- [x] **Scrobbling** (Settings › Scrobbling): ListenBrainz (token) or a Maloja server (same API, other address), Last.fm (the user's API key and secret, then credentials) and Libre.fm (credentials). "Now playing" at the start of the track, a listen counted after half the track or 4 min actually heard (seeks don't count, tracks over 30 s). Queue on disk, sent in batches of 50, kept on failure. Tokens and session keys in the Keychain, password never stored.
+- [ ] Scrobbling: verify a real Last.fm and Libre.fm login (only a ListenBrainz rejection has been tried).
+- [x] **Home** (Search with no query): recently played (one entry per song), new releases from followed artists (last 90 days, 3 per artist, at most 24 artists), Deezer editorial picks, tracks, albums and artists from the Deezer charts. Refreshed after 30 min.
+- [x] Recommendations and discovery (Deezer): "Artists to discover" on the home screen (artists similar to those you follow, like and play, without those you already know), "Similar artists" on an artist page, "Trending playlists" (editorial and community playlists, with their page: play, shuffle), "Browse by genre" (charts per genre: albums, tracks, playlists, artists). The editorial picks were already there.
+- [x] Deep links: `echo://` and `monochrome://` (album, artist, track, search), Deezer links pasted into search, Share button on albums and artists.
+- [x] Apple integrations:
+  - CarPlay (iOS): Library (liked tracks, recently played, playlists, albums), Downloads and Home tabs (popular tracks, trending playlists, editorial picks); picking a track plays the list and opens "Now Playing". The `com.apple.developer.carplay-audio` entitlement must be granted by Apple to sign for a device; not tried on a CarPlay screen yet.
+  - "Now Playing" widget (iOS: small, medium, lock screen) with cover, play/pause, previous and next; its buttons act in the app. Verified in the simulator.
+  - App Intents (iOS and macOS): play a playlist, liked tracks, downloads, play/pause, next and previous track, with Siri phrases in French and in Shortcuts.
+  - Top Shelf (tvOS): recently played, liked tracks and albums; an item opens the album or plays the track. Tested with unit tests, not yet on an Apple TV.
+  - Sharing goes through the App Group `group.com.monochrome`, to be declared in the developer account.

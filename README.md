@@ -1,10 +1,12 @@
 # Echo — Monochrome for Apple (iOS · macOS · tvOS)
 
-A native Swift / SwiftUI port of [Monochrome](https://github.com/monochrome-music/monochrome), built on the architecture of PopcornTimeTV:
+A native Swift / SwiftUI music player for Apple platforms. It started as a port of [Monochrome](https://github.com/monochrome-music/monochrome) and is still inspired by it (interface, features, import of a Monochrome web library), but it shares almost no code with it: Echo uses the Deezer catalog for metadata and streams audio from torrents.
+
+Its structure follows PopcornTimeTV:
 
 - **MonochromeKit** (framework, 3 platforms) holds the pure logic: models, the catalog client (Deezer, metadata only), torrent providers, release ranking, and picking a track's file inside an album torrent. The framework imports neither UIKit/AppKit nor the torrent engine.
 - **Monochrome/Shared** holds the code of the 3 apps: playback (`PlayerController`, which drives AVPlayer, and `TorrentStreamSession`, which drives PopcornTorrent) and the SwiftUI interface.
-- **Audio source: torrents.** [PopcornTorrent](https://github.com/RougeCiel/PopcornTorrent/tree/music-multifile) (libtorrent plus a local HTTP server that serves only verified pieces) streams the track's file. AVPlayer plays it from `http://127.0.0.1:<port>/<file>`.
+- **Audio source: torrents first** (direct sources such as Bandcamp as fallbacks). [PopcornTorrent](https://github.com/RougeCiel/PopcornTorrent/tree/music-multifile) (libtorrent plus a local HTTP server that serves only verified pieces) streams the track's file. AVPlayer plays it from `http://127.0.0.1:<port>/<file>`.
 
 ## Build
 
