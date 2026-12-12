@@ -1,20 +1,20 @@
-# Monochrome pour Apple (iOS · macOS · tvOS)
+# Echo — Monochrome for Apple (iOS · macOS · tvOS)
 
-Portage natif en Swift / SwiftUI de [Monochrome](../monochrome), sur l'architecture de PopcornTimeTV :
+A native Swift / SwiftUI port of [Monochrome](https://github.com/monochrome-music/monochrome), built on the architecture of PopcornTimeTV:
 
-- **MonochromeKit** (framework, 3 plateformes) contient la logique pure : modèles, client du catalogue (Deezer, métadonnées seulement), fournisseurs de torrents, classement des releases, choix du fichier d'une piste dans un torrent d'album. Le framework n'importe ni UIKit/AppKit ni le moteur torrent.
-- **Monochrome/Shared** contient le code des 3 apps : lecture (`PlayerController` qui pilote AVPlayer, `TorrentStreamSession` qui pilote PopcornTorrent) et interface SwiftUI.
-- **Source audio : torrent uniquement.** [PopcornTorrent](https://github.com/Radiomyme/PopcornTorrent) (libtorrent + serveur HTTP local qui ne sert que les morceaux vérifiés) diffuse le fichier de la piste. AVPlayer le lit sur `http://127.0.0.1:<port>/<fichier>`.
+- **MonochromeKit** (framework, 3 platforms) holds the pure logic: models, the catalog client (Deezer, metadata only), torrent providers, release ranking, and picking a track's file inside an album torrent. The framework imports neither UIKit/AppKit nor the torrent engine.
+- **Monochrome/Shared** holds the code of the 3 apps: playback (`PlayerController`, which drives AVPlayer, and `TorrentStreamSession`, which drives PopcornTorrent) and the SwiftUI interface.
+- **Audio source: torrents.** [PopcornTorrent](https://github.com/RougeCiel/PopcornTorrent/tree/music-multifile) (libtorrent plus a local HTTP server that serves only verified pieces) streams the track's file. AVPlayer plays it from `http://127.0.0.1:<port>/<file>`.
 
 ## Build
 
 ```bash
 brew install xcodegen
-xcodegen generate          # génère Monochrome.xcodeproj depuis project.yml
-open Monochrome.xcodeproj  # schémas MonochromeiOS / MonochromeMac / MonochrometvOS
+xcodegen generate          # generates Monochrome.xcodeproj from project.yml
+open Monochrome.xcodeproj  # schemes MonochromeiOS / MonochromeMac / MonochrometvOS
 ```
 
-Ne modifie jamais `Monochrome.xcodeproj` (il est généré) : modifie `project.yml`.
+Never edit `Monochrome.xcodeproj` (it is generated): edit `project.yml`.
 
 ## Tests
 
@@ -22,8 +22,8 @@ Ne modifie jamais `Monochrome.xcodeproj` (il est généré) : modifie `project.y
 tools/run-tests.sh
 ```
 
-Les tests unitaires de MonochromeKit tournent sur macOS, hors ligne, à partir des fixtures de `MonochromeTests/Fixtures`.
+The MonochromeKit unit tests run on macOS, offline, from the fixtures in `MonochromeTests/Fixtures`.
 
-## Feuille de route
+## Roadmap
 
-Voir [docs/ROADMAP.md](docs/ROADMAP.md).
+See [docs/ROADMAP.md](docs/ROADMAP.md).
