@@ -308,3 +308,52 @@ struct MonoPillButtonStyle: ButtonStyle {
         }
     }
 }
+
+// MARK: - Text links (artist / album names)
+
+/// A name that opens a page: plain text at rest; on tvOS a white plate when
+/// focused, the text turning dark (see `monoLinkForeground`).
+struct MonoTextLinkButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        #if os(tvOS)
+        FocusBody(configuration: configuration)
+        #else
+        configuration.label.opacity(configuration.isPressed ? 0.6 : 1)
+        #endif
+    }
+
+    #if os(tvOS)
+    private struct FocusBody: View {
+        let configuration: ButtonStyleConfiguration
+        @Environment(\.isFocused) private var isFocused
+
+        var body: some View {
+            configuration.label
+                .environment(\.monoFocused, isFocused)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 4)
+                .background { Capsule().fill(isFocused ? Mono.foreground : .clear) }
+                .padding(.horizontal, -14)
+                .scaleEffect(isFocused ? 1.04 : 1, anchor: .leading)
+                .shadow(color: .black.opacity(isFocused ? 0.4 : 0), radius: 16, y: 8)
+                .animation(.easeOut(duration: 0.15), value: isFocused)
+        }
+    }
+    #endif
+}
+
+private struct LinkForeground: ViewModifier {
+    let color: Color
+    @Environment(\.monoFocused) private var focused
+
+    func body(content: Content) -> some View {
+        content.foregroundStyle(focused ? Mono.primaryForeground : color)
+    }
+}
+
+extension View {
+    /// `color` at rest, dark on a focused white plate (tvOS).
+    func monoLinkForeground(_ color: Color) -> some View {
+        modifier(LinkForeground(color: color))
+    }
+}

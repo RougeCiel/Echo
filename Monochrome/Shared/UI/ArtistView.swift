@@ -193,7 +193,7 @@ struct ArtistView: View {
                         .font(MonoFont.secondary.weight(.semibold))
                         .foregroundStyle(Mono.mutedForeground)
                         #if os(tvOS)
-                        .buttonStyle(.bordered)
+                        .monoSecondaryButtonStyle()
                         #else
                         .buttonStyle(.plain)
                         #endif

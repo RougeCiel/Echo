@@ -237,20 +237,21 @@ struct ArtistLinks: View {
     var body: some View {
         HStack(spacing: 0) {
             ForEach(Array(artists.enumerated()), id: \.offset) { i, artist in
-                if i > 0 { Text(verbatim: ", ").foregroundStyle(Mono.mutedForeground) }
+                if i > 0 {
+                    Text(verbatim: ", ").foregroundStyle(Mono.mutedForeground)
+                        #if os(tvOS)
+                        .padding(.horizontal, 12) // clear of the focus plate
+                        #endif
+                }
                 if artist.id.isEmpty {
                     Text(artist.name).foregroundStyle(Mono.foreground)
                 } else {
                     NavigationLink(value: ArtistLink(id: artist.id)) {
                         Text(artist.name)
                             .fontWeight(.semibold)
-                            .foregroundStyle(Mono.foreground)
+                            .monoLinkForeground(Mono.foreground)
                     }
-                    #if os(tvOS)
-                    .buttonStyle(.bordered)
-                    #else
-                    .buttonStyle(.plain)
-                    #endif
+                    .buttonStyle(MonoTextLinkButtonStyle())
                 }
             }
         }

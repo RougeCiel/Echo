@@ -288,8 +288,9 @@ struct NowPlayingView: View {
                     .glassPanel(cornerRadius: 18 * Metrics.scale)
                     .transition(.opacity)
             } else {
+                let cover = lyricsInPlace ? width : width * Self.wideCoverScale
                 ArtworkView(url: track.artworkURL, cornerRadius: 18 * Metrics.scale)
-                    .frame(width: width, height: width)
+                    .frame(width: cover, height: cover)
                     .shadow(color: .black.opacity(0.4), radius: 40, y: 24)
                     .scaleEffect(player.isPlaying || player.phase.isLoading ? 1 : 0.94)
                     .animation(.spring(response: 0.45, dampingFraction: 0.8), value: player.isPlaying)
@@ -349,18 +350,23 @@ struct NowPlayingView: View {
         return id
     }
 
+    /// The cover's share of the column width beside the queue. Smaller on
+    /// tvOS, so the controls, actions and source fit under it on a TV.
+    #if os(tvOS)
+    private static let wideCoverScale: CGFloat = 0.5
+    #else
+    private static let wideCoverScale: CGFloat = 1
+    #endif
+
     /// The artists, opening the artist's page; a menu when there are several.
     @ViewBuilder
     private func artistLink(_ track: Track) -> some View {
-        let label = Text(track.artistLine)
-            .font(MonoFont.body)
-            .foregroundStyle(Color.white.opacity(0.72))
-            .lineLimit(1)
         let linkable = track.artists.filter { Self.catalogId($0.id) != nil }
+        let label = Text(track.artistLine).font(MonoFont.body).lineLimit(1).monoLinkForeground(Color.white.opacity(0.72))
         if let onOpen, Self.catalogId(track.id) != nil, !linkable.isEmpty {
             if linkable.count == 1 {
                 Button { onOpen(.artist(linkable[0].id)) } label: { label }
-                    .buttonStyle(.plain)
+                    .buttonStyle(MonoTextLinkButtonStyle())
                     .accessibilityHint("Ouvre la page de l'artiste")
             } else {
                 Menu {
@@ -369,7 +375,7 @@ struct NowPlayingView: View {
                     }
                 } label: { label }
                 .menuStyle(.button)
-                .buttonStyle(.plain)
+                .buttonStyle(MonoTextLinkButtonStyle())
                 .accessibilityHint("Choisir un artiste à ouvrir")
             }
         } else {
@@ -380,13 +386,10 @@ struct NowPlayingView: View {
     /// The album title, opening the album's page.
     @ViewBuilder
     private func albumLink(_ track: Track, title: String) -> some View {
-        let label = Text(title)
-            .font(MonoFont.secondary)
-            .foregroundStyle(Color.white.opacity(0.5))
-            .lineLimit(1)
+        let label = Text(title).font(MonoFont.secondary).lineLimit(1).monoLinkForeground(Color.white.opacity(0.5))
         if let onOpen, Self.catalogId(track.id) != nil, let releaseId = Self.catalogId(track.releaseId) {
             Button { onOpen(.album(releaseId)) } label: { label }
-                .buttonStyle(.plain)
+                .buttonStyle(MonoTextLinkButtonStyle())
                 .accessibilityHint("Ouvre la page de l'album")
         } else {
             label
@@ -509,8 +512,12 @@ struct NowPlayingView: View {
             } icon: { Image(systemName: player.sleepTimerActive ? "moon.fill" : "moon") }
             .font(MonoFont.caption)
             .monospacedDigit()
-            .foregroundStyle(player.sleepTimerActive ? Mono.foreground : Mono.mutedForeground)
+            .monoLinkForeground(player.sleepTimerActive ? Mono.foreground : Mono.mutedForeground)
         }
+        #if os(tvOS)
+        // The default tvOS menu draws a white plate even unfocused.
+        .buttonStyle(MonoTextLinkButtonStyle())
+        #endif
         .accessibilityLabel("Minuteur de sommeil")
     }
 
@@ -616,3 +623,4 @@ struct NowPlayingView: View {
         }
     }
 }
+
