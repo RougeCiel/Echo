@@ -4,19 +4,19 @@ A native Swift / SwiftUI music player for Apple platforms. It started as a port 
 
 Its structure follows PopcornTimeTV:
 
-- **MonochromeKit** (framework, 3 platforms) holds the pure logic: models, the catalog client (Deezer, metadata only), torrent providers, release ranking, and picking a track's file inside an album torrent. The framework imports neither UIKit/AppKit nor the torrent engine.
-- **Monochrome/Shared** holds the code of the 3 apps: playback (`PlayerController`, which drives AVPlayer, and `TorrentStreamSession`, which drives PopcornTorrent) and the SwiftUI interface.
+- **EchoKit** (framework, 3 platforms) holds the pure logic: models, the catalog client (Deezer, metadata only), torrent providers, release ranking, and picking a track's file inside an album torrent. The framework imports neither UIKit/AppKit nor the torrent engine.
+- **Echo/Shared** holds the code of the 3 apps: playback (`PlayerController`, which drives AVPlayer, and `TorrentStreamSession`, which drives PopcornTorrent) and the SwiftUI interface.
 - **Audio source: torrents first** (direct sources such as Bandcamp as fallbacks). [PopcornTorrent](https://github.com/RougeCiel/PopcornTorrent/tree/music-multifile) (libtorrent plus a local HTTP server that serves only verified pieces) streams the track's file. AVPlayer plays it from `http://127.0.0.1:<port>/<file>`.
 
 ## Build
 
 ```bash
 brew install xcodegen
-xcodegen generate          # generates Monochrome.xcodeproj from project.yml
-open Monochrome.xcodeproj  # schemes MonochromeiOS / MonochromeMac / MonochrometvOS
+xcodegen generate          # generates Echo.xcodeproj from project.yml
+open Echo.xcodeproj  # schemes EchoiOS / EchoMac / EchotvOS
 ```
 
-Never edit `Monochrome.xcodeproj` (it is generated): edit `project.yml`.
+Never edit `Echo.xcodeproj` (it is generated): edit `project.yml`.
 
 ## Tests
 
@@ -24,7 +24,7 @@ Never edit `Monochrome.xcodeproj` (it is generated): edit `project.yml`.
 tools/run-tests.sh
 ```
 
-The MonochromeKit unit tests run on macOS, offline, from the fixtures in `MonochromeTests/Fixtures`.
+The EchoKit unit tests run on macOS, offline, from the fixtures in `EchoTests/Fixtures`.
 
 ## Roadmap
 

@@ -7,7 +7,7 @@ Decisions made:
 - Structure modelled on PopcornTimeTV.
 
 ## Phase 1 — Skeleton ✅ (v0.1.0)
-- [x] XcodeGen project: 3 apps, `MonochromeKit` ×3, offline macOS tests.
+- [x] XcodeGen project: 3 apps, `EchoKit` ×3, offline macOS tests.
 - [x] Catalog client (`search`, `releases/:id`, `artists/:id`): retries on 502/503/504, in-memory cache, identical in-flight requests merged.
 - [x] **Deezer catalog** (`DeezerCatalog`, behind the `MusicCatalog` protocol) instead of tracks.monochrome.st, which lagged weeks behind (Justice's single "Pusher" was still missing a month after release). Searches tracks, albums and artists; track and disc numbers, ISRC, labels, full discography, duplicate editions removed, retry on the quota error.
 - [x] apibay provider (categories 101/104/199).

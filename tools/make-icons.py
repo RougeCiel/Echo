@@ -146,7 +146,7 @@ INFO = {"author": "xcode", "version": 1}
 
 
 def ios(root):
-    catalog = os.path.join(root, "Monochrome/iOS/Assets.xcassets")
+    catalog = os.path.join(root, "Echo/iOS/Assets.xcassets")
     contents(catalog, {"info": INFO})
     icon = os.path.join(catalog, "AppIcon.appiconset")
     write(os.path.join(icon, "AppIcon.png"), render(1024, 1024, BLACK, 640))
@@ -155,7 +155,7 @@ def ios(root):
 
 
 def mac(root):
-    catalog = os.path.join(root, "Monochrome/macOS/Assets.xcassets")
+    catalog = os.path.join(root, "Echo/macOS/Assets.xcassets")
     contents(catalog, {"info": INFO})
     icon = os.path.join(catalog, "AppIcon.appiconset")
     images = []
@@ -173,7 +173,7 @@ def mac(root):
 
 
 def tvos(root):
-    catalog = os.path.join(root, "Monochrome/tvOS/Assets.xcassets")
+    catalog = os.path.join(root, "Echo/tvOS/Assets.xcassets")
     contents(catalog, {"info": INFO})
     brand = os.path.join(catalog, "App Icon & Top Shelf Image.brandassets")
 

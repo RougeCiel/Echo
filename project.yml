@@ -1,6 +1,6 @@
-# Generate Monochrome.xcodeproj with: xcodegen generate
+# Generate Echo.xcodeproj with: xcodegen generate
 # (The .xcodeproj is generated: edit this file, never the project.)
-name: Monochrome
+name: Echo
 options:
   bundleIdPrefix: com.monochrome
   # French UI: system controls (Modifier, Annuler…) follow it.
@@ -32,28 +32,28 @@ packages:
 targets:
   # Platform-agnostic logic: models, catalog client, torrent sources and
   # matching. No UIKit/AppKit and no torrent engine (like PopcornKit).
-  MonochromeKit:
+  EchoKit:
     type: framework
     platform: [iOS, tvOS, macOS]
-    sources: [MonochromeKit]
+    sources: [EchoKit]
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.monochrome.kit.${platform}
         GENERATE_INFOPLIST_FILE: YES
-        PRODUCT_NAME: MonochromeKit
+        PRODUCT_NAME: EchoKit
 
-  MonochromeiOS:
+  EchoiOS:
     type: application
     platform: iOS
     sources:
-      - Monochrome/Shared
-      - Monochrome/iOS
+      - Echo/Shared
+      - Echo/iOS
     dependencies:
-      - target: MonochromeKit_iOS
+      - target: EchoKit_iOS
       - package: PopcornTorrent
-      - target: MonochromeWidgets
+      - target: EchoWidgets
     info:
-      path: Monochrome/iOS/Info.plist
+      path: Echo/iOS/Info.plist
       properties:
         CFBundleDisplayName: Echo
         CFBundleURLTypes:
@@ -75,22 +75,22 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.monochrome.ios
-        CODE_SIGN_ENTITLEMENTS: Monochrome/iOS/MonochromeiOS.entitlements
+        CODE_SIGN_ENTITLEMENTS: Echo/iOS/EchoiOS.entitlements
         TARGETED_DEVICE_FAMILY: "1,2"
         SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD: NO
 
   # The Now Playing widget. Its buttons run the playback intents in the app.
-  MonochromeWidgets:
+  EchoWidgets:
     type: app-extension
     platform: iOS
     sources:
-      - Monochrome/Widgets
-      - Monochrome/Shared/Intents/PlaybackIntents.swift
+      - Echo/Widgets
+      - Echo/Shared/Intents/PlaybackIntents.swift
     dependencies:
-      - target: MonochromeKit_iOS
+      - target: EchoKit_iOS
         embed: false
     info:
-      path: Monochrome/Widgets/Info.plist
+      path: Echo/Widgets/Info.plist
       properties:
         CFBundleDisplayName: Echo
         NSExtension:
@@ -98,21 +98,21 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.monochrome.ios.widgets
-        CODE_SIGN_ENTITLEMENTS: Monochrome/Widgets/MonochromeWidgets.entitlements
+        CODE_SIGN_ENTITLEMENTS: Echo/Widgets/EchoWidgets.entitlements
         SWIFT_ACTIVE_COMPILATION_CONDITIONS: $(inherited) WIDGET_EXTENSION
         TARGETED_DEVICE_FAMILY: "1,2"
 
-  MonochromeMac:
+  EchoMac:
     type: application
     platform: macOS
     sources:
-      - Monochrome/Shared
-      - Monochrome/macOS
+      - Echo/Shared
+      - Echo/macOS
     dependencies:
-      - target: MonochromeKit_macOS
+      - target: EchoKit_macOS
       - package: PopcornTorrent
     info:
-      path: Monochrome/macOS/Info.plist
+      path: Echo/macOS/Info.plist
       properties:
         CFBundleDisplayName: Echo
         CFBundleURLTypes:
@@ -125,20 +125,20 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.monochrome.mac
-        PRODUCT_NAME: Monochrome
+        PRODUCT_NAME: Echo
 
-  MonochrometvOS:
+  EchotvOS:
     type: application
     platform: tvOS
     sources:
-      - Monochrome/Shared
-      - Monochrome/tvOS
+      - Echo/Shared
+      - Echo/tvOS
     dependencies:
-      - target: MonochromeKit_tvOS
+      - target: EchoKit_tvOS
       - package: PopcornTorrent
-      - target: MonochromeTopShelf
+      - target: EchoTopShelf
     info:
-      path: Monochrome/tvOS/Info.plist
+      path: Echo/tvOS/Info.plist
       properties:
         CFBundleDisplayName: Echo
         CFBundleURLTypes:
@@ -152,18 +152,18 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.monochrome.tvos
         ASSETCATALOG_COMPILER_APPICON_NAME: "App Icon & Top Shelf Image"
-        CODE_SIGN_ENTITLEMENTS: Monochrome/tvOS/MonochrometvOS.entitlements
+        CODE_SIGN_ENTITLEMENTS: Echo/tvOS/EchotvOS.entitlements
 
   # The Top Shelf: the library, from what the app writes into the App Group.
-  MonochromeTopShelf:
+  EchoTopShelf:
     type: tv-app-extension
     platform: tvOS
-    sources: [Monochrome/TopShelf]
+    sources: [Echo/TopShelf]
     dependencies:
-      - target: MonochromeKit_tvOS
+      - target: EchoKit_tvOS
         embed: false
     info:
-      path: Monochrome/TopShelf/Info.plist
+      path: Echo/TopShelf/Info.plist
       properties:
         CFBundleDisplayName: Echo
         NSExtension:
@@ -172,33 +172,33 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.monochrome.tvos.topshelf
-        CODE_SIGN_ENTITLEMENTS: Monochrome/TopShelf/MonochromeTopShelf.entitlements
+        CODE_SIGN_ENTITLEMENTS: Echo/TopShelf/EchoTopShelf.entitlements
 
-  # Offline unit tests of MonochromeKit, on recorded fixtures (macOS).
-  MonochromeTests:
+  # Offline unit tests of EchoKit, on recorded fixtures (macOS).
+  EchoTests:
     type: bundle.unit-test
     platform: macOS
     sources:
-      - path: MonochromeTests
+      - path: EchoTests
         excludes: [Fixtures]
-      - path: MonochromeTests/Fixtures
+      - path: EchoTests/Fixtures
         type: folder
         buildPhase: resources
     dependencies:
-      - target: MonochromeKit_macOS
+      - target: EchoKit_macOS
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.monochrome.tests
         GENERATE_INFOPLIST_FILE: YES
 
 schemes:
-  MonochromeiOS:
-    build: { targets: { MonochromeiOS: all } }
+  EchoiOS:
+    build: { targets: { EchoiOS: all } }
     run: { config: Debug }
-  MonochromeMac:
-    build: { targets: { MonochromeMac: all } }
+  EchoMac:
+    build: { targets: { EchoMac: all } }
     run: { config: Debug }
-    test: { targets: [MonochromeTests] }
-  MonochrometvOS:
-    build: { targets: { MonochrometvOS: all } }
+    test: { targets: [EchoTests] }
+  EchotvOS:
+    build: { targets: { EchotvOS: all } }
     run: { config: Debug }

@@ -1,0 +1,66 @@
+import Foundation
+#if os(tvOS)
+import TVServices
+#endif
+import EchoKit
+import Observation
+
+/// The listener's library (`UserLibrary`), kept in Application
+/// Support/Monochrome/library.json. Saved shortly after each change.
+@MainActor
+@Observable
+final class LibraryStore {
+    static let shared = LibraryStore()
+
+    private(set) var library: UserLibrary
+    /// Tracks waiting for a playlist to be picked (the sheet at the root).
+    var pendingPlaylistTracks: [Track]?
+
+    @ObservationIgnored private let url: URL
+    @ObservationIgnored private var saveTask: Task<Void, Never>?
+
+    init(url: URL = LibraryStore.defaultURL) {
+        self.url = url
+        library = UserLibrary.load(from: url)
+    }
+
+    nonisolated static let defaultURL: URL = {
+        let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        let dir = support.appendingPathComponent("Monochrome", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir.appendingPathComponent("user-library.json")
+    }()
+
+    func update(_ change: (inout UserLibrary) -> Void) {
+        change(&library)
+        scheduleSave()
+    }
+
+    func isLiked(_ track: Track) -> Bool { library.isLiked(track.id) }
+    func toggleLike(_ track: Track) { update { $0.toggleLike(track) } }
+
+    func addToPlaylist(_ tracks: [Track]) { pendingPlaylistTracks = tracks }
+
+    private func scheduleSave() {
+        saveTask?.cancel()
+        let snapshot = library
+        let url = url
+        saveTask = Task.detached(priority: .utility) {
+            try? await Task.sleep(for: .milliseconds(400))
+            guard !Task.isCancelled else { return }
+            try? snapshot.save(to: url)
+            #if os(tvOS)
+            if TopShelfSnapshot.make(from: snapshot).save() { TVTopShelfContentProvider.topShelfContentDidChange() }
+            #endif
+        }
+    }
+
+    /// Writes now (the app going to the background).
+    func flush() {
+        saveTask?.cancel()
+        try? library.save(to: url)
+        #if os(tvOS)
+        if TopShelfSnapshot.make(from: library).save() { TVTopShelfContentProvider.topShelfContentDidChange() }
+        #endif
+    }
+}
