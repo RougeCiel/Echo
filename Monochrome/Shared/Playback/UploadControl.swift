@@ -63,5 +63,11 @@ final class UploadControl {
         guard let session = PTTorrentsSession.shared() else { return }
         session.uploadRateLimit = Int32(decision.rateLimit)
         session.uploadsAllowed = decision.uploadsAllowed
+        // No port opened on the router, no torrent announced to the local network (UPnP,
+        // NAT-PMP, LSD): PopcornTorrent leaves them on for tvOS and macOS by default.
+        session.localNetworkDiscoveryAllowed = false
+        // A paused player suspended in the background gets working sockets back when a play
+        // from the lock screen wakes it.
+        session.reopensNetworkAfterSuspension = true
     }
 }
