@@ -3,10 +3,11 @@ import SwiftUI
 
 /// The app's sections (the web sidebar's Home / Settings, plus the player).
 enum AppSection: Hashable, CaseIterable {
-    case search, downloads, nowPlaying, settings
+    case home, search, downloads, nowPlaying, settings
 
     var title: String {
         switch self {
+        case .home: return "Accueil"
         case .search: return "Rechercher"
         case .downloads: return "Bibliothèque"
         case .nowPlaying: return "À l'écoute"
@@ -16,6 +17,7 @@ enum AppSection: Hashable, CaseIterable {
 
     var symbol: String {
         switch self {
+        case .home: return "house"
         case .search: return "magnifyingglass"
         case .downloads: return "books.vertical"
         case .nowPlaying: return "play.circle"
@@ -55,12 +57,17 @@ struct RootView: View {
 #if os(iOS)
 private struct PhoneRoot: View {
     @Environment(PlayerController.self) private var player
-    @State private var section: AppSection = .search
+    @State private var section: AppSection = .home
     @State private var showsPlayer = false
     @State private var search = SearchModel()
+    @State private var homePath = NavigationPath()
 
     var body: some View {
         TabView(selection: $section) {
+            NavigationStack(path: $homePath) { HomeView() }
+                .modifier(MiniPlayerInset { showsPlayer = true })
+                .tabItem { Label(AppSection.home.title, systemImage: AppSection.home.symbol) }
+                .tag(AppSection.home)
             NavigationStack(path: $search.path) { SearchView(model: search) }
                 .modifier(MiniPlayerInset { showsPlayer = true })
                 .tabItem { Label(AppSection.search.title, systemImage: AppSection.search.symbol) }
@@ -127,8 +134,9 @@ private struct MiniPlayerInset: ViewModifier {
 #if os(macOS)
 private struct MacRoot: View {
     @Environment(PlayerController.self) private var player
-    @State private var section: AppSection = .search
+    @State private var section: AppSection = .home
     @State private var search = SearchModel()
+    @State private var homePath = NavigationPath()
 
     var body: some View {
         NavigationSplitView {
@@ -148,6 +156,9 @@ private struct MacRoot: View {
     @ViewBuilder
     private var detail: some View {
         switch section {
+        case .home:
+            NavigationStack(path: $homePath) { HomeView() }
+                .modifier(MiniPlayerInset { section = .nowPlaying })
         case .search:
             NavigationStack(path: $search.path) { SearchView(model: search) }
                 .modifier(MiniPlayerInset { section = .nowPlaying })
@@ -244,8 +255,9 @@ private struct SidebarItem: View {
 #if os(tvOS)
 private struct TVRoot: View {
     @Environment(PlayerController.self) private var player
-    @State private var section: AppSection = .search
+    @State private var section: AppSection = .home
     @State private var search = SearchModel()
+    @State private var homePath = NavigationPath()
 
     var body: some View {
         TabView(selection: $section) {
@@ -266,6 +278,7 @@ private struct TVRoot: View {
     @ViewBuilder
     private func page(_ section: AppSection) -> some View {
         switch section {
+        case .home: NavigationStack(path: $homePath) { HomeView() }
         case .search: NavigationStack(path: $search.path) { SearchView(model: search) }
         case .downloads: LibraryView()
         case .nowPlaying:

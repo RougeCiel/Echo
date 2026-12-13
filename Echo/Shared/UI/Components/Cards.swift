@@ -4,60 +4,25 @@ import SwiftUI
 /// Navigation value for an artist page.
 struct ArtistLink: Hashable { let id: String }
 
-/// .card for a release: square cover, title (600), "year · type" muted.
+/// A release's card: square cover, title (600), "artists · year" or
+/// "year · type" muted.
 struct ReleaseCard: View {
-    @Environment(\.monoFocused) private var focused
     let release: Release
     /// Show the artists instead of the year and type (search results).
     var showsArtist = true
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4 * Metrics.scale) {
-            ArtworkView(url: release.artworkURL)
-                .shadow(color: .black.opacity(0.35), radius: 6, y: 3)
-                .padding(.bottom, 8 * Metrics.scale)
-            HStack(spacing: 6) {
-                Text(release.title)
-                    .font(MonoFont.body.weight(.semibold))
-                    .foregroundStyle(Mono.foreground)
-                    .lineLimit(1)
-            }
-            Text(subtitle)
-                .font(MonoFont.secondary)
-                .foregroundStyle(Mono.mutedForeground)
-                .lineLimit(1)
-        }
-        .frame(width: Metrics.cardWidth, alignment: .leading)
-        .accessibilityElement(children: .combine)
-    }
-
-    private var subtitle: String {
-        let year = release.year.map(String.init)
-        if showsArtist { return [release.artistLine, year].compactMap { $0 }.joined(separator: " · ") }
-        return [year, release.kind.label].compactMap { $0 }.joined(separator: " · ")
+        PosterCard(release: release, width: Metrics.cardWidth, showsArtist: showsArtist)
     }
 }
 
-/// .card.artist: round avatar, centred name, "Artiste".
+/// An artist's card: round avatar, centred name, "Artiste".
 struct ArtistCard: View {
     let name: String
     let avatarURL: URL?
 
     var body: some View {
-        VStack(spacing: 4 * Metrics.scale) {
-            ArtworkView(url: avatarURL, circle: true, placeholderSymbol: "person.fill")
-                .shadow(color: .black.opacity(0.35), radius: 6, y: 3)
-                .padding(.bottom, 8 * Metrics.scale)
-            Text(name)
-                .font(MonoFont.body.weight(.semibold))
-                .foregroundStyle(Mono.foreground)
-                .lineLimit(1)
-            Text("Artiste")
-                .font(MonoFont.secondary)
-                .foregroundStyle(Mono.mutedForeground)
-        }
-        .frame(width: Metrics.artistCardWidth)
-        .accessibilityElement(children: .combine)
+        PosterCard(artworkURL: avatarURL, title: name, subtitle: "Artiste", width: Metrics.artistCardWidth, circle: true)
     }
 }
 

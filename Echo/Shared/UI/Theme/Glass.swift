@@ -171,39 +171,11 @@ struct MonoRowButtonStyle: ButtonStyle {
 
 // MARK: - Cards (.card)
 
-/// Release / artist cards. Mac and iPad pointer: the web's hover (card turns
-/// --secondary, lifts 6 pt, gains a shadow). tvOS: lifts, rings the artwork
-/// in white and casts a shadow when focused.
+/// Release / artist / set cards: bare, like Apple Music's (see
+/// `MonoTileButtonStyle`). The web's grey plate is gone: covers carry the page.
 struct MonoCardButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
-        CardBody(configuration: configuration)
-    }
-
-    private struct CardBody: View {
-        let configuration: ButtonStyleConfiguration
-        @Environment(\.isFocused) private var isFocused
-        @Environment(\.accessibilityReduceMotion) private var reduceMotion
-        @State private var hovering = false
-
-        var body: some View {
-            let shape = RoundedRectangle(cornerRadius: Mono.radius, style: .continuous)
-            let lifted = hovering || isFocused
-            configuration.label
-                .environment(\.monoFocused, isFocused)
-                .padding(12 * Metrics.scale)
-                .background(shape.fill(lifted ? Mono.secondary : Mono.card))
-                .overlay(shape.stroke(isFocused ? Mono.foreground : (hovering ? Mono.border : .clear),
-                                      lineWidth: isFocused ? 4 : 1))
-                .contentShape(shape)
-                .scaleEffect(configuration.isPressed ? 0.97 : (isFocused ? 1.08 : 1))
-                .offset(y: hovering && !reduceMotion ? -6 : 0)
-                .shadow(color: .black.opacity(lifted ? 0.45 : 0), radius: isFocused ? 28 : 14, y: isFocused ? 16 : 8)
-                .animation(reduceMotion ? nil : .easeInOut(duration: 0.25), value: lifted)
-                .animation(.easeOut(duration: 0.1), value: configuration.isPressed)
-                #if !os(tvOS)
-                .onHover { hovering = $0 }
-                #endif
-        }
+        MonoTileButtonStyle().makeBody(configuration: configuration)
     }
 }
 

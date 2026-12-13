@@ -1,8 +1,8 @@
 import EchoKit
 import SwiftUI
 
-/// Home and search: the web's search page (title, Tracks / Albums / Artists
-/// tabs, track list and card grids). With no query, the home page.
+/// Search: the web's search page (title, Tracks / Albums / Artists tabs,
+/// track list and card grids). With no query, every genre to browse.
 struct SearchView: View {
     typealias Filter = SearchModel.Filter
     @Environment(PlayerController.self) private var player
@@ -38,7 +38,7 @@ struct SearchView: View {
                     // Debounce or request in flight.
                     ProgressView().controlSize(.large).frame(maxWidth: .infinity).padding(.top, 120)
                 } else {
-                    HomeView()
+                    BrowseView()
                 }
             }
             .padding(.vertical, 16 * Metrics.scale)
@@ -165,7 +165,7 @@ struct SearchView: View {
 
     /// .card-grid: auto-fill columns of fixed-width cards.
     private func grid<Content: View>(minimum: CGFloat, @ViewBuilder content: () -> Content) -> some View {
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: minimum + 24 * Metrics.scale), spacing: 16 * Metrics.scale, alignment: .top)],
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: minimum), spacing: 16 * Metrics.scale, alignment: .top)],
                   alignment: .leading, spacing: 20 * Metrics.scale, content: content)
             .padding(.horizontal, Metrics.pagePadding)
     }

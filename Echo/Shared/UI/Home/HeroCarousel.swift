@@ -1,0 +1,277 @@
+import EchoKit
+import SwiftUI
+
+/// One slide of the home page's hero: an album or a playlist of the moment.
+struct HeroSlide: Identifiable, Hashable {
+    enum Item: Hashable {
+        case release(Release)
+        case playlist(CatalogPlaylist)
+    }
+
+    let item: Item
+    let eyebrow: String
+
+    var id: String {
+        switch item {
+        case .release(let r): return "release-\(r.id)"
+        case .playlist(let p): return "playlist-\(p.id)"
+        }
+    }
+
+    var title: String {
+        switch item {
+        case .release(let r): return r.title
+        case .playlist(let p): return p.title
+        }
+    }
+
+    var subtitle: String {
+        switch item {
+        case .release(let r): return [r.artistLine, r.year.map(String.init)].compactMap { $0 }.joined(separator: " · ")
+        case .playlist(let p): return ["Playlist", p.trackCount.map(Format.titles)].compactMap { $0 }.joined(separator: " · ")
+        }
+    }
+
+    var artworkURL: URL? {
+        switch item {
+        case .release(let r): return r.artworkURL
+        case .playlist(let p): return p.pictureURL
+        }
+    }
+}
+
+/// The hero: large slides scrolled sideways one at a time, which turn by
+/// themselves every few seconds (not on Apple TV, where the focus moves
+/// them, nor with Reduce Motion). The page dots follow and can be tapped.
+struct HeroCarousel: View {
+    let slides: [HeroSlide]
+    /// The slide on show (its colour tints the page).
+    @Binding var current: HeroSlide.ID?
+    @State private var interacting = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    #if os(iOS)
+    @Environment(\.horizontalSizeClass) private var sizeClass
+    private var compact: Bool { sizeClass == .compact }
+    #else
+    private let compact = false
+    #endif
+
+    private static let interval: Duration = .seconds(7)
+    private var perPage: Int { compact ? 1 : 2 }
+    private var spacing: CGFloat { 12 * Metrics.scale }
+    private var index: Int { slides.firstIndex { $0.id == current } ?? 0 }
+
+    var body: some View {
+        VStack(spacing: 14 * Metrics.scale) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                LazyHStack(spacing: spacing) {
+                    ForEach(slides) { slide in
+                        HeroSlideView(slide: slide, compact: compact)
+                            .containerRelativeFrame(.horizontal, count: perPage, spacing: spacing)
+                    }
+                }
+                .scrollTargetLayout()
+                #if os(tvOS)
+                .padding(.vertical, 30)
+                #endif
+            }
+            .contentMargins(.horizontal, Metrics.pagePadding, for: .scrollContent)
+            .scrollTargetBehavior(.viewAligned(limitBehavior: .always))
+            .scrollPosition(id: $current)
+            .modifier(ScrollInteraction(interacting: $interacting))
+            #if os(tvOS)
+            .scrollClipDisabled()
+            #endif
+
+            #if !os(tvOS)
+            if slides.count > perPage {
+                PageDots(count: slides.count - perPage + 1, index: min(index, slides.count - perPage)) { i in
+                    withAnimation(.smooth(duration: 0.5)) { current = slides[i].id }
+                }
+            }
+            #endif
+        }
+        .onAppear { if current == nil { current = slides.first?.id } }
+        .task(id: "\(current ?? "")|\(interacting)") { await advanceLater() }
+    }
+
+    private func advanceLater() async {
+        #if !os(tvOS)
+        guard !reduceMotion, !interacting, slides.count > perPage else { return }
+        try? await Task.sleep(for: Self.interval)
+        guard !Task.isCancelled else { return }
+        let next = index + 1 > slides.count - perPage ? 0 : index + 1
+        withAnimation(.smooth(duration: 0.8)) { current = slides[next].id }
+        #endif
+    }
+}
+
+/// Pauses the carousel while a finger is on it (iOS 18 and later know when).
+private struct ScrollInteraction: ViewModifier {
+    @Binding var interacting: Bool
+
+    func body(content: Content) -> some View {
+        if #available(iOS 18.0, macOS 15.0, tvOS 18.0, *) {
+            content.onScrollPhaseChange { _, phase in interacting = phase != .idle }
+        } else {
+            content
+        }
+    }
+}
+
+/// A slide: the cover on its own colour, the type of item, its title, and a
+/// play disc. Tapping the slide opens the album or the playlist.
+struct HeroSlideView: View {
+    let slide: HeroSlide
+    let compact: Bool
+
+    var body: some View {
+        ArtworkTinted(url: slide.artworkURL) { tint in
+            ZStack(alignment: .bottomTrailing) {
+                link {
+                    Group {
+                        if compact { tall(tint) } else { wide(tint) }
+                    }
+                    .clipShape(RoundedRectangle(cornerRadius: HomeMetrics.heroRadius, style: .continuous))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: HomeMetrics.heroRadius, style: .continuous)
+                            .strokeBorder(.white.opacity(0.08), lineWidth: 1)
+                    }
+                    .shadow(color: tint.shade(0.4).opacity(0.55), radius: 22, y: 12)
+                }
+                .buttonStyle(MonoTileButtonStyle(focusScale: 1.04))
+                #if !os(tvOS)
+                play
+                    .padding(compact ? 18 : 22 * Metrics.scale)
+                #endif
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func link<Label: View>(@ViewBuilder _ label: () -> Label) -> some View {
+        switch slide.item {
+        case .release(let r): NavigationLink(value: r, label: label)
+        case .playlist(let p): NavigationLink(value: p, label: label)
+        }
+    }
+
+    @ViewBuilder
+    private var play: some View {
+        switch slide.item {
+        case .release(let r): PlayDiscButton(release: r)
+        case .playlist(let p): PlayDiscButton(playlist: p)
+        }
+    }
+
+    /// iPhone: the cover across the top, fading into its colour, the text under it.
+    private func tall(_ tint: ArtworkColor) -> some View {
+        ZStack(alignment: .bottomLeading) {
+            LinearGradient(colors: [tint.color, tint.shade(0.55)], startPoint: .top, endPoint: .bottom)
+            VStack(spacing: 0) {
+                ArtworkView(url: slide.artworkURL, cornerRadius: 0)
+                    .scrollTransition(axis: .horizontal) { content, phase in
+                        content
+                            .scaleEffect(1.14)
+                            .offset(x: phase.value * -34)
+                    }
+                    .mask(LinearGradient(stops: [.init(color: .black, location: 0),
+                                                 .init(color: .black, location: 0.62),
+                                                 .init(color: .clear, location: 1)],
+                                         startPoint: .top, endPoint: .bottom))
+                Spacer(minLength: 0)
+            }
+            caption(titleFont: .system(.title2, weight: .bold))
+                .padding(.horizontal, 18)
+                .padding(.bottom, 20)
+                .padding(.trailing, 60)
+        }
+        .aspectRatio(0.86, contentMode: .fit)
+    }
+
+    /// Wide screens: the cover on the left, the text beside it, on the cover's
+    /// colour and a blur of it.
+    private func wide(_ tint: ArtworkColor) -> some View {
+        let height = HomeMetrics.heroWideHeight
+        let inset = 24 * Metrics.scale
+        return ZStack {
+            LinearGradient(colors: [tint.color, tint.shade(0.5)], startPoint: .topLeading, endPoint: .bottomTrailing)
+            if let url = slide.artworkURL {
+                // In an overlay: the filled image never widens the slide.
+                Color.clear.overlay {
+                    CachedImage(url: url, size: 250, fade: 0.4) { Color.clear }
+                        .blur(radius: 50, opaque: true)
+                        .opacity(0.35)
+                        .blendMode(.plusLighter)
+                }
+            }
+            HStack(alignment: .center, spacing: inset) {
+                ArtworkView(url: slide.artworkURL, cornerRadius: HomeMetrics.posterRadius)
+                    .frame(width: height - 2 * inset, height: height - 2 * inset)
+                    .shadow(color: .black.opacity(0.45), radius: 18, y: 10)
+                    .scrollTransition(axis: .horizontal) { content, phase in
+                        content.offset(x: phase.value * -18)
+                    }
+                caption(titleFont: MonoFont.pageTitle)
+                    .frame(maxHeight: .infinity, alignment: .bottomLeading)
+                    .padding(.bottom, 4)
+                    .padding(.trailing, 56 * Metrics.scale)
+                Spacer(minLength: 0)
+            }
+            .padding(inset)
+        }
+        .frame(height: height)
+    }
+
+    private func caption(titleFont: Font) -> some View {
+        VStack(alignment: .leading, spacing: 4 * Metrics.scale) {
+            Text(slide.eyebrow.uppercased())
+                .font(MonoFont.eyebrow)
+                .tracking(0.8)
+                .foregroundStyle(.white.opacity(0.72))
+            Text(slide.title)
+                .font(titleFont)
+                .foregroundStyle(.white)
+                .lineLimit(2)
+                .minimumScaleFactor(0.8)
+            Text(slide.subtitle)
+                .font(MonoFont.secondary)
+                .foregroundStyle(.white.opacity(0.75))
+                .lineLimit(1)
+        }
+        .multilineTextAlignment(.leading)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// iOS-like page dots: the current one stretched into a pill.
+struct PageDots: View {
+    let count: Int
+    let index: Int
+    let select: (Int) -> Void
+
+    var body: some View {
+        HStack(spacing: 6 * Metrics.scale) {
+            ForEach(0..<count, id: \.self) { i in
+                Capsule()
+                    .fill(Mono.foreground.opacity(i == index ? 0.95 : 0.28))
+                    .frame(width: (i == index ? 18 : 6) * Metrics.scale, height: 6 * Metrics.scale)
+                    .padding(4)
+                    .contentShape(Rectangle())
+                    .onTapGesture { select(i) }
+            }
+        }
+        .animation(.spring(response: 0.35, dampingFraction: 0.8), value: index)
+        .frame(maxWidth: .infinity)
+        .accessibilityElement()
+        .accessibilityLabel("À la une")
+        .accessibilityValue("\(index + 1) sur \(count)")
+        .accessibilityAdjustableAction { direction in
+            switch direction {
+            case .increment: select(min(index + 1, count - 1))
+            case .decrement: select(max(index - 1, 0))
+            @unknown default: break
+            }
+        }
+    }
+}

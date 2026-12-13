@@ -1,74 +1,74 @@
 import EchoKit
 import SwiftUI
 
-/// The search page with no query: recent listens, new releases from followed
-/// artists, the catalog's selection and charts.
+/// The Accueil tab, in the manner of Apple Music and Spotify: what was played
+/// last as quick tiles, the hero of albums and playlists of the moment, the
+/// chart, the charts per genre, then shelves (new releases from followed
+/// artists, artists to discover, popular albums and playlists, editors'
+/// picks, DJ sets, genres). The page takes the colour of the slide on show.
 struct HomeView: View {
-    @Environment(PlayerController.self) private var player
     @State private var model = HomeModel.shared
     @State private var store = LibraryStore.shared
-    @State private var showsAllTop = false
+    @State private var heroSlide: HeroSlide.ID?
 
-    /// The same song heard from two releases shows once.
-    private var recent: [Track] {
-        var seen = Set<String>()
-        return store.library.recentTracks(limit: 30)
-            .filter { seen.insert(TextNormalizer.songKey(title: $0.title, artist: $0.primaryArtist)).inserted }
-            .prefix(20).map { $0 }
+    /// The same song heard from two releases shows once, and an album once.
+    private var quickPicks: [Track] {
+        var songs = Set<String>()
+        var releases = Set<String>()
+        return store.library.recentTracks(limit: 40)
+            .filter { songs.insert(TextNormalizer.songKey(title: $0.title, artist: $0.primaryArtist)).inserted }
+            .filter { $0.releaseId.map { releases.insert($0).inserted } ?? true }
+            .prefix(8).map { $0 }
+    }
+
+    private var heroArtwork: URL? {
+        let slides = model.heroSlides
+        return (slides.first { $0.id == heroSlide } ?? slides.first)?.artworkURL
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: Metrics.sectionSpacing) {
-            Shelf(title: "Écoutés récemment", items: recent) { track in
-                TrackCard(track: track) {
-                    if let i = recent.firstIndex(of: track) { player.play(recent, startAt: i) }
+        ScrollView {
+            VStack(alignment: .leading, spacing: Metrics.sectionSpacing) {
+                HomeGreeting()
+                if quickPicks.count >= 2 {
+                    QuickPicksGrid(tracks: quickPicks)
+                }
+                if let feed = model.feed {
+                    if !model.heroSlides.isEmpty {
+                        HeroCarousel(slides: model.heroSlides, current: $heroSlide)
+                    }
+                    topChart(feed.topTracks)
+                    GenreChartSection(model: model)
+                    shelves(feed)
+                } else if let error = model.error {
+                    VStack(spacing: 14 * Metrics.scale) {
+                        MonoMessage(symbol: "wifi.exclamationmark", title: "Accueil indisponible", message: error)
+                        Button("Réessayer") { Task { await model.load(force: true) } }
+                            .monoSecondaryButtonStyle()
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.top, 40)
+                } else {
+                    HomeSkeleton()
                 }
             }
-            Shelf(title: "Nouveautés de vos artistes", items: model.followedReleases) { release in
-                NavigationLink(value: release) { ReleaseCard(release: release) }
-                    .buttonStyle(MonoCardButtonStyle())
-            }
-            Shelf(title: "Artistes à découvrir", items: model.recommended) { artist in
-                NavigationLink(value: ArtistLink(id: artist.id)) { ArtistCard(name: artist.name, avatarURL: artist.avatarURL) }
-                    .buttonStyle(MonoCardButtonStyle())
-            }
-            if let feed = model.feed {
-                Shelf(title: "Sélection de la rédaction", items: feed.selection) { release in
-                    NavigationLink(value: release) { ReleaseCard(release: release) }
-                        .buttonStyle(MonoCardButtonStyle())
-                }
-                topTracks(feed.topTracks)
-                Shelf(title: "Albums populaires", items: feed.topReleases) { release in
-                    NavigationLink(value: release) { ReleaseCard(release: release) }
-                        .buttonStyle(MonoCardButtonStyle())
-                }
-                Shelf(title: "Artistes populaires", items: feed.topArtists) { artist in
-                    NavigationLink(value: ArtistLink(id: artist.id)) { ArtistCard(name: artist.name, avatarURL: artist.avatarURL) }
-                        .buttonStyle(MonoCardButtonStyle())
-                }
-                Shelf(title: "Playlists du moment", items: feed.playlists) { playlist in
-                    NavigationLink(value: playlist) { PlaylistCard(playlist: playlist) }
-                        .buttonStyle(MonoCardButtonStyle())
-                }
-                Shelf(title: "Sets du moment · hearthis.at", items: model.sets) { set in
-                    SetCard(set: set, shelf: model.sets)
-                }
-                Shelf(title: "Explorer par genre", items: model.genres) { genre in
-                    NavigationLink(value: genre) { GenreCard(genre: genre) }
-                        .buttonStyle(MonoCardButtonStyle())
-                }
-            } else if let error = model.error {
-                VStack(spacing: 14 * Metrics.scale) {
-                    MonoMessage(symbol: "wifi.exclamationmark", title: "Accueil indisponible", message: error)
-                    Button("Réessayer") { Task { await model.load(force: true) } }
-                        .monoSecondaryButtonStyle()
-                }
-                .frame(maxWidth: .infinity)
-                .padding(.top, recent.isEmpty ? 60 : 0)
-            } else {
-                ProgressView().controlSize(.large).frame(maxWidth: .infinity).padding(.top, 60)
+            .padding(.top, 4 * Metrics.scale)
+            .padding(.bottom, 32 * Metrics.scale)
+            // Behind the content, reaching up under the title bar: it
+            // scrolls away with the top of the page.
+            .background(alignment: .top) {
+                HomeBackdrop(url: heroArtwork)
+                    .frame(height: 1000 * Metrics.scale)
+                    .offset(y: -360 * Metrics.scale)
+                    .allowsHitTesting(false)
             }
         }
+        .scrollIndicators(.hidden)
+        .background(Mono.background.ignoresSafeArea())
+        .modifier(HomeTitle())
+        #if os(iOS)
+        .refreshable { await model.load(force: true) }
+        #endif
         .task { await model.load() }
         .task(id: Recommender.seeds(store.library).map(\.id)) {
             await model.loadRecommendations(store.library)
@@ -76,59 +76,138 @@ struct HomeView: View {
         .task(id: store.library.followedArtists.map(\.item.id)) {
             await model.loadFollowedReleases(store.library.followedArtists.map(\.item))
         }
+        .navigationDestination(for: Release.self) { ReleaseView(releaseId: $0.id, preview: $0) }
+        .navigationDestination(for: ArtistLink.self) { ArtistView(artistId: $0.id) }
+        .navigationDestination(for: Genre.self) { GenreView(genre: $0) }
+        .navigationDestination(for: CatalogPlaylist.self) { CatalogPlaylistView(playlist: $0) }
+    }
+
+    // MARK: Sections
+
+    @ViewBuilder
+    private func topChart(_ tracks: [Track]) -> some View {
+        if !tracks.isEmpty {
+            VStack(alignment: .leading, spacing: 10 * Metrics.scale) {
+                HStack(alignment: .center) {
+                    VStack(alignment: .leading, spacing: 2 * Metrics.scale) {
+                        SectionHeader("Top \(tracks.count) du moment")
+                        Text("Les titres les plus écoutés aujourd'hui")
+                            .font(MonoFont.secondary)
+                            .foregroundStyle(Mono.mutedForeground)
+                    }
+                    Spacer(minLength: 12)
+                    #if !os(tvOS)
+                    PlayDiscButton(diameter: 40 * Metrics.scale) { tracks }
+                    #endif
+                }
+                .padding(.horizontal, Metrics.pagePadding)
+                RankedTrackColumns(tracks: tracks)
+            }
+        }
     }
 
     @ViewBuilder
-    private func topTracks(_ tracks: [Track]) -> some View {
-        if !tracks.isEmpty {
-            VStack(alignment: .leading, spacing: 10 * Metrics.scale) {
-                SectionHeader(title: "Titres populaires") {
-                    if tracks.count > 5 {
-                        Button(showsAllTop ? "Réduire" : "Tout afficher") {
-                            withAnimation(.easeInOut(duration: 0.2)) { showsAllTop.toggle() }
-                        }
-                        .font(MonoFont.secondary.weight(.semibold))
-                        .foregroundStyle(Mono.mutedForeground)
-                        #if os(tvOS)
-                        .monoSecondaryButtonStyle()
-                        #else
-                        .buttonStyle(.plain)
-                        #endif
-                    }
-                }
-                .padding(.horizontal, 12 * Metrics.scale)
-                TrackList(tracks: showsAllTop ? tracks : Array(tracks.prefix(5)), numbered: false)
-            }
-            .padding(.horizontal, Metrics.pagePadding - 12 * Metrics.scale)
+    private func shelves(_ feed: HomeFeed) -> some View {
+        Shelf(title: "Nouveautés de vos artistes", items: model.followedReleases) { release in
+            NavigationLink(value: release) { PosterCard(release: release) }
+                .buttonStyle(MonoTileButtonStyle())
+        }
+        Shelf(title: "Artistes à découvrir", items: model.recommended) { artist in
+            NavigationLink(value: ArtistLink(id: artist.id)) { PosterCard(artist: artist) }
+                .buttonStyle(MonoTileButtonStyle())
+        }
+        Shelf(title: "Albums populaires", items: feed.topReleases) { release in
+            NavigationLink(value: release) { PosterCard(release: release, width: HomeMetrics.largePoster) }
+                .buttonStyle(MonoTileButtonStyle())
+        }
+        Shelf(title: "Playlists du moment", items: feed.playlists) { playlist in
+            NavigationLink(value: playlist) { PosterCard(playlist: playlist) }
+                .buttonStyle(MonoTileButtonStyle())
+        }
+        Shelf(title: "Sélection de la rédaction", items: feed.selection) { release in
+            NavigationLink(value: release) { PosterCard(release: release) }
+                .buttonStyle(MonoTileButtonStyle())
+        }
+        Shelf(title: "Artistes populaires", items: feed.topArtists) { artist in
+            NavigationLink(value: ArtistLink(id: artist.id)) { PosterCard(artist: artist) }
+                .buttonStyle(MonoTileButtonStyle())
+        }
+        Shelf(title: "Sets du moment · hearthis.at", items: model.sets) { set in
+            SetCard(set: set, shelf: model.sets)
+        }
+        Shelf(title: "Explorer par genre", items: model.genres) { genre in
+            NavigationLink(value: genre) { GenreTile(genre: genre).frame(width: HomeMetrics.genreTile) }
+                .buttonStyle(MonoTileButtonStyle())
         }
     }
 }
 
-/// A track as a card (cover, title, artist): tapping plays it.
-struct TrackCard: View {
-    let track: Track
-    let action: () -> Void
+/// "Bonsoir" and the date: under the title on iOS 26 and the Mac, at the top
+/// of the page before (and on Apple TV).
+private struct HomeTitle: ViewModifier {
+    func body(content: Content) -> some View {
+        #if os(iOS)
+        if #available(iOS 26.0, *) {
+            content.navigationTitle("Accueil").navigationSubtitle(HomeGreeting.line(Date()))
+        } else {
+            content.navigationTitle("Accueil")
+        }
+        #elseif os(macOS)
+        content.navigationTitle("Accueil").navigationSubtitle(HomeGreeting.line(Date()))
+        #else
+        content
+        #endif
+    }
+}
+
+/// The greeting at the top of the page, where the title bar has no subtitle.
+struct HomeGreeting: View {
+    private static let french = Locale(identifier: "fr_FR")
+
+    static func greeting(_ date: Date) -> String {
+        switch Calendar.current.component(.hour, from: date) {
+        case 5..<12: return "Bonjour"
+        case 12..<18: return "Bon après-midi"
+        default: return "Bonsoir"
+        }
+    }
+
+    static func day(_ date: Date) -> String {
+        date.formatted(Date.FormatStyle(locale: french).weekday(.wide).day().month(.wide))
+    }
+
+    /// "Bonsoir · samedi 13 décembre".
+    static func line(_ date: Date) -> String { "\(greeting(date)) · \(day(date))" }
+
+    private var shown: Bool {
+        #if os(iOS)
+        if #available(iOS 26.0, *) { return false }
+        return true
+        #elseif os(macOS)
+        return false
+        #else
+        return true
+        #endif
+    }
 
     var body: some View {
-        Button(action: action) {
-            VStack(alignment: .leading, spacing: 4 * Metrics.scale) {
-                ArtworkView(url: track.artworkURL)
-                    .shadow(color: .black.opacity(0.35), radius: 6, y: 3)
-                    .padding(.bottom, 8 * Metrics.scale)
-                Text(track.title)
-                    .font(MonoFont.body.weight(.semibold))
-                    .foregroundStyle(Mono.foreground)
-                    .lineLimit(1)
-                Text(track.artists.map(\.name).joined(separator: ", "))
-                    .font(MonoFont.secondary)
-                    .foregroundStyle(Mono.mutedForeground)
-                    .lineLimit(1)
+        if shown {
+            TimelineView(.periodic(from: .now, by: 60)) { context in
+                VStack(alignment: .leading, spacing: 2 * Metrics.scale) {
+                    Text(Self.day(context.date))
+                        .font(MonoFont.eyebrow)
+                        .textCase(.uppercase)
+                        .tracking(0.8)
+                        .foregroundStyle(Mono.mutedForeground)
+                    Text(Self.greeting(context.date))
+                        .font(MonoFont.pageTitle)
+                        .foregroundStyle(Mono.foreground)
+                }
+                .accessibilityElement(children: .combine)
+                .accessibilityAddTraits(.isHeader)
             }
-            .frame(width: Metrics.cardWidth, alignment: .leading)
-            .accessibilityElement(children: .combine)
+            .padding(.horizontal, Metrics.pagePadding)
         }
-        .buttonStyle(MonoCardButtonStyle())
-        .contextMenu { TrackMenu(track: track) }
     }
 }
 
@@ -144,6 +223,13 @@ final class HomeModel {
     private(set) var recommended: [ArtistSummary] = []
     private(set) var genres: [Genre] = []
     private(set) var sets: [DJSet] = []
+    /// Charts per genre id, loaded when their pill is picked.
+    private(set) var charts: [String: GenreFeed] = [:]
+    private(set) var failedCharts: Set<String> = []
+    /// The genre whose chart the home page shows (remembered).
+    var selectedGenreId: String? = UserDefaults.standard.string(forKey: "home.genre") {
+        didSet { UserDefaults.standard.set(selectedGenreId, forKey: "home.genre") }
+    }
     private var recommendedKey: [String] = []
 
     private var loadedAt: Date?
@@ -155,19 +241,78 @@ final class HomeModel {
     /// Artists checked, most recently followed first (Deezer allows 50 requests per 5 s).
     private static let followedLimit = 24
     private nonisolated static let perArtist = 3
+    /// Ids of genres that are not music to rank (children's records).
+    private static let unranked: Set<String> = ["95"]
+
+    /// The genres with a chart worth showing.
+    var chartGenres: [Genre] { genres.filter { !Self.unranked.contains($0.id) } }
+
+    var selectedGenre: Genre? {
+        chartGenres.first { $0.id == selectedGenreId } ?? chartGenres.first
+    }
+
+    /// The hero's slides: the top albums and the catalog's playlists of the
+    /// moment, in turn; the editors' picks when the chart is short.
+    var heroSlides: [HeroSlide] {
+        guard let feed else { return [] }
+        let albums = feed.topReleases.prefix(4).enumerated().map {
+            HeroSlide(item: .release($0.element), eyebrow: $0.offset == 0 ? "N°1 des albums" : "Album du moment")
+        }
+        let playlists = feed.playlists.prefix(3).map { HeroSlide(item: .playlist($0), eyebrow: "Playlist à la une") }
+        var slides: [HeroSlide] = []
+        for i in 0..<max(albums.count, playlists.count) {
+            if i < albums.count { slides.append(albums[i]) }
+            if i < playlists.count { slides.append(playlists[i]) }
+        }
+        if slides.count < 3 {
+            slides += feed.selection.prefix(4).map { HeroSlide(item: .release($0), eyebrow: "Sélection de la rédaction") }
+        }
+        var seen = Set<String>()
+        return slides.filter { seen.insert($0.id).inserted }
+    }
 
     func load(force: Bool = false) async {
         if !force, feed != nil, let loadedAt, Date().timeIntervalSince(loadedAt) < Self.refreshAfter { return }
         if force { error = nil }
+        // The home feed, the genres and the sets together.
+        let needsGenres = genres.isEmpty || force
+        async let home = Catalog.shared.home()
+        async let genreList = Self.fetchGenres(needsGenres)
+        async let popularSets = HearthisSource.shared.popular()
         do {
-            let f = try await Catalog.shared.home()
+            let f = try await home
             feed = f
-            if genres.isEmpty { genres = (try? await Catalog.shared.genres()) ?? [] }
-            sets = await HearthisSource.shared.popular()
+            if let list = await genreList, !list.isEmpty { genres = list }
+            sets = await popularSets
             error = nil
             loadedAt = Date()
+            // Charts move during the day: the one on show is fetched again.
+            charts = [:]
+            failedCharts = []
+            if let genre = selectedGenre { await loadChart(of: genre) }
         } catch {
             if feed == nil { self.error = error.localizedDescription }
+        }
+    }
+
+    private nonisolated static func fetchGenres(_ needed: Bool) async -> [Genre]? {
+        guard needed else { return nil }
+        return try? await Catalog.shared.genres()
+    }
+
+    /// The genres alone (the search page's grid), without the rest of the feed.
+    func loadGenres() async {
+        guard genres.isEmpty, let list = try? await Catalog.shared.genres() else { return }
+        genres = list
+    }
+
+    func loadChart(of genre: Genre) async {
+        guard charts[genre.id] == nil else { return }
+        failedCharts.remove(genre.id)
+        do {
+            charts[genre.id] = try await Catalog.shared.genreFeed(id: genre.id)
+        } catch {
+            if !Task.isCancelled { failedCharts.insert(genre.id) }
         }
     }
 

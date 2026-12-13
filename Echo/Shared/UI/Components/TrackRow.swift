@@ -7,6 +7,8 @@ enum TrackLeading {
     case number(Int)
     /// The cover (search results, artist's popular tracks).
     case artwork
+    /// A chart position, then the cover (the home page's and genres' tops).
+    case ranked(Int)
 }
 
 /// .track-item: number or cover · title + artists · duration. The playing
@@ -90,16 +92,29 @@ struct TrackRow: View {
             }
             .frame(width: Metrics.numberColumn)
         case .artwork:
-            ArtworkView(url: track.artworkURL, cornerRadius: Mono.radiusSmall)
-                .frame(width: Metrics.rowArtwork, height: Metrics.rowArtwork)
-                .overlay {
-                    if isCurrent {
-                        RoundedRectangle(cornerRadius: Mono.radiusSmall, style: .continuous)
-                            .fill(.black.opacity(0.55))
-                        NowPlayingGlyph(color: .white)
-                    }
-                }
+            artwork
+        case .ranked(let rank):
+            HStack(spacing: 12 * Metrics.scale) {
+                Text("\(rank)")
+                    .font(.system(size: 17 * Metrics.scale, weight: .bold, design: .rounded))
+                    .monospacedDigit()
+                    .foregroundStyle(focused ? Mono.primaryForeground : (rank <= 3 ? Mono.foreground : Mono.mutedForeground))
+                    .frame(width: 24 * Metrics.scale, alignment: .center)
+                artwork
+            }
         }
+    }
+
+    private var artwork: some View {
+        ArtworkView(url: track.artworkURL, cornerRadius: Mono.radiusSmall)
+            .frame(width: Metrics.rowArtwork, height: Metrics.rowArtwork)
+            .overlay {
+                if isCurrent {
+                    RoundedRectangle(cornerRadius: Mono.radiusSmall, style: .continuous)
+                        .fill(.black.opacity(0.55))
+                    NowPlayingGlyph(color: .white)
+                }
+            }
     }
 }
 
@@ -169,10 +184,12 @@ struct TrackList: View {
     /// Album pages number the rows; search and artist pages show covers.
     var numbered = true
     var showsHeader = true
+    /// Charts: the position, then the cover.
+    var ranked = false
 
     var body: some View {
         LazyVStack(alignment: .leading, spacing: 2 * Metrics.scale) {
-            if showsHeader && numbered { header }
+            if showsHeader && numbered && !ranked { header }
             let discs = Set(tracks.compactMap(\.discNumber))
             ForEach(Array(tracks.enumerated()), id: \.offset) { i, track in
                 if discs.count > 1, let disc = track.discNumber, i == 0 || tracks[i - 1].discNumber != disc {
@@ -184,7 +201,7 @@ struct TrackList: View {
                         .padding(.horizontal, 12 * Metrics.scale)
                 }
                 Button { player.play(tracks, startAt: i) } label: {
-                    TrackRow(track: track, leading: numbered ? .number(track.trackNumber ?? i + 1) : .artwork)
+                    TrackRow(track: track, leading: ranked ? .ranked(i + 1) : (numbered ? .number(track.trackNumber ?? i + 1) : .artwork))
                 }
                 .buttonStyle(MonoRowButtonStyle())
             }

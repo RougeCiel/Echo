@@ -38,8 +38,8 @@ enum Metrics {
     #if os(tvOS)
     static let scale: CGFloat = 2
     static let pagePadding: CGFloat = 80
-    static let cardWidth: CGFloat = 260
-    static let artistCardWidth: CGFloat = 220
+    static let cardWidth: CGFloat = 290
+    static let artistCardWidth: CGFloat = 260
     static let headerArtwork: CGFloat = 400
     static let rowArtwork: CGFloat = 64
     static let numberColumn: CGFloat = 60
@@ -47,8 +47,8 @@ enum Metrics {
     #elseif os(macOS)
     static let scale: CGFloat = 1
     static let pagePadding: CGFloat = 32
-    static let cardWidth: CGFloat = 170
-    static let artistCardWidth: CGFloat = 150
+    static let cardWidth: CGFloat = 180
+    static let artistCardWidth: CGFloat = 170
     static let headerArtwork: CGFloat = 220
     static let rowArtwork: CGFloat = 40
     static let numberColumn: CGFloat = 32
@@ -56,8 +56,8 @@ enum Metrics {
     #else
     static let scale: CGFloat = 1
     static let pagePadding: CGFloat = 20
-    static let cardWidth: CGFloat = 132
-    static let artistCardWidth: CGFloat = 116
+    static let cardWidth: CGFloat = 150
+    static let artistCardWidth: CGFloat = 140
     static let headerArtwork: CGFloat = 240
     static let rowArtwork: CGFloat = 44
     static let numberColumn: CGFloat = 28

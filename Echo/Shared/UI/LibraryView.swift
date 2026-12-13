@@ -710,7 +710,7 @@ private struct CardGridPage<Empty: View, Cards: View>: View {
             if isEmpty {
                 empty.padding(.top, 60)
             } else {
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: minimum + 24 * Metrics.scale), spacing: 16 * Metrics.scale, alignment: .top)],
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: minimum), spacing: 16 * Metrics.scale, alignment: .top)],
                           alignment: .leading, spacing: 20 * Metrics.scale) { cards }
                     .padding(.horizontal, Metrics.pagePadding)
                     .padding(.vertical, 16 * Metrics.scale)
