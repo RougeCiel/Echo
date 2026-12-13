@@ -110,33 +110,43 @@ L'accueil n'est plus le même pour tous. `TasteEngine` (EchoKit, testé) calcule
 
 Correction au passage : le classement d'artistes de Deezer (`chart/{genre}/artists`) est celui du pays quel que soit le genre (Jul et Ninho en Blues). Les artistes d'un genre viennent maintenant des titres et albums de son classement.
 
-## Fonctionnalités manquantes (par priorité)
+## Fonctionnalités manquantes : suivi
 
-**Lecture et file**
-1. « Lire ensuite » / « Ajouter à la file » dans le menu des titres, et file réordonnable (glisser, supprimer).
-2. Sélecteur AirPlay (`AVRoutePickerView`) et volume dans le lecteur.
-3. Contrôle du Centre de contrôle et de l’écran verrouillé (iOS 18) pour lancer une radio ou vos mix.
+Liste proposée à l'audit, avec la décision prise pour chacune.
 
-**Bibliothèque**
-4. Synchronisation iCloud de la bibliothèque (iPhone, Mac et Apple TV partagent mal ; sur Apple TV le stockage peut être vidé).
-5. Recherche et filtres dans la bibliothèque ; historique des recherches.
-6. Enregistrer une playlist du catalogue dans la bibliothèque.
-7. Partage des titres et des playlists (seuls albums et artistes ont un bouton).
+**Fait dans cette branche**
+1. **Lire ensuite / Ajouter à la file** dans tous les menus de titres, d'albums et de playlists, avec une confirmation brève (« Lu ensuite »). La file est réordonnable : glisser pour déplacer, balayer pour retirer, « Effacer » la suite. Les titres de la lecture automatique sont rangés à part et se coupent d'un bouton ∞. La logique est dans `EchoKit/Playback/QueueEdit` (testée) : le titre en cours n'est jamais touché.
+2. **AirPlay et volume, avec un lecteur redessiné.** Sur iPhone, le lecteur a trois vues (pochette, paroles, file) sous un même titre. Le titre a deux boutons, ♥ et « ••• », et le menu « ••• » regroupe les actions rares (playlist, radio, minuteur, album, artiste, partage, source). Sous la barre de progression : les commandes, puis le volume (le volume système, réglable au doigt et par VoiceOver), puis une barre paroles · AirPlay · file. Sur iPad et Mac, la pochette est à gauche et la vue choisie à droite.
+3. **Centre de contrôle (iOS 18 et plus)** : un contrôle « Lancer un mix » (pour vous, titres aimés, découvertes ou genre favori, choisi à l'ajout) et un interrupteur Lecture / Pause qui suit l'état du lecteur. Le mix est aussi un raccourci Siri (« Lance un mix dans Echo »).
+5. **Recherche dans la bibliothèque** : un champ de recherche avec des portées (Tout, Titres, Albums, Artistes, Playlists), qui cherche dans les titres aimés, les playlists, les albums, les artistes et l'historique. La recherche marche aussi dans les pages Titres aimés, Albums et Artistes, avec un tri (récents, titre, artiste) qui est retenu. L'onglet Rechercher garde les 12 dernières recherches (une recherche validée, un résultat ouvert ou un titre lu).
+7. **Partage** : titres (menus et lecteur), playlists du catalogue, albums et artistes partagent leur lien Deezer, avec le titre et la pochette dans la feuille de partage. Une playlist personnelle se partage en texte (son nom, puis ses titres numérotés).
+8. **Récap d'écoute** (Bibliothèque › Récap d'écoute, et une carte sur l'accueil dès 30 min dans le mois) : pour le mois, l'année ou depuis toujours, le temps d'écoute, l'artiste n° 1, les artistes et titres en tête (à lire ou à garder en playlist), les genres, l'écoute mois par mois et le moment de la journée préféré. Un titre compte après 30 s (ou la moitié s'il est plus court). Les chiffres viennent du temps réellement entendu (`ListeningStats`, testé), pas de l'historique. L'historique ne sert qu'au premier lancement, plafonné à 10 min par titre pour qu'un set de DJ ne compte pas des heures.
 
-**Découverte**
-8. Récap d'écoute (« Replay » / « Wrapped ») : les données du profil de goûts le permettent déjà.
-9. Notifications de sortie pour les artistes suivis.
-10. Filtre de contenu explicite.
+En plus : **la page artiste** s'ouvre sur sa photo en grand, de bord à bord, sous la barre d'état, avec le nom et le bouton Lecture dessus. La photo s'étire quand on tire la page vers le bas, et le nom passe dans la barre au défilement.
 
-**Système**
-11. Spotlight (`CSSearchableItem`) et Handoff (`NSUserActivity`) entre iPhone et Mac.
-12. Localisation : le texte est en français en dur (pas de String Catalog) ; Dynamic Type partiel (tailles fixes sur tvOS).
+**Écarté**
+4. Synchronisation iCloud : l'app reste autonome, sans déploiement sur l'App Store.
+9. Notifications de sortie : impossible sans compte ni serveur.
+10. Filtre de contenu explicite : on reste simple.
+11. Spotlight et Handoff : pas d'intérêt pour cet usage.
+12. Localisation : pas prioritaire pour le moment.
+
+**En attente de décision**
+6. Enregistrer une playlist du catalogue dans la bibliothèque (aujourd'hui, on peut l'écouter et ajouter ses titres à une playlist, mais pas la garder telle quelle).
+
+Corrigé au passage : dans l'onglet Rechercher, effacer la recherche laissait affichés les sets de DJ de la recherche précédente.
 
 Déjà présents (pour mémoire) : paroles synchronisées, minuteur, fondu enchaîné, AutoMix, égaliseur et AutoEQ, scrobbling, téléchargements et export, CarPlay, widget, App Intents, Top Shelf, radio et lecture automatique, import de la version web, dossiers et épingles.
 
 ## Vérifications faites
 
-- Build Debug réussi pour `EchoiOS`, `EchoMac` et `EchotvOS` (Xcode 27.2).
-- `EchoMac` › Test : 210 tests, 0 échec (dont 13 pour le moteur de goûts et 2 pour les genres Deezer).
-- App iOS lancée dans le simulateur : accueil personnalisé, « Vos mix », page « Vos goûts » (choix d'un genre et d'un artiste, effet immédiat sur le profil), barre d'onglets iOS 26 (réduction au défilement, Rechercher à part), mini-lecteur dans la barre, ouverture en zoom et fermeture par glissement, interrupteurs, titres révélés au défilement, tailles en octets.
-- **Non vérifié à l'écran** : le rendu Mac et Apple TV (builds seulement) ; l'ancien chemin (avant iOS 26.1) du mini-lecteur ; un vrai torrent (seule une source directe hearthis.at a été lue).
+- Build Debug réussi pour `EchoiOS` (avec l'extension de widgets), `EchoMac` et `EchotvOS` (Xcode 27.2).
+- `EchoMac` › Test : 234 tests, 0 échec. Ils couvrent notamment le moteur de goûts, la file (`QueueEditTests`), la recherche dans la bibliothèque et l'historique des recherches (`LibrarySearchTests`), et le récap (`ListeningStatsTests`).
+- App iOS lancée dans le simulateur (iPhone 17 Pro, iOS 26.5) :
+  - accueil personnalisé, « Vos mix », page « Vos goûts », barre d'onglets iOS 26, mini-lecteur ;
+  - « Lire ensuite » et « Ajouter à la file », la file réordonnée au doigt et un titre retiré, les paroles, le menu « ••• » pour un titre du catalogue et pour un set, le volume ; le bouton AirPlay est affiché, mais aucun appareil n'a été choisi ;
+  - la page artiste (Daft Punk, The Weeknd), la recherche dans la bibliothèque avec ses portées, l'historique des recherches après relance, la carte et la page du récap ;
+  - les deux contrôles du Centre de contrôle : le mix a lancé la radio de Justice, l'interrupteur a mis en pause ;
+  - la feuille de partage, d'un titre, du lecteur et d'un artiste.
+- Les contrôles du Centre de contrôle ne s'affichent qu'avec une app signée. C'est le cas quand on la lance depuis Xcode ; un build sans signature (`CODE_SIGNING_ALLOWED=NO`) laisse les contrôles vides.
+- **Non vérifié à l'écran** : le rendu Mac et Apple TV (builds seulement) ; le lecteur large (iPad, Mac) ; une vraie sortie AirPlay ; l'ancien chemin (avant iOS 26.1) du mini-lecteur ; un vrai torrent (seule une source directe hearthis.at a été lue).
