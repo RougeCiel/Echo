@@ -178,19 +178,28 @@ private struct QuickPickTile: View {
 
     private var isCurrent: Bool { player.current?.id == track.id }
 
+    private var title: some View {
+        Text(track.title)
+            .font(MonoFont.secondary.weight(.semibold))
+            .foregroundStyle(focused ? Mono.primaryForeground : Mono.foreground)
+    }
+
     var body: some View {
         HStack(spacing: 10 * Metrics.scale) {
             ArtworkView(url: track.artworkURL, cornerRadius: 0)
                 .frame(width: HomeMetrics.quickPickArtwork, height: HomeMetrics.quickPickArtwork)
-            VStack(alignment: .leading, spacing: 1) {
-                Text(track.title)
-                    .font(MonoFont.secondary.weight(.semibold))
-                    .foregroundStyle(focused ? Mono.primaryForeground : Mono.foreground)
-                    .lineLimit(1)
-                Text(track.primaryArtist)
-                    .font(MonoFont.caption)
-                    .foregroundStyle(focused ? Mono.primaryForeground.opacity(0.7) : Mono.mutedForeground)
-                    .lineLimit(1)
+            // The title and the artist when the title holds on one line,
+            // else the title alone on two (a long title cut after 10
+            // letters says nothing).
+            ViewThatFits(in: .horizontal) {
+                VStack(alignment: .leading, spacing: 1) {
+                    title.lineLimit(1)
+                    Text(track.primaryArtist)
+                        .font(MonoFont.caption)
+                        .foregroundStyle(focused ? Mono.primaryForeground.opacity(0.7) : Mono.mutedForeground)
+                        .lineLimit(1)
+                }
+                title.lineLimit(2)
             }
             Spacer(minLength: 4)
             if isCurrent {
