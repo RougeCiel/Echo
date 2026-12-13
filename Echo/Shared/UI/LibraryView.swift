@@ -395,15 +395,12 @@ struct PlaylistView: View {
                     }
                     ForEach(Array(playlist.tracks.enumerated()), id: \.offset) { i, track in
                         Button { player.play(playlist.tracks, startAt: i) } label: {
-                            TrackRow(track: track)
+                            TrackRow(track: track, removal: TrackRemoval(title: "Retirer de la playlist") {
+                                store.update { $0.removeTracks(at: [i], from: id) }
+                            })
                         }
                         .buttonStyle(.plain)
                         .listRowInsets(EdgeInsets(top: 0, leading: 4, bottom: 0, trailing: 4))
-                        .contextMenu {
-                            Button(role: .destructive) {
-                                store.update { $0.removeTracks(at: [i], from: id) }
-                            } label: { Label("Retirer de la playlist", systemImage: "minus.circle") }
-                        }
                         .monoRow()
                     }
                     #if !os(tvOS)
@@ -462,6 +459,14 @@ struct PlaylistView: View {
                 .accessibilityLabel("Aléatoire")
                 TracksDownloadButton(tracks: playlist.tracks, iconOnly: compact)
                 Menu {
+                    QueueMenuItems(tracks: playlist.tracks)
+                    #if !os(tvOS)
+                    ShareLink(item: ShareText.playlist(named: playlist.name, tracks: playlist.tracks), subject: Text(playlist.name)) {
+                        Label("Partager", systemImage: "square.and.arrow.up")
+                    }
+                    .disabled(playlist.tracks.isEmpty)
+                    #endif
+                    Divider()
                     Button { naming = .rename(playlist) } label: { Label("Renommer", systemImage: "pencil") }
                     Button(role: .destructive) { confirmDelete = true } label: { Label("Supprimer", systemImage: "trash") }
                 } label: {

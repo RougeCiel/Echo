@@ -156,6 +156,7 @@ struct ReleaseView: View {
             if let release {
                 DownloadButton(release: release, iconOnly: compact)
                 Menu {
+                    QueueMenuItems(tracks: release.tracks)
                     Button { library.addToPlaylist(release.tracks) } label: {
                         Label("Ajouter à une playlist", systemImage: "text.badge.plus")
                     }

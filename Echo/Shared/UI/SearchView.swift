@@ -279,6 +279,10 @@ final class SearchModel {
                 let release = try await Catalog.shared.release(id: id)
                 path = NavigationPath()
                 path.append(release)
+            case .playlist(let id):
+                let playlist = try await Catalog.shared.playlist(id: id)
+                path = NavigationPath()
+                path.append(playlist)
             case .track(let id):
                 guard let track = try await Catalog.shared.track(id: id) else { throw CatalogError.decoding("track") }
                 player.play([track])

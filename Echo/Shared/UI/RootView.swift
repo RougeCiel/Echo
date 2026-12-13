@@ -49,6 +49,7 @@ struct RootView: View {
         .toggleStyle(MonoSwitchToggleStyle())
         #endif
         .privacyNoticeOnFirstLaunch()
+        .toastOverlay()
         #if !os(iOS)
         .playlistPicker()
         #endif
@@ -84,6 +85,7 @@ private struct PhoneRoot: View {
                 Task { await search.open(link, player: player) }
             })
                 .playlistPicker()
+                .toastOverlay()
                 .modifier(ZoomTransition(id: Self.playerZoomID, namespace: playerZoom))
         }
         .onChange(of: player.current == nil) { _, isEmpty in

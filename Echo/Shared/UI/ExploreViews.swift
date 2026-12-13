@@ -29,6 +29,23 @@ struct CatalogPlaylistView: View {
                             .buttonStyle(MonoPrimaryButtonStyle())
                         Button { player.playShuffled(tracks) } label: { Label("Aléatoire", systemImage: "shuffle") }
                             .monoSecondaryButtonStyle()
+                        Menu {
+                            QueueMenuItems(tracks: tracks)
+                            Button { LibraryStore.shared.addToPlaylist(tracks) } label: {
+                                Label("Ajouter à une playlist", systemImage: "text.badge.plus")
+                            }
+                            #if !os(tvOS)
+                            if let url = DeepLink.playlist(playlist.id).webURL {
+                                ShareLink(item: url, subject: Text(playlist.title)) {
+                                    Label("Partager", systemImage: "square.and.arrow.up")
+                                }
+                            }
+                            #endif
+                        } label: {
+                            Image(systemName: "ellipsis").frame(minWidth: 20 * Metrics.scale, minHeight: 22 * Metrics.scale)
+                        }
+                        .monoSecondaryButtonStyle()
+                        .accessibilityLabel("Plus")
                     }
                     .disabled(tracks.isEmpty)
                     .padding(.horizontal, Metrics.pagePadding)

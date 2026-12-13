@@ -11,7 +11,8 @@ final class DeepLinkTests: XCTestCase {
         XCTAssertEqual(link("echo://search?q=daft%20punk"), .search("daft punk"))
         XCTAssertNil(link("echo://album/abc"))
         XCTAssertNil(link("echo://album"))
-        XCTAssertNil(link("echo://playlist/1"))
+        XCTAssertEqual(link("echo://playlist/1109890291"), .playlist("1109890291"))
+        XCTAssertNil(link("echo://playlist/abc"))
         XCTAssertNil(link("echo://search?q="))
     }
 
@@ -19,7 +20,8 @@ final class DeepLinkTests: XCTestCase {
         XCTAssertEqual(link("https://www.deezer.com/album/302127"), .album("302127"))
         XCTAssertEqual(link("https://www.deezer.com/fr/artist/27?utm_source=x"), .artist("27"))
         XCTAssertEqual(link("https://deezer.com/en/track/3135556"), .track("3135556"))
-        XCTAssertNil(link("https://www.deezer.com/fr/playlist/1"))
+        XCTAssertEqual(link("https://www.deezer.com/fr/playlist/1109890291"), .playlist("1109890291"))
+        XCTAssertNil(link("https://www.deezer.com/fr/show/1"))
         XCTAssertNil(link("https://www.notdeezer.com/album/1"))
         XCTAssertNil(link("https://example.com/album/1"))
     }
@@ -32,11 +34,12 @@ final class DeepLinkTests: XCTestCase {
     }
 
     func testRoundTripAndSharing() {
-        for l in [DeepLink.album("1"), .artist("2"), .track("3"), .search("a b")] {
+        for l in [DeepLink.album("1"), .artist("2"), .track("3"), .playlist("4"), .search("a b")] {
             XCTAssertEqual(DeepLink(url: l.url), l)
         }
         XCTAssertEqual(DeepLink.album("302127").webURL?.absoluteString, "https://www.deezer.com/album/302127")
         XCTAssertEqual(DeepLink.album("302127").webURL.flatMap(DeepLink.init(url:)), .album("302127"))
+        XCTAssertEqual(DeepLink.playlist("4").webURL?.absoluteString, "https://www.deezer.com/playlist/4")
         XCTAssertNil(DeepLink.search("x").webURL)
     }
 }

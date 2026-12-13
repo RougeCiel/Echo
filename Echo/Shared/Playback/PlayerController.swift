@@ -102,6 +102,9 @@ final class PlayerController {
     }
     /// The artist a radio was started from; nil for an album or a list.
     private(set) var radioName: String?
+    /// Tracks autoplay appended (by id): "add to queue" goes before them, and
+    /// the queue shows them apart.
+    private(set) var autoplayIds: Set<String> = []
     /// A radio is being put together (`startRadio`).
     private(set) var isStartingRadio = false
     /// The queue is in shuffled order; `originalQueue` keeps the order to go back to.
@@ -222,6 +225,7 @@ final class PlayerController {
         extendTask?.cancel()
         extendTask = nil
         radioName = nil
+        autoplayIds = []
         if isShuffled {
             originalQueue = tracks
             var generator = SystemRandomNumberGenerator()
@@ -343,6 +347,7 @@ final class PlayerController {
                 self.extendTask = nil
                 self.queue = [self.queue[i]] + picked
                 self.index = 0
+                self.autoplayIds = []
                 self.refreshUpcoming()
             } else {
                 self.play(lead + picked)
@@ -387,6 +392,7 @@ final class PlayerController {
         guard !tracks.isEmpty, let i = index else { return }
         let hadNext = QueueOrder.next(after: i, count: queue.count, repeat: repeatMode) != nil
         queue += tracks
+        autoplayIds.formUnion(tracks.map(\.id))
         if isShuffled { originalQueue += tracks }
         // The current track had nothing to prepare: it has now.
         if !hadNext { refreshUpcoming() }
@@ -414,6 +420,69 @@ final class PlayerController {
     func playAt(_ i: Int) {
         guard queue.indices.contains(i) else { return }
         load(i)
+    }
+
+    // MARK: Editing the queue
+
+    /// Plays `tracks` right after the current one, or now when nothing plays.
+    func playNext(_ tracks: [Track]) {
+        guard !tracks.isEmpty else { return }
+        guard current != nil else { play(tracks); return }
+        insert(tracks, at: QueueEdit.nextSlot(current: index))
+    }
+
+    /// Queues `tracks` after those to come (before what autoplay added), or
+    /// plays them when nothing plays.
+    func addToQueue(_ tracks: [Track]) {
+        guard !tracks.isEmpty else { return }
+        guard current != nil else { play(tracks); return }
+        insert(tracks, at: QueueEdit.laterSlot(in: queue, current: index) { autoplayIds.contains($0.id) })
+    }
+
+    /// Reorders the tracks to come (List's onMove offsets in `queue`).
+    func moveInQueue(from source: IndexSet, to destination: Int) {
+        guard let moved = QueueEdit.move(queue, from: source, to: destination, current: index) else { return }
+        editQueue { queue = moved }
+    }
+
+    /// Removes tracks to come; the current one and those before stay.
+    func removeFromQueue(at offsets: IndexSet) {
+        editQueue {
+            queue = QueueEdit.remove(queue, at: offsets, current: index)
+            if isShuffled { originalQueue = QueueEdit.trimmed(originalQueue, toMatch: queue) { $0.id } }
+        }
+    }
+
+    /// Removes every track to come; the current one plays on.
+    func clearUpcoming() {
+        guard let i = index, i + 1 < queue.count else { return }
+        removeFromQueue(at: IndexSet(integersIn: (i + 1)..<queue.count))
+    }
+
+    private func insert(_ tracks: [Track], at slot: Int) {
+        editQueue {
+            if isShuffled {
+                let o = QueueEdit.originalSlot(for: slot, in: queue, original: originalQueue) { $0.id }
+                originalQueue.insert(contentsOf: tracks, at: o)
+            }
+            queue.insert(contentsOf: tracks, at: slot)
+            // Queued by the listener: theirs now, even if autoplay had it too.
+            autoplayIds.subtract(tracks.map(\.id))
+        }
+    }
+
+    /// The track that follows when this one ends.
+    private var nextTrackId: String? {
+        index.flatMap { QueueOrder.next(after: $0, count: queue.count, repeat: repeatMode) }.map { queue[$0].id }
+    }
+
+    /// Applies a change to the queue; the next track is prepared again when
+    /// it is no longer the same (the one queued for a gapless start goes).
+    private func editQueue(_ change: () -> Void) {
+        let next = nextTrackId
+        change()
+        if nextTrackId != next { refreshUpcoming() }
+        extendIfNeeded()
     }
 
     func seek(to seconds: TimeInterval) {

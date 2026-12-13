@@ -11,6 +11,12 @@ enum TrackLeading {
     case ranked(Int)
 }
 
+/// Taking a track out of the list it is shown in (the queue, a playlist).
+struct TrackRemoval {
+    let title: String
+    let action: () -> Void
+}
+
 /// .track-item: number or cover · title + artists · duration. The playing
 /// track gets the highlight wash and a 3 pt bar on its leading edge; a track
 /// without any torrent source is greyed out (.track-item.unavailable).
@@ -19,6 +25,8 @@ struct TrackRow: View {
     @Environment(\.monoFocused) private var focused
     let track: Track
     var leading: TrackLeading = .artwork
+    /// An extra "remove" item at the end of the track's menu.
+    var removal: TrackRemoval?
 
     private var isCurrent: Bool { player.current?.id == track.id }
     private var isUnavailable: Bool { player.unavailable.contains(track.id) }
@@ -72,7 +80,15 @@ struct TrackRow: View {
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(isCurrent ? .isSelected : [])
-        .contextMenu { TrackMenu(track: track) }
+        .contextMenu {
+            TrackMenu(track: track)
+            if let removal {
+                Divider()
+                Button(role: .destructive, action: removal.action) {
+                    Label(removal.title, systemImage: "minus.circle")
+                }
+            }
+        }
         .accessibilityAction(named: "Lancer la radio") { player.startRadio(from: track) }
     }
 
@@ -118,7 +134,8 @@ struct TrackRow: View {
     }
 }
 
-/// A track's actions: like, add to a playlist, play next, radio.
+/// A track's actions: play next, add to the queue, like, add to a playlist,
+/// radio, share.
 struct TrackMenu: View {
     @Environment(PlayerController.self) private var player
     @State private var library = LibraryStore.shared
@@ -126,6 +143,8 @@ struct TrackMenu: View {
 
     var body: some View {
         let liked = library.isLiked(track)
+        QueueMenuItems(tracks: [track])
+        Divider()
         Button { library.toggleLike(track) } label: {
             Label(liked ? "Retirer des titres aimés" : "Ajouter aux titres aimés", systemImage: liked ? "heart.slash" : "heart")
         }
@@ -139,6 +158,7 @@ struct TrackMenu: View {
             }
             .disabled(track.artists.isEmpty)
         }
+        ShareTrackItem(track: track)
     }
 }
 

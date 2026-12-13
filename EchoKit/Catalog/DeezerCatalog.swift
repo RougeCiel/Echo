@@ -30,6 +30,8 @@ public protocol MusicCatalog: Sendable {
     func genreFeed(id: String) async throws -> GenreFeed
     /// A catalog playlist's tracks.
     func playlistTracks(id: String) async throws -> [Track]
+    /// A playlist's title, curator and cover (an opened or shared link).
+    func playlist(id: String) async throws -> CatalogPlaylist
     /// Artists similar to this one.
     func relatedArtists(of id: String) async throws -> [ArtistSummary]
     /// The catalog genre of a release (nil: none).
@@ -53,6 +55,7 @@ public extension MusicCatalog {
     func genres() async throws -> [Genre] { [] }
     func genreFeed(id: String) async throws -> GenreFeed { .empty }
     func playlistTracks(id: String) async throws -> [Track] { [] }
+    func playlist(id: String) async throws -> CatalogPlaylist { throw CatalogError.decoding("playlist") }
     func relatedArtists(of id: String) async throws -> [ArtistSummary] { [] }
     func genreId(ofRelease id: String) async throws -> String? { nil }
     func genreId(ofArtist id: String) async throws -> String? { nil }
@@ -237,6 +240,11 @@ public actor DeezerCatalog: MusicCatalog {
             }
         }
         return out
+    }
+
+    public func playlist(id: String) async throws -> CatalogPlaylist {
+        let p: DPlaylist = try await get("playlist/\(id)", [:])
+        return p.playlist
     }
 
     public func playlistTracks(id: String) async throws -> [Track] {
@@ -425,8 +433,10 @@ struct DPlaylist: Decodable {
     let nb_tracks: Int?
     let picture_xl: String?
     let user: User?
+    /// The playlist's own page names its author `creator`, lists `user`.
+    let creator: User?
     var playlist: CatalogPlaylist {
-        CatalogPlaylist(id: String(id), title: title ?? "", curator: user?.name, trackCount: nb_tracks,
+        CatalogPlaylist(id: String(id), title: title ?? "", curator: user?.name ?? creator?.name, trackCount: nb_tracks,
                         pictureURL: picture_xl.flatMap(URL.init(string:)))
     }
 }
