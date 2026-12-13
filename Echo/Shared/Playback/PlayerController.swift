@@ -288,6 +288,11 @@ final class PlayerController {
 
     func next() {
         guard let i = index else { return }
+        // Left within its first 30 s while it played: a sign of taste. Not
+        // while it was still loading (the listener may just be impatient).
+        if let track = current, phase == .playing || phase == .paused, elapsed >= 1, elapsed < 30, duration > 60 {
+            TasteStore.shared.recordSkip(track)
+        }
         if let n = QueueOrder.skip(after: i, count: queue.count, repeat: repeatMode) { load(n) } else { continueAfterEnd(of: i) }
     }
 

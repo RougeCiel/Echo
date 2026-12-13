@@ -1,0 +1,495 @@
+import EchoKit
+import SwiftUI
+
+/// Opens "Vos goûts" from the home page.
+enum TasteRoute: Hashable { case profile }
+
+// MARK: - Mix card
+
+/// A mix made for the listener: its picture (the artist, the genre, a
+/// cover), tinted with its colour, "Mix" and its name over it; tapping plays.
+struct MixCard: View {
+    let mix: HomeMix
+    let play: () -> Void
+
+    private var width: CGFloat { HomeMetrics.largePoster }
+
+    var body: some View {
+        Button(action: play) {
+            VStack(alignment: .leading, spacing: 3 * Metrics.scale) {
+                cover
+                    .frame(width: width, height: width)
+                    .shadow(color: .black.opacity(0.35), radius: 10, y: 5)
+                    .padding(.bottom, 7 * Metrics.scale)
+                Text(mix.subtitle)
+                    .font(MonoFont.secondary)
+                    .foregroundStyle(Mono.mutedForeground)
+                    .lineLimit(2, reservesSpace: true)
+            }
+            .frame(width: width, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(MonoTileButtonStyle())
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Mix \(mix.title). \(mix.subtitle)")
+        .accessibilityHint("Lance la lecture")
+    }
+
+    private var cover: some View {
+        let shape = RoundedRectangle(cornerRadius: HomeMetrics.posterRadius, style: .continuous)
+        return ArtworkTinted(url: mix.artworkURL) { tint in
+            ZStack(alignment: .bottomLeading) {
+                shape.fill(base(tint))
+                CachedImage(url: mix.artworkURL, size: 500) { Color.clear }
+                    .frame(width: width, height: width)
+                    .clipped()
+                LinearGradient(stops: [.init(color: .clear, location: 0.35),
+                                       .init(color: base(tint).opacity(0.85), location: 0.72),
+                                       .init(color: base(tint), location: 1)],
+                               startPoint: .top, endPoint: .bottom)
+                VStack(alignment: .leading, spacing: 0) {
+                    HStack(spacing: 5 * Metrics.scale) {
+                        EchoLogo(size: 13 * Metrics.scale, color: .white)
+                        Text("MIX")
+                            .font(MonoFont.eyebrow)
+                            .tracking(1.2)
+                            .foregroundStyle(.white)
+                    }
+                    .padding(.horizontal, 8 * Metrics.scale)
+                    .padding(.vertical, 5 * Metrics.scale)
+                    .background(Capsule().fill(.black.opacity(0.35)))
+                    Spacer(minLength: 0)
+                    HStack(alignment: .bottom, spacing: 8 * Metrics.scale) {
+                        Text(mix.title)
+                            .font(MonoFont.sectionTitle)
+                            .foregroundStyle(.white)
+                            .lineLimit(2)
+                            .minimumScaleFactor(0.7)
+                            .shadow(color: .black.opacity(0.3), radius: 6)
+                        Spacer(minLength: 0)
+                        Image(systemName: "play.fill")
+                            .font(.system(size: 14 * Metrics.scale, weight: .bold))
+                            .foregroundStyle(Mono.primaryForeground)
+                            .frame(width: 34 * Metrics.scale, height: 34 * Metrics.scale)
+                            .background(Circle().fill(Mono.foreground))
+                    }
+                }
+                .padding(12 * Metrics.scale)
+            }
+            .clipShape(shape)
+            .modifier(FocusRing())
+        }
+    }
+
+    /// The genre's own colour, else the picture's.
+    private func base(_ tint: ArtworkColor) -> Color {
+        if case .genre(let g) = mix.kind { return GenrePalette.color(for: g) }
+        if case .liked = mix.kind, mix.artworkURL == nil { return Color(white: 0.3) }
+        return tint.shade(0.75)
+    }
+}
+
+// MARK: - Invitation
+
+/// The home page's invitation to pick tastes, while there is too little to
+/// go on (a new listener). Dismissable.
+struct TasteSetupCard: View {
+    @State private var taste = TasteStore.shared
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 14 * Metrics.scale) {
+            Image(systemName: "sparkles")
+                .font(.system(size: 22 * Metrics.scale, weight: .semibold))
+                .foregroundStyle(Mono.foreground)
+                .frame(width: 44 * Metrics.scale, height: 44 * Metrics.scale)
+                .glassSurface(Circle())
+            VStack(alignment: .leading, spacing: 6 * Metrics.scale) {
+                Text("Un accueil fait pour vous")
+                    .font(MonoFont.body.weight(.bold))
+                    .foregroundStyle(Mono.foreground)
+                Text("Choisissez quelques genres et artistes. Ensuite, Echo apprend de ce que vous écoutez, aimez et passez.")
+                    .font(MonoFont.secondary)
+                    .foregroundStyle(Mono.mutedForeground)
+                    .fixedSize(horizontal: false, vertical: true)
+                NavigationLink(value: TasteRoute.profile) {
+                    Text("Choisir mes goûts")
+                }
+                .buttonStyle(MonoPrimaryButtonStyle())
+                .padding(.top, 6 * Metrics.scale)
+            }
+            Spacer(minLength: 0)
+            #if !os(tvOS)
+            Button { withAnimation { taste.finishSetup() } } label: {
+                Image(systemName: "xmark").font(.system(size: 13, weight: .bold))
+            }
+            .buttonStyle(MonoIconButtonStyle(diameter: 30))
+            .accessibilityLabel("Plus tard")
+            #endif
+        }
+        .padding(16 * Metrics.scale)
+        .glassPanel(cornerRadius: 20 * Metrics.scale)
+    }
+}
+
+// MARK: - Vos goûts
+
+/// What Echo knows of the listener's tastes, and where they change it: their
+/// genres and artists as worked out (shares, top artists), the genres and
+/// artists picked by hand, the artists no longer recommended, a reset.
+struct TasteView: View {
+    @State private var taste = TasteStore.shared
+    @State private var home = HomeModel.shared
+    @State private var store = LibraryStore.shared
+    /// Artists of each genre's chart, to pick from.
+    @State private var suggestions: [String: [ArtistSummary]] = [:]
+    @State private var pictures: [String: URL] = [:]
+    @State private var confirmReset = false
+    /// False where the stack already opens artist pages (the home page's).
+    var opensArtists = true
+
+    private var profile: TasteProfile { taste.profile }
+
+    /// Picked genres, else the profile's favourites, else the catalog's first.
+    private var suggestionGenres: [Genre] {
+        let picked = taste.settings.genres.compactMap { id in home.pickableGenres.first { $0.id == id } }
+        if !picked.isEmpty { return picked }
+        let top = profile.topGenres(3).compactMap { id in home.pickableGenres.first { $0.id == id } }
+        return top.isEmpty ? Array(home.pickableGenres.prefix(3)) : top
+    }
+
+    /// An artist to pick, with the genre whose chart has them.
+    private struct Suggestion: Identifiable {
+        let artist: ArtistSummary
+        let genre: String
+        var id: String { artist.id }
+    }
+
+    /// The artists picked, so they can be unpicked; then chart artists of
+    /// those genres in turn, each once, not hidden.
+    private var suggestedArtists: [Suggestion] {
+        let picked = taste.settings.artists.map { a in
+            Suggestion(artist: ArtistSummary(id: a.id, name: a.name, avatarURL: pictures[a.id] ?? home.avatars[a.id]),
+                       genre: taste.settings.artistGenres[a.id] ?? "")
+        }
+        let lists = suggestionGenres.map { g in (suggestions[g.id] ?? []).map { Suggestion(artist: $0, genre: g.id) } }
+        var seen = Set(taste.settings.hiddenArtists.map(\.id)).union(picked.map(\.id))
+        var out: [Suggestion] = []
+        for i in 0..<(lists.map(\.count).max() ?? 0) {
+            for list in lists where i < list.count && seen.insert(list[i].id).inserted { out.append(list[i]) }
+        }
+        return picked + out.prefix(max(18 - picked.count, 9))
+    }
+
+    /// A favourite genre and its share of the listening.
+    private struct Share: Identifiable {
+        let genre: Genre
+        let share: Double
+        var id: String { genre.id }
+    }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: Metrics.sectionSpacing) {
+                intro
+                if !profile.genres.isEmpty { genreShares }
+                if !profile.artists.isEmpty { topArtists }
+                genrePicker
+                artistPicker
+                if !taste.settings.hiddenArtists.isEmpty { hidden }
+                resetButton
+            }
+            .padding(.vertical, 16 * Metrics.scale)
+        }
+        .scrollIndicators(.hidden)
+        .background(Mono.background.ignoresSafeArea())
+        .navigationTitle("Vos goûts")
+        #if os(iOS)
+        .navigationBarTitleDisplayMode(.large)
+        #endif
+        .modifier(ArtistDestination(enabled: opensArtists))
+        .task { await home.loadGenres() }
+        .task(id: suggestionGenres.map(\.id)) { await loadSuggestions() }
+        .task(id: profile.topArtists(10).map(\.id) + taste.settings.artists.map(\.id)) { await loadPictures() }
+        .onDisappear { taste.finishSetup() }
+        .confirmationDialog("Réinitialiser vos goûts ?", isPresented: $confirmReset, titleVisibility: .visible) {
+            Button("Réinitialiser", role: .destructive) { taste.reset() }
+        } message: {
+            Text("Les genres et artistes choisis, les artistes masqués et les titres passés sont oubliés. Votre bibliothèque et votre historique restent.")
+        }
+    }
+
+    // MARK: Sections
+
+    private var intro: some View {
+        Text("Echo apprend de vos écoutes, de vos titres aimés, de vos albums, des artistes suivis et des titres que vous passez. Tout reste sur l'appareil.")
+            .font(MonoFont.secondary)
+            .foregroundStyle(Mono.mutedForeground)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, Metrics.pagePadding)
+    }
+
+    /// The favourite genres as bars, in each genre's colour.
+    private var genreShares: some View {
+        let shown = profile.genres.prefix(6).compactMap { g -> Share? in
+            guard let genre = home.genres.first(where: { $0.id == g.item }) else { return nil }
+            return Share(genre: genre, share: g.share)
+        }
+        let maxShare = shown.map(\.share).max() ?? 1
+        return VStack(alignment: .leading, spacing: 12 * Metrics.scale) {
+            SectionHeader("Vos genres")
+            ForEach(shown) { item in
+                let genre = item.genre, share = item.share
+                HStack(spacing: 12 * Metrics.scale) {
+                    Text(genre.name)
+                        .font(MonoFont.body)
+                        .foregroundStyle(Mono.foreground)
+                        .frame(width: 120 * Metrics.scale, alignment: .leading)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                    GeometryReader { geo in
+                        Capsule()
+                            .fill(GenrePalette.color(for: genre).gradient)
+                            .frame(width: max(8, geo.size.width * share / maxShare))
+                    }
+                    .frame(height: 10 * Metrics.scale)
+                    Text("\(Int((share * 100).rounded())) %")
+                        .font(MonoFont.caption)
+                        .monospacedDigit()
+                        .foregroundStyle(Mono.mutedForeground)
+                        .frame(width: 44 * Metrics.scale, alignment: .trailing)
+                }
+                .accessibilityElement(children: .combine)
+            }
+        }
+        .padding(.horizontal, Metrics.pagePadding)
+    }
+
+    private var topArtists: some View {
+        let artists = profile.artists.prefix(10).map { ArtistSummary(id: $0.item.id, name: $0.item.name, avatarURL: pictures[$0.item.id]) }
+        return Shelf(title: "Vos artistes", items: artists) { artist in
+            NavigationLink(value: ArtistLink(id: artist.id)) { PosterCard(artist: artist) }
+                .buttonStyle(MonoTileButtonStyle())
+                .contextMenu {
+                    Button { taste.hide(ArtistRef(id: artist.id, name: artist.name)) } label: {
+                        Label("Ne plus recommander", systemImage: "hand.thumbsdown")
+                    }
+                }
+        }
+    }
+
+    private var genrePicker: some View {
+        VStack(alignment: .leading, spacing: 12 * Metrics.scale) {
+            SectionHeader("Genres que vous aimez")
+            if home.pickableGenres.isEmpty {
+                ProgressView().frame(maxWidth: .infinity)
+            } else {
+                FlowLayout(spacing: 8 * Metrics.scale) {
+                    ForEach(home.pickableGenres) { genre in
+                        let picked = taste.settings.isPicked(genre: genre.id)
+                        Button {
+                            withAnimation(.easeOut(duration: 0.15)) { taste.toggle(genre: genre.id) }
+                        } label: {
+                            Label(genre.name, systemImage: picked ? "checkmark" : "plus")
+                                .labelStyle(PillLabelStyle())
+                        }
+                        .buttonStyle(MonoPillButtonStyle(selected: picked))
+                        .accessibilityAddTraits(picked ? .isSelected : [])
+                    }
+                }
+            }
+        }
+        .padding(.horizontal, Metrics.pagePadding)
+    }
+
+    private var artistPicker: some View {
+        VStack(alignment: .leading, spacing: 12 * Metrics.scale) {
+            VStack(alignment: .leading, spacing: 2 * Metrics.scale) {
+                SectionHeader("Artistes que vous aimez")
+                Text(suggestionGenres.isEmpty ? "Les artistes du moment" : "Populaires en " + suggestionGenres.map(\.name).joined(separator: ", "))
+                    .font(MonoFont.secondary)
+                    .foregroundStyle(Mono.mutedForeground)
+            }
+            let suggested = suggestedArtists
+            if suggested.isEmpty {
+                ProgressView().frame(maxWidth: .infinity).padding(.vertical, 20)
+            } else {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 96 * Metrics.scale), spacing: 12 * Metrics.scale, alignment: .top)],
+                          spacing: 16 * Metrics.scale) {
+                    ForEach(suggested) { s in
+                        ArtistBubble(artist: s.artist, picked: taste.settings.isPicked(artist: s.artist.id)) {
+                            withAnimation(.spring(response: 0.3, dampingFraction: 0.7)) {
+                                taste.toggle(artist: ArtistRef(id: s.artist.id, name: s.artist.name), genre: s.genre)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        .padding(.horizontal, Metrics.pagePadding)
+    }
+
+    private var hidden: some View {
+        VStack(alignment: .leading, spacing: 10 * Metrics.scale) {
+            SectionHeader("Ne plus recommander")
+            ForEach(taste.settings.hiddenArtists, id: \.id) { artist in
+                HStack {
+                    Text(artist.name).font(MonoFont.body).foregroundStyle(Mono.foreground)
+                    Spacer()
+                    Button("Recommander à nouveau") { withAnimation { taste.unhide(artist.id) } }
+                        .font(MonoFont.secondary.weight(.semibold))
+                        #if os(tvOS)
+                        .buttonStyle(.bordered)
+                        #else
+                        .buttonStyle(.plain)
+                        .foregroundStyle(Mono.mutedForeground)
+                        #endif
+                }
+                .padding(.vertical, 4 * Metrics.scale)
+            }
+        }
+        .padding(.horizontal, Metrics.pagePadding)
+    }
+
+    private var resetButton: some View {
+        Button(role: .destructive) { confirmReset = true } label: {
+            Label("Réinitialiser vos goûts", systemImage: "arrow.counterclockwise")
+        }
+        .monoSecondaryButtonStyle()
+        .frame(maxWidth: .infinity)
+    }
+
+    // MARK: Loading
+
+    private func loadSuggestions() async {
+        for genre in suggestionGenres where suggestions[genre.id] == nil {
+            if let feed = home.charts[genre.id] {
+                suggestions[genre.id] = feed.artists
+            } else if let feed = try? await Catalog.shared.genreFeed(id: genre.id) {
+                suggestions[genre.id] = feed.artists
+            }
+        }
+    }
+
+    private func loadPictures() async {
+        let followed = Dictionary(store.library.followedArtists.compactMap { f in f.item.avatarURL.map { (f.item.id, $0) } }) { a, _ in a }
+        let wanted = profile.topArtists(10) + taste.settings.artists.filter { a in !profile.topArtists(10).contains { $0.id == a.id } }
+        for a in wanted where pictures[a.id] == nil {
+            if let url = home.avatars[a.id] ?? followed[a.id] {
+                pictures[a.id] = url
+            } else if let url = try? await Catalog.shared.artistSummary(id: a.id)?.avatarURL {
+                pictures[a.id] = url
+            }
+        }
+    }
+}
+
+/// Opens artist pages, where the navigation stack does not already.
+private struct ArtistDestination: ViewModifier {
+    let enabled: Bool
+
+    func body(content: Content) -> some View {
+        if enabled {
+            content.navigationDestination(for: ArtistLink.self) { ArtistView(artistId: $0.id) }
+        } else {
+            content
+        }
+    }
+}
+
+/// An artist to pick: round picture, a check once picked, the name under it.
+private struct ArtistBubble: View {
+    let artist: ArtistSummary
+    let picked: Bool
+    let toggle: () -> Void
+
+    var body: some View {
+        Button(action: toggle) {
+            VStack(spacing: 6 * Metrics.scale) {
+                ArtworkView(url: artist.avatarURL, circle: true, placeholderSymbol: "person.fill")
+                    .frame(width: 84 * Metrics.scale, height: 84 * Metrics.scale)
+                    .overlay {
+                        Circle().stroke(Mono.foreground, lineWidth: picked ? 3 : 0)
+                    }
+                    .overlay(alignment: .bottomTrailing) {
+                        if picked {
+                            Image(systemName: "checkmark")
+                                .font(.system(size: 12 * Metrics.scale, weight: .bold))
+                                .foregroundStyle(Mono.primaryForeground)
+                                .frame(width: 26 * Metrics.scale, height: 26 * Metrics.scale)
+                                .background(Circle().fill(Mono.foreground))
+                                .transition(.scale.combined(with: .opacity))
+                        }
+                    }
+                    .scaleEffect(picked ? 1.04 : 1)
+                Text(artist.name)
+                    .font(MonoFont.caption)
+                    .foregroundStyle(picked ? Mono.foreground : Mono.mutedForeground)
+                    .lineLimit(2)
+                    .multilineTextAlignment(.center)
+            }
+            .frame(maxWidth: .infinity)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(MonoTileButtonStyle(focusScale: 1.06))
+        #if os(iOS)
+        .sensoryFeedback(.selection, trigger: picked)
+        #endif
+        .accessibilityLabel(artist.name)
+        .accessibilityAddTraits(picked ? [.isSelected, .isButton] : .isButton)
+    }
+}
+
+/// Icon then title, tight, for pills.
+private struct PillLabelStyle: LabelStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(spacing: 5 * Metrics.scale) {
+            configuration.icon.font(.system(size: 11 * Metrics.scale, weight: .bold))
+            configuration.title
+        }
+    }
+}
+
+/// Lays its children out in rows, wrapping to the next row when one is full.
+struct FlowLayout: Layout {
+    var spacing: CGFloat = 8
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let rows = rows(for: subviews, width: proposal.width ?? .infinity)
+        let height = rows.map(\.height).reduce(0, +) + spacing * CGFloat(max(0, rows.count - 1))
+        let width = rows.map(\.width).max() ?? 0
+        return CGSize(width: proposal.width ?? width, height: height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var y = bounds.minY
+        for row in rows(for: subviews, width: bounds.width) {
+            var x = bounds.minX
+            for i in row.indices {
+                let size = subviews[i].sizeThatFits(.unspecified)
+                subviews[i].place(at: CGPoint(x: x, y: y + (row.height - size.height) / 2), proposal: ProposedViewSize(size))
+                x += size.width + spacing
+            }
+            y += row.height + spacing
+        }
+    }
+
+    private struct Row { var indices: [Int] = []; var width: CGFloat = 0; var height: CGFloat = 0 }
+
+    private func rows(for subviews: Subviews, width: CGFloat) -> [Row] {
+        var rows: [Row] = []
+        var row = Row()
+        for i in subviews.indices {
+            let size = subviews[i].sizeThatFits(.unspecified)
+            let needed = row.indices.isEmpty ? size.width : row.width + spacing + size.width
+            if needed > width, !row.indices.isEmpty {
+                rows.append(row)
+                row = Row()
+            }
+            row.width = row.indices.isEmpty ? size.width : row.width + spacing + size.width
+            row.height = max(row.height, size.height)
+            row.indices.append(i)
+        }
+        if !row.indices.isEmpty { rows.append(row) }
+        return rows
+    }
+}

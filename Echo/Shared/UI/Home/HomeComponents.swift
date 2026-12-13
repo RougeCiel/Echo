@@ -223,10 +223,12 @@ struct RankedTrackColumns: View {
     @Environment(PlayerController.self) private var player
     let tracks: [Track]
     var rows = 4
+    /// Numbered (a chart); false: covers only ("À redécouvrir").
+    var ranked = true
 
     /// Where a row's text starts (row padding, rank, cover, spacing): the
     /// separators start there.
-    private var textInset: CGFloat { 62 * Metrics.scale + Metrics.rowArtwork }
+    private var textInset: CGFloat { (ranked ? 62 : 26) * Metrics.scale + Metrics.rowArtwork }
 
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
@@ -253,7 +255,7 @@ struct RankedTrackColumns: View {
         return VStack(spacing: 0) {
             ForEach(start..<end, id: \.self) { i in
                 Button { player.play(tracks, startAt: i) } label: {
-                    TrackRow(track: tracks[i], leading: .ranked(i + 1))
+                    TrackRow(track: tracks[i], leading: ranked ? .ranked(i + 1) : .artwork)
                 }
                 .buttonStyle(MonoRowButtonStyle())
                 if i < end - 1 {

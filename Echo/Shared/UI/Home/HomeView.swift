@@ -1,14 +1,18 @@
 import EchoKit
 import SwiftUI
 
-/// The Accueil tab, in the manner of Apple Music and Spotify: what was played
-/// last as quick tiles, the hero of albums and playlists of the moment, the
-/// chart, the charts per genre, then shelves (new releases from followed
-/// artists, artists to discover, popular albums and playlists, editors'
-/// picks, DJ sets, genres). The page takes the colour of the slide on show.
+/// The Accueil tab, in the manner of Apple Music and Spotify, made for the
+/// listener (`TasteStore`): what was played last as quick tiles, the hero
+/// (their artists' new releases, the top of their genre, then the albums and
+/// playlists of the moment), their mixes, new releases, the charts per genre
+/// (theirs first), what they play on repeat, artists like theirs, the chart,
+/// songs to rediscover, then the catalog's shelves. With nothing to go on yet,
+/// an invitation to pick genres and artists, and the catalog's page.
 struct HomeView: View {
+    @Environment(PlayerController.self) private var player
     @State private var model = HomeModel.shared
     @State private var store = LibraryStore.shared
+    @State private var taste = TasteStore.shared
     @State private var heroSlide: HeroSlide.ID?
 
     /// The same song heard from two releases shows once, and an album once.
@@ -26,10 +30,30 @@ struct HomeView: View {
         return (slides.first { $0.id == heroSlide } ?? slides.first)?.artworkURL
     }
 
+    /// Followed artists (latest first), then the ones played most.
+    private var newReleaseArtists: [ArtistRef] {
+        var seen = Set<String>()
+        let followed = store.library.followedArtists.map { ArtistRef(id: $0.item.id, name: $0.item.name) }
+        return (followed + taste.profile.topArtists(HomeModel.newReleasesLimit))
+            .filter { seen.insert($0.id).inserted }
+    }
+
+    /// What the recommendations depend on: the top artists, the hidden ones
+    /// and the size of the library (what is "known").
+    private var recommendationKey: [String] {
+        taste.profile.topArtists(5).map(\.id) + taste.settings.hiddenArtists.map(\.id)
+            + [String(store.library.history.count), String(store.library.likedTracks.count), String(store.library.followedArtists.count)]
+    }
+
     var body: some View {
+        let profile = taste.profile
         ScrollView {
             VStack(alignment: .leading, spacing: Metrics.sectionSpacing) {
                 HomeGreeting()
+                if taste.invitesSetup {
+                    TasteSetupCard()
+                        .padding(.horizontal, Metrics.pagePadding)
+                }
                 if quickPicks.count >= 2 {
                     QuickPicksGrid(tracks: quickPicks)
                 }
@@ -37,9 +61,16 @@ struct HomeView: View {
                     if !model.heroSlides.isEmpty {
                         HeroCarousel(slides: model.heroSlides, current: $heroSlide)
                     }
-                    topChart(feed.topTracks)
+                    mixesShelf
+                    Shelf(title: "Nouveautés pour vous", items: model.newReleases) { release in
+                        NavigationLink(value: release) { PosterCard(release: release) }
+                            .buttonStyle(MonoTileButtonStyle())
+                    }
                     GenreChartSection(model: model)
-                    shelves(feed)
+                    personalShelves(profile)
+                    topChart(feed.topTracks)
+                    rediscover
+                    catalogShelves(feed)
                 } else if let error = model.error {
                     VStack(spacing: 14 * Metrics.scale) {
                         MonoMessage(symbol: "wifi.exclamationmark", title: "Accueil indisponible", message: error)
@@ -66,23 +97,107 @@ struct HomeView: View {
         .scrollIndicators(.hidden)
         .background(Mono.background.ignoresSafeArea())
         .modifier(HomeTitle())
+        #if !os(tvOS)
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                NavigationLink(value: TasteRoute.profile) {
+                    Image(systemName: "person.crop.circle")
+                }
+                .accessibilityLabel("Vos goûts")
+                .help("Vos goûts")
+            }
+        }
+        #endif
         #if os(iOS)
         .refreshable { await model.load(force: true) }
         #endif
+        .onChange(of: profile, initial: true) { _, new in model.profile = new }
         .task { await model.load() }
-        .task(id: Recommender.seeds(store.library).map(\.id)) {
-            await model.loadRecommendations(store.library)
+        .task(id: recommendationKey) {
+            let library = store.library
+            let known = Recommender.known(library).union(taste.settings.hiddenArtists.map(\.id))
+            let pictures = Dictionary(library.followedArtists.compactMap { f in f.item.avatarURL.map { (f.item.id, $0) } }) { a, _ in a }
+            await model.loadRecommendations(seeds: profile.topArtists(5), known: known, pictures: pictures)
         }
-        .task(id: store.library.followedArtists.map(\.item.id)) {
-            await model.loadFollowedReleases(store.library.followedArtists.map(\.item))
+        .task(id: newReleaseArtists.map(\.id)) {
+            await model.loadNewReleases(of: newReleaseArtists)
+        }
+        .task(id: [String(store.library.history.count)] + profile.topArtists(8).map(\.id)) {
+            await taste.learnGenres()
+        }
+        .task(id: model.favoriteGenre?.id) {
+            if let genre = model.favoriteGenre { await model.loadChart(of: genre) }
         }
         .navigationDestination(for: Release.self) { ReleaseView(releaseId: $0.id, preview: $0) }
         .navigationDestination(for: ArtistLink.self) { ArtistView(artistId: $0.id) }
         .navigationDestination(for: Genre.self) { GenreView(genre: $0) }
         .navigationDestination(for: CatalogPlaylist.self) { CatalogPlaylistView(playlist: $0) }
+        .navigationDestination(for: TasteRoute.self) { _ in TasteView(opensArtists: false) }
     }
 
-    // MARK: Sections
+    // MARK: Made for the listener
+
+    @ViewBuilder
+    private var mixesShelf: some View {
+        let mixes = model.mixes(library: store.library)
+        Shelf(title: "Vos mix", items: mixes) { mix in
+            MixCard(mix: mix) { Task { await model.play(mix, with: player) } }
+                .contextMenu {
+                    if let artist = mix.artist {
+                        Button { taste.hide(artist) } label: {
+                            Label("Ne plus recommander \(artist.name)", systemImage: "hand.thumbsdown")
+                        }
+                    }
+                }
+        }
+    }
+
+    @ViewBuilder
+    private func personalShelves(_ profile: TasteProfile) -> some View {
+        Shelf(title: "En boucle en ce moment", items: TasteEngine.heavyRotation(store.library)) { release in
+            NavigationLink(value: release) { PosterCard(release: release) }
+                .buttonStyle(MonoTileButtonStyle())
+        }
+        if let seed = profile.topArtists(3).first(where: { !(model.related[$0.id] ?? []).isEmpty }) {
+            let hidden = Set(taste.settings.hiddenArtists.map(\.id))
+            Shelf(title: "Parce que vous écoutez \(seed.name)",
+                  items: (model.related[seed.id] ?? []).filter { !hidden.contains($0.id) }) { artist in
+                artistCard(artist)
+            }
+        }
+        Shelf(title: "Artistes à découvrir", items: model.recommended) { artist in
+            artistCard(artist)
+        }
+    }
+
+    private func artistCard(_ artist: ArtistSummary) -> some View {
+        NavigationLink(value: ArtistLink(id: artist.id)) { PosterCard(artist: artist) }
+            .buttonStyle(MonoTileButtonStyle())
+            .contextMenu {
+                Button { taste.hide(ArtistRef(id: artist.id, name: artist.name)) } label: {
+                    Label("Ne plus recommander", systemImage: "hand.thumbsdown")
+                }
+            }
+    }
+
+    @ViewBuilder
+    private var rediscover: some View {
+        let tracks = TasteEngine.rediscover(store.library)
+        if tracks.count >= 4 {
+            VStack(alignment: .leading, spacing: 10 * Metrics.scale) {
+                VStack(alignment: .leading, spacing: 2 * Metrics.scale) {
+                    SectionHeader("À redécouvrir")
+                    Text("Des titres que vous aimiez, pas écoutés depuis un moment")
+                        .font(MonoFont.secondary)
+                        .foregroundStyle(Mono.mutedForeground)
+                }
+                .padding(.horizontal, Metrics.pagePadding)
+                RankedTrackColumns(tracks: tracks, ranked: false)
+            }
+        }
+    }
+
+    // MARK: Catalog
 
     @ViewBuilder
     private func topChart(_ tracks: [Track]) -> some View {
@@ -106,21 +221,20 @@ struct HomeView: View {
         }
     }
 
+    /// The catalog's shelves; albums and playlists of the favourite genre
+    /// when its chart is in.
     @ViewBuilder
-    private func shelves(_ feed: HomeFeed) -> some View {
-        Shelf(title: "Nouveautés de vos artistes", items: model.followedReleases) { release in
-            NavigationLink(value: release) { PosterCard(release: release) }
-                .buttonStyle(MonoTileButtonStyle())
-        }
-        Shelf(title: "Artistes à découvrir", items: model.recommended) { artist in
-            NavigationLink(value: ArtistLink(id: artist.id)) { PosterCard(artist: artist) }
-                .buttonStyle(MonoTileButtonStyle())
-        }
-        Shelf(title: "Albums populaires", items: feed.topReleases) { release in
+    private func catalogShelves(_ feed: HomeFeed) -> some View {
+        let favorite = model.favoriteChart
+        let albums = favorite.map { $0.feed.releases }.flatMap { $0.isEmpty ? nil : $0 }
+        Shelf(title: albums != nil ? "Albums populaires · \(favorite!.genre.name)" : "Albums populaires",
+              items: albums ?? feed.topReleases) { release in
             NavigationLink(value: release) { PosterCard(release: release, width: HomeMetrics.largePoster) }
                 .buttonStyle(MonoTileButtonStyle())
         }
-        Shelf(title: "Playlists du moment", items: feed.playlists) { playlist in
+        let playlists = favorite.map { $0.feed.playlists }.flatMap { $0.isEmpty ? nil : $0 }
+        Shelf(title: playlists != nil ? "Playlists · \(favorite!.genre.name)" : "Playlists du moment",
+              items: playlists ?? feed.playlists) { playlist in
             NavigationLink(value: playlist) { PosterCard(playlist: playlist) }
                 .buttonStyle(MonoTileButtonStyle())
         }
@@ -135,7 +249,7 @@ struct HomeView: View {
         Shelf(title: "Sets du moment · hearthis.at", items: model.sets) { set in
             SetCard(set: set, shelf: model.sets)
         }
-        Shelf(title: "Explorer par genre", items: model.genres) { genre in
+        Shelf(title: "Explorer par genre", items: model.chartGenres) { genre in
             NavigationLink(value: genre) { GenreTile(genre: genre).frame(width: HomeMetrics.genreTile) }
                 .buttonStyle(MonoTileButtonStyle())
         }
@@ -208,161 +322,5 @@ struct HomeGreeting: View {
             }
             .padding(.horizontal, Metrics.pagePadding)
         }
-    }
-}
-
-/// The home page's catalog data, kept across visits and refreshed after a while.
-@MainActor
-@Observable
-final class HomeModel {
-    static let shared = HomeModel()
-
-    private(set) var feed: HomeFeed?
-    private(set) var error: String?
-    private(set) var followedReleases: [Release] = []
-    private(set) var recommended: [ArtistSummary] = []
-    private(set) var genres: [Genre] = []
-    private(set) var sets: [DJSet] = []
-    /// Charts per genre id, loaded when their pill is picked.
-    private(set) var charts: [String: GenreFeed] = [:]
-    private(set) var failedCharts: Set<String> = []
-    /// The genre whose chart the home page shows (remembered).
-    var selectedGenreId: String? = UserDefaults.standard.string(forKey: "home.genre") {
-        didSet { UserDefaults.standard.set(selectedGenreId, forKey: "home.genre") }
-    }
-    private var recommendedKey: [String] = []
-
-    private var loadedAt: Date?
-    private var followedKey: [String] = []
-    private var followedAt: Date?
-    private static let refreshAfter: TimeInterval = 30 * 60
-    /// Releases newer than this count as new.
-    private static let newWindow: TimeInterval = 90 * 24 * 3600
-    /// Artists checked, most recently followed first (Deezer allows 50 requests per 5 s).
-    private static let followedLimit = 24
-    private nonisolated static let perArtist = 3
-    /// Ids of genres that are not music to rank (children's records).
-    private static let unranked: Set<String> = ["95"]
-
-    /// The genres with a chart worth showing.
-    var chartGenres: [Genre] { genres.filter { !Self.unranked.contains($0.id) } }
-
-    var selectedGenre: Genre? {
-        chartGenres.first { $0.id == selectedGenreId } ?? chartGenres.first
-    }
-
-    /// The hero's slides: the top albums and the catalog's playlists of the
-    /// moment, in turn; the editors' picks when the chart is short.
-    var heroSlides: [HeroSlide] {
-        guard let feed else { return [] }
-        let albums = feed.topReleases.prefix(4).enumerated().map {
-            HeroSlide(item: .release($0.element), eyebrow: $0.offset == 0 ? "N°1 des albums" : "Album du moment")
-        }
-        let playlists = feed.playlists.prefix(3).map { HeroSlide(item: .playlist($0), eyebrow: "Playlist à la une") }
-        var slides: [HeroSlide] = []
-        for i in 0..<max(albums.count, playlists.count) {
-            if i < albums.count { slides.append(albums[i]) }
-            if i < playlists.count { slides.append(playlists[i]) }
-        }
-        if slides.count < 3 {
-            slides += feed.selection.prefix(4).map { HeroSlide(item: .release($0), eyebrow: "Sélection de la rédaction") }
-        }
-        var seen = Set<String>()
-        return slides.filter { seen.insert($0.id).inserted }
-    }
-
-    func load(force: Bool = false) async {
-        if !force, feed != nil, let loadedAt, Date().timeIntervalSince(loadedAt) < Self.refreshAfter { return }
-        if force { error = nil }
-        // The home feed, the genres and the sets together.
-        let needsGenres = genres.isEmpty || force
-        async let home = Catalog.shared.home()
-        async let genreList = Self.fetchGenres(needsGenres)
-        async let popularSets = HearthisSource.shared.popular()
-        do {
-            let f = try await home
-            feed = f
-            if let list = await genreList, !list.isEmpty { genres = list }
-            sets = await popularSets
-            error = nil
-            loadedAt = Date()
-            // Charts move during the day: the one on show is fetched again.
-            charts = [:]
-            failedCharts = []
-            if let genre = selectedGenre { await loadChart(of: genre) }
-        } catch {
-            if feed == nil { self.error = error.localizedDescription }
-        }
-    }
-
-    private nonisolated static func fetchGenres(_ needed: Bool) async -> [Genre]? {
-        guard needed else { return nil }
-        return try? await Catalog.shared.genres()
-    }
-
-    /// The genres alone (the search page's grid), without the rest of the feed.
-    func loadGenres() async {
-        guard genres.isEmpty, let list = try? await Catalog.shared.genres() else { return }
-        genres = list
-    }
-
-    func loadChart(of genre: Genre) async {
-        guard charts[genre.id] == nil else { return }
-        failedCharts.remove(genre.id)
-        do {
-            charts[genre.id] = try await Catalog.shared.genreFeed(id: genre.id)
-        } catch {
-            if !Task.isCancelled { failedCharts.insert(genre.id) }
-        }
-    }
-
-    /// Artists similar to the ones the library is most about.
-    func loadRecommendations(_ library: UserLibrary) async {
-        let seeds = Recommender.seeds(library)
-        let key = seeds.map(\.id)
-        guard key != recommendedKey else { return }
-        guard !seeds.isEmpty else { recommended = []; recommendedKey = key; return }
-        let related = await withTaskGroup(of: [ArtistSummary].self) { group in
-            for seed in seeds { group.addTask { (try? await Catalog.shared.relatedArtists(of: seed.id)) ?? [] } }
-            var all: [[ArtistSummary]] = []
-            for await list in group { all.append(list) }
-            return all
-        }
-        if Task.isCancelled { return }
-        recommended = Recommender.artists(related: related, known: Recommender.known(library))
-        recommendedKey = key
-    }
-
-    func loadFollowedReleases(_ artists: [FollowedArtist]) async {
-        let picked = Array(artists.prefix(Self.followedLimit))
-        let key = picked.map(\.id)
-        if key == followedKey, let followedAt, Date().timeIntervalSince(followedAt) < Self.refreshAfter { return }
-        guard !picked.isEmpty else {
-            followedReleases = []
-            followedKey = key
-            return
-        }
-        let cutoff = Date().addingTimeInterval(-Self.newWindow)
-        var found: [Release] = []
-        // A few at a time: stays well under Deezer's quota.
-        for chunk in stride(from: 0, to: picked.count, by: 4).map({ Array(picked[$0..<min($0 + 4, picked.count)]) }) {
-            await withTaskGroup(of: [Release].self) { group in
-                for artist in chunk {
-                    group.addTask {
-                        let releases = (try? await Catalog.shared.latestReleases(of: ArtistRef(id: artist.id, name: artist.name))) ?? []
-                        // Newest first: a prolific artist's run of singles stays short.
-                        return Array(releases.filter { ($0.releaseDate ?? .distantPast) >= cutoff }.prefix(Self.perArtist))
-                    }
-                }
-                for await releases in group { found += releases }
-            }
-            if Task.isCancelled { return }
-        }
-        var seen = Set<String>()
-        followedReleases = found
-            .filter { seen.insert($0.id).inserted }
-            .sorted { ($0.releaseDate ?? .distantPast) > ($1.releaseDate ?? .distantPast) }
-        followedKey = key
-        followedAt = Date()
     }
 }

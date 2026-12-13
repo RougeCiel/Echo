@@ -1,7 +1,8 @@
 import EchoKit
 import SwiftUI
 
-/// "Top par genre": the genres as pills, and the chosen genre's chart, its
+/// "Top par genre": the genres as pills (the listener's first, the
+/// favourite one picked until another is), and the chosen genre's chart, its
 /// banner and its numbered tracks. The chart opens in full on its genre page.
 struct GenreChartSection: View {
     @Bindable var model: HomeModel
@@ -35,8 +36,9 @@ struct GenreChartSection: View {
                         .transition(.opacity)
                 }
             }
-            .animation(.easeInOut(duration: 0.25), value: model.selectedGenreId)
-            .task(id: model.selectedGenreId) {
+            .animation(.easeInOut(duration: 0.25), value: genre?.id)
+            // The picked genre, or the favourite one when the profile changes.
+            .task(id: genre?.id) {
                 if let genre { await model.loadChart(of: genre) }
             }
         }
@@ -58,7 +60,7 @@ struct GenreChartSection: View {
             #if os(tvOS)
             .scrollClipDisabled()
             #endif
-            .onChange(of: model.selectedGenreId) { _, id in
+            .onChange(of: genre?.id) { _, id in
                 withAnimation(.easeInOut(duration: 0.3)) { reader.scrollTo(id, anchor: .center) }
             }
         }

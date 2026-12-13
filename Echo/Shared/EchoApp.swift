@@ -26,7 +26,10 @@ struct EchoApp: App {
                 .frame(minWidth: 820, minHeight: 560)
                 #endif
                 .onChange(of: scenePhase) { _, phase in
-                    if phase != .active { LibraryStore.shared.flush() }
+                    if phase != .active {
+                        LibraryStore.shared.flush()
+                        TasteStore.shared.flush()
+                    }
                 }
         }
         #if os(macOS)

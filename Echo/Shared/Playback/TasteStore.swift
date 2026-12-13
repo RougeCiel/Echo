@@ -1,0 +1,151 @@
+import EchoKit
+import Foundation
+import Observation
+
+/// The listener's tastes: the settings (picks, hidden artists, skips, genres
+/// learned), saved next to the library, and the profile worked out from them
+/// and the library by `TasteEngine`. Everything stays on the device; the
+/// catalog is only asked for the genre of a release or an artist.
+@MainActor
+@Observable
+final class TasteStore {
+    static let shared = TasteStore()
+
+    private(set) var settings: TasteSettings
+
+    @ObservationIgnored private let url: URL
+    @ObservationIgnored private var saveTask: Task<Void, Never>?
+    @ObservationIgnored private var cached: (key: Key, profile: TasteProfile)?
+    @ObservationIgnored private var learning = false
+
+    init(url: URL = TasteStore.defaultURL) {
+        self.url = url
+        settings = TasteSettings.load(from: url)
+    }
+
+    nonisolated static let defaultURL: URL =
+        LibraryStore.defaultURL.deletingLastPathComponent().appendingPathComponent("taste.json")
+
+    // MARK: Profile
+
+    /// What the profile depends on. The day is in it: old plays fade.
+    private struct Key: Equatable {
+        let history: Int, lastPlay: Date?
+        let liked: Int, lastLike: Date?
+        let saved: Int, followed: Int
+        let playlists: Int, lastPlaylist: Date?
+        let day: Int
+        let settings: TasteSettings
+    }
+
+    /// Worked out again only when the library, the settings or the day changed.
+    var profile: TasteProfile {
+        let library = LibraryStore.shared.library
+        let now = Date()
+        let key = Key(history: library.history.count, lastPlay: library.history.first?.playedAt,
+                      liked: library.likedTracks.count, lastLike: library.likedTracks.first?.addedAt,
+                      saved: library.savedReleases.count, followed: library.followedArtists.count,
+                      playlists: library.playlists.count, lastPlaylist: library.playlists.map(\.updatedAt).max(),
+                      day: Int(now.timeIntervalSince1970 / 86_400), settings: settings)
+        if let cached, cached.key == key { return cached.profile }
+        let profile = TasteEngine.profile(library, settings, now: now)
+        cached = (key, profile)
+        return profile
+    }
+
+    /// Too little to go on: the home page invites the listener to pick tastes.
+    var invitesSetup: Bool {
+        !settings.setupDone && settings.genres.isEmpty && profile.artists.count < 3
+    }
+
+    // MARK: Changes
+
+    func toggle(genre id: String) { update { $0.toggle(genre: id) } }
+    func toggle(artist: ArtistRef, genre: String? = nil) { update { $0.toggle(artist: artist, genre: genre) } }
+    func hide(_ artist: ArtistRef) { update { $0.hide(artist) } }
+    func unhide(_ id: String) { update { $0.unhide(id) } }
+    func finishSetup() { update { $0.setupDone = true } }
+    func reset() { update { $0.reset() } }
+
+    /// A track left in its first seconds by the listener (next pressed).
+    func recordSkip(_ track: Track) {
+        // Direct sources (DJ sets…) say nothing about a catalog artist.
+        guard !track.id.contains(":") else { return }
+        update { $0.recordSkip(track) }
+    }
+
+    private func update(_ change: (inout TasteSettings) -> Void) {
+        change(&settings)
+        scheduleSave()
+    }
+
+    // MARK: Genres
+
+    /// Asks the catalog the genre of the releases and artists that weigh
+    /// most and are not placed yet: 24 releases and 8 artists at most per
+    /// call, a few requests at a time (Deezer allows 50 per 5 s). What fails
+    /// is asked again next time.
+    func learnGenres() async {
+        guard !learning else { return }
+        learning = true
+        defer { learning = false }
+        let library = LibraryStore.shared.library
+        let releases = TasteEngine.releasesToClassify(library, settings, limit: 24)
+        var learned: [(String, String?)] = []
+        for chunk in releases.chunks(of: 4) {
+            learned += await Self.lookUp(chunk) { try await Catalog.shared.genreId(ofRelease: $0) }
+            if Task.isCancelled { break }
+        }
+        if !learned.isEmpty { update { s in for (id, g) in learned { s.learn(release: id, genre: g) } } }
+        guard !Task.isCancelled else { return }
+
+        let artists = TasteEngine.artistsToClassify(library, settings, limit: 8)
+        var placed: [(String, String?)] = []
+        for chunk in artists.chunks(of: 2) {
+            placed += await Self.lookUp(chunk) { try await Catalog.shared.genreId(ofArtist: $0) }
+            if Task.isCancelled { break }
+        }
+        if !placed.isEmpty { update { s in for (id, g) in placed { s.learn(artist: id, genre: g) } } }
+    }
+
+    /// The answers that came (nil genre included); failures are left out.
+    private nonisolated static func lookUp(_ ids: [String],
+                                           _ fetch: @escaping @Sendable (String) async throws -> String?) async -> [(String, String?)] {
+        await withTaskGroup(of: (String, String?, Bool).self) { group in
+            for id in ids {
+                group.addTask {
+                    do { return (id, try await fetch(id), true) } catch { return (id, nil, false) }
+                }
+            }
+            var out: [(String, String?)] = []
+            for await (id, genre, ok) in group where ok { out.append((id, genre)) }
+            return out
+        }
+    }
+
+    // MARK: Storage
+
+    private func scheduleSave() {
+        saveTask?.cancel()
+        let snapshot = settings
+        let url = url
+        saveTask = Task.detached(priority: .utility) {
+            try? await Task.sleep(for: .milliseconds(400))
+            guard !Task.isCancelled else { return }
+            try? snapshot.save(to: url)
+        }
+    }
+
+    /// Writes now (the app going to the background).
+    func flush() {
+        saveTask?.cancel()
+        try? settings.save(to: url)
+    }
+}
+
+extension Array {
+    /// Consecutive slices of `size` elements (the last one shorter).
+    func chunks(of size: Int) -> [[Element]] {
+        stride(from: 0, to: count, by: size).map { Array(self[$0..<Swift.min($0 + size, count)]) }
+    }
+}
