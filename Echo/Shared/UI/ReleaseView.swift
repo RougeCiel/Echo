@@ -53,9 +53,11 @@ struct ReleaseView: View {
         .modifier(ScrollRevealedTitle(title: shown?.title ?? "", after: 380))
         #if !os(tvOS)
         .toolbar {
-            if let url = DeepLink.album(releaseId).webURL {
+            if let shown, let url = DeepLink.album(releaseId).webURL {
+                let line = "\(shown.title) — \(shown.artistLine)"
                 ToolbarItem(placement: .primaryAction) {
-                    ShareLink(item: url, subject: Text(shown?.title ?? ""), message: Text([shown?.title, shown?.artistLine].compactMap { $0 }.joined(separator: " — "))) {
+                    ShareLink(item: url, subject: Text(shown.title), message: Text(line),
+                              preview: .titled(line, artwork: shown.artworkURL)) {
                         Image(systemName: "square.and.arrow.up")
                     }
                     .accessibilityLabel("Partager")

@@ -61,9 +61,9 @@ struct ArtistView: View {
         .modifier(ScrollRevealedTitle(title: artist?.name ?? "", after: heroHeight - 90))
         #if !os(tvOS)
         .toolbar {
-            if let url = DeepLink.artist(artistId).webURL {
+            if let artist, let url = DeepLink.artist(artistId).webURL {
                 ToolbarItem(placement: .primaryAction) {
-                    ShareLink(item: url, subject: Text(artist?.name ?? "")) {
+                    ShareLink(item: url, subject: Text(artist.name), preview: .titled(artist.name, artwork: artist.avatarURL)) {
                         Image(systemName: "square.and.arrow.up")
                     }
                     .accessibilityLabel("Partager")

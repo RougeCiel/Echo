@@ -1,6 +1,8 @@
+import CoreTransferable
 import EchoKit
 import Observation
 import SwiftUI
+import UniformTypeIdentifiers
 
 // MARK: - Toast
 
@@ -103,13 +105,37 @@ struct ShareTrackItem: View {
     var body: some View {
         #if !os(tvOS)
         if !track.id.contains(":"), let url = DeepLink.track(track.id).webURL {
-            ShareLink(item: url, subject: Text(track.title), message: Text("\(track.title) — \(track.artistLine)")) {
+            ShareLink(item: url, subject: Text(track.title), message: Text("\(track.title) — \(track.artistLine)"),
+                      preview: .titled("\(track.title) — \(track.artistLine)", artwork: track.artworkURL)) {
                 Label("Partager", systemImage: "square.and.arrow.up")
             }
         }
         #endif
     }
 }
+
+#if !os(tvOS)
+/// The cover in the share sheet's header, fetched only when the sheet asks
+/// for it: a share button in a menu is never drawn, so it cannot load it
+/// beforehand.
+struct ShareArtwork: Transferable {
+    let url: URL?
+
+    static var transferRepresentation: some TransferRepresentation {
+        DataRepresentation(exportedContentType: .jpeg) { artwork in
+            guard let url = artwork.url else { throw URLError(.fileDoesNotExist) }
+            return try await URLSession.shared.data(from: ArtworkSizing.url(url, size: 250)).0
+        }
+    }
+}
+
+extension SharePreview where Image == ShareArtwork, Icon == Never {
+    /// A title and its cover, as Music's share sheet shows them.
+    static func titled(_ title: String, artwork: URL?) -> Self {
+        SharePreview(title, image: ShareArtwork(url: artwork))
+    }
+}
+#endif
 
 enum ShareText {
     /// A playlist as text: its name, then its tracks, numbered.

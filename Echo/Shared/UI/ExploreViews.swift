@@ -36,7 +36,7 @@ struct CatalogPlaylistView: View {
                             }
                             #if !os(tvOS)
                             if let url = DeepLink.playlist(playlist.id).webURL {
-                                ShareLink(item: url, subject: Text(playlist.title)) {
+                                ShareLink(item: url, subject: Text(playlist.title), preview: .titled(playlist.title, artwork: playlist.pictureURL)) {
                                     Label("Partager", systemImage: "square.and.arrow.up")
                                 }
                             }
