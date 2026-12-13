@@ -38,9 +38,15 @@ struct LibraryView: View {
             .background(Mono.background.ignoresSafeArea())
             .navigationTitle("Bibliothèque")
             .searchable(text: $query, prompt: "Dans la bibliothèque")
+            #if os(tvOS)
+            .searchScopes($scope) {
+                ForEach(LibraryScope.allCases) { Text($0.rawValue).tag($0) }
+            }
+            #else
             .searchScopes($scope, activation: .onSearchPresentation) {
                 ForEach(LibraryScope.allCases) { Text($0.rawValue).tag($0) }
             }
+            #endif
             .navigationDestination(for: LibraryRoute.self) { route in
                 switch route {
                 case .liked: LikedTracksView()
@@ -187,7 +193,9 @@ private struct LibrarySearchResults: View {
                 .frame(maxWidth: .infinity)
                 .padding(.top, 40)
                 .listRowBackground(Color.clear)
+                #if !os(tvOS)
                 .listRowSeparator(.hidden)
+                #endif
         }
         if (all || scope == .tracks) && !results.tracks.isEmpty {
             Section {
