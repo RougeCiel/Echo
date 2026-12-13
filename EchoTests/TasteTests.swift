@@ -84,6 +84,67 @@ final class TasteTests: XCTestCase {
         XCTAssertGreaterThan(profile.share(ofGenre: "129"), 0.09)
     }
 
+    // MARK: Playlists of others
+
+    func testSourcedPlaylistWeighsAtMostTwentyTracks() throws {
+        var lib = UserLibrary()
+        let deezer = (0..<200).map { track("x\($0)", artist: "x") }
+        lib.save(CatalogPlaylist(id: "1", title: "Top", curator: nil, trackCount: 200, pictureURL: nil), tracks: deezer, at: now)
+        for i in 0..<30 { lib.recordPlay(track("y\(i)", artist: "y"), at: now.addingTimeInterval(-Double(i))) }
+        let profile = TasteEngine.profile(lib, TasteSettings(), now: now)
+        XCTAssertEqual(profile.topArtists(2).map(\.id), ["y", "x"])
+        let x = try XCTUnwrap(profile.artists.first { $0.item.id == "x" })
+        XCTAssertEqual(x.score, TasteEngine.Weight.inPlaylist * TasteEngine.Weight.sourcedPlaylistTracks, accuracy: 0.001)
+        // A saved mix counts the same way.
+        var mixes = UserLibrary()
+        mixes.createPlaylist(named: "Énergie", tracks: deezer, source: PlaylistSource(mix: "energy"), at: now)
+        let small = TasteEngine.profile(mixes, TasteSettings(), now: now).artists.first?.score ?? 0
+        XCTAssertEqual(small, 16, accuracy: 0.001)
+    }
+
+    func testHandMadePlaylistWeightUnchanged() throws {
+        var lib = UserLibrary()
+        lib.createPlaylist(named: "Mine", tracks: (0..<200).map { track("x\($0)", artist: "x") }, at: now)
+        for i in 0..<30 { lib.recordPlay(track("y\(i)", artist: "y"), at: now.addingTimeInterval(-Double(i))) }
+        let profile = TasteEngine.profile(lib, TasteSettings(), now: now)
+        XCTAssertEqual(profile.topArtists(2).map(\.id), ["x", "y"])
+        XCTAssertEqual(try XCTUnwrap(profile.artists.first).score, 200 * TasteEngine.Weight.inPlaylist, accuracy: 0.001)
+        // A small saved catalog playlist counts in full.
+        var small = UserLibrary()
+        small.save(CatalogPlaylist(id: "1", title: "Top", curator: nil, trackCount: 5, pictureURL: nil),
+                   tracks: (0..<5).map { track("x\($0)", artist: "x") }, at: now)
+        XCTAssertEqual(TasteEngine.profile(small, TasteSettings(), now: now).artists.first?.score ?? 0,
+                       5 * TasteEngine.Weight.inPlaylist, accuracy: 0.001)
+    }
+
+    func testGenreIndexOrder() {
+        var lib = UserLibrary()
+        // Artist "a": mostly Rock releases, one Dance.
+        for i in 0..<3 { lib.recordPlay(track("r\(i)", artist: "a", release: "rock"), at: now.addingTimeInterval(-Double(i))) }
+        lib.recordPlay(track("d", artist: "a", release: "dance"), at: now)
+        var settings = TasteSettings()
+        settings.learn(release: "rock", genre: "152")
+        settings.learn(release: "dance", genre: "113")
+        settings.learn(release: "rap", genre: "116")
+        settings.learn(release: "none", genre: nil)
+        settings.learn(artist: "a", genre: "129")
+        settings.learn(artist: "b", genre: "98")
+        settings.learn(artist: "c", genre: nil)
+        let index = GenreIndex(lib, settings, now: now)
+        // The release's own genre first.
+        XCTAssertEqual(index.genre(of: track("1", artist: "a", release: "rap")), "116")
+        // "" is no genre: then the artist's releases, before the artist's own genre.
+        XCTAssertEqual(index.genre(of: track("2", artist: "a", release: "none")), "152")
+        XCTAssertEqual(index.genre(of: track("3", artist: "a", release: "unknown")), "152")
+        XCTAssertEqual(index.genre(of: track("4", artist: "a")), "152")
+        XCTAssertEqual(index.genre(ofArtist: "a"), "152")
+        // Without releases: the artist's own genre.
+        XCTAssertEqual(index.genre(of: track("5", artist: "b", release: "none")), "98")
+        XCTAssertNil(index.genre(ofArtist: "c"))
+        XCTAssertNil(index.genre(of: track("6", artist: "z")))
+        XCTAssertNil(index.genre(of: Track(id: "7", title: "No artist", artists: [])))
+    }
+
     // MARK: Shelves
 
     func testRediscoverKeepsLovedSongsNotHeardForAMonth() {

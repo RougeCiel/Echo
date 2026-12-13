@@ -108,6 +108,20 @@ final class TasteStore {
         if !placed.isEmpty { update { s in for (id, g) in placed { s.learn(artist: id, genre: g) } } }
     }
 
+    /// Release genres the catalog gave on the way (a release loaded to play,
+    /// Home's new releases, a mix's lookups), kept for good. A nil genre (the
+    /// catalog gives none) never replaces a known one.
+    func learn(releaseGenres: [String: String?]) {
+        let changes = releaseGenres.filter { id, genre in
+            guard !id.isEmpty, !id.contains(":") else { return false }
+            let known = settings.releaseGenres[id]
+            if let genre, !genre.isEmpty { return known != genre }
+            return known == nil
+        }
+        guard !changes.isEmpty else { return }
+        update { s in for (id, g) in changes { s.learn(release: id, genre: g) } }
+    }
+
     /// The answers that came (nil genre included); failures are left out.
     private nonisolated static func lookUp(_ ids: [String],
                                            _ fetch: @escaping @Sendable (String) async throws -> String?) async -> [(String, String?)] {

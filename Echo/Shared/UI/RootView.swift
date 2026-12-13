@@ -33,6 +33,8 @@ enum AppSection: Hashable, CaseIterable {
 ///   as a full-screen cover.
 /// - tvOS: top tabs, the player as a tab (no floating bar on Apple TV).
 struct RootView: View {
+    @State private var wish = MixWish.shared
+
     var body: some View {
         Group {
             #if os(macOS)
@@ -51,7 +53,9 @@ struct RootView: View {
         .privacyNoticeOnFirstLaunch()
         .toastOverlay()
         #if !os(iOS)
-        .playlistPicker()
+        // « J'ai envie de… » presents its own picker while it is up.
+        .playlistPicker(active: !wish.isPresented)
+        .mixWishSheet()
         #endif
     }
 }
@@ -65,6 +69,7 @@ private struct PhoneRoot: View {
     @State private var showsPlayer = false
     @State private var search = SearchModel()
     @State private var homePath = NavigationPath()
+    @State private var wish = MixWish.shared
     /// The full player zooms out of the mini player, and back into it.
     @Namespace private var playerZoom
 
@@ -76,8 +81,10 @@ private struct PhoneRoot: View {
                 classicTabs
             }
         }
-        // The picker is presented by whatever is on top: the tabs, or the player.
-        .playlistPicker(active: !showsPlayer)
+        // The picker is presented by whatever is on top: the tabs, the
+        // player, or « J'ai envie de… ».
+        .playlistPicker(active: !showsPlayer && !wish.isPresented)
+        .mixWishSheet()
         .fullScreenCover(isPresented: $showsPlayer) {
             NowPlayingView(onDismiss: { showsPlayer = false }, onOpen: { link in
                 showsPlayer = false

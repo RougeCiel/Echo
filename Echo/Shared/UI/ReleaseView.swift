@@ -159,7 +159,7 @@ struct ReleaseView: View {
                 DownloadButton(release: release, iconOnly: compact)
                 Menu {
                     QueueMenuItems(tracks: release.tracks)
-                    Button { library.addToPlaylist(release.tracks) } label: {
+                    Button { library.addToPlaylist(release.tracks, name: release.title) } label: {
                         Label("Ajouter à une playlist", systemImage: "text.badge.plus")
                     }
                 } label: { Image(systemName: "ellipsis").frame(minWidth: 20 * Metrics.scale, minHeight: 22 * Metrics.scale) }

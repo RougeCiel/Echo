@@ -124,15 +124,32 @@ Liste proposée à l'audit, avec la décision prise pour chacune.
 
 En plus : **la page artiste** s'ouvre sur sa photo en grand, de bord à bord, sous la barre d'état, avec le nom et le bouton Lecture dessus. La photo s'étire quand on tire la page vers le bas, et le nom passe dans la barre au défilement.
 
+6. **Playlists : enregistrer, créer, garder un mix.**
+   - Une playlist Deezer s'enregistre d'un cœur sur sa page. La copie garde sa source : « Mettre à jour depuis Deezer » la recharge (jusqu'à 1 000 titres), « Voir la playlist Deezer » rouvre l'original.
+   - La file d'attente s'enregistre comme playlist depuis le lecteur, un mix depuis sa page ou son menu.
+13. **Mix « Faits pour vous »** (une étagère de l'accueil, refaits chaque jour, chaque lundi pour Favoris) :
+   - **En boucle** : ce que vous écoutez en ce moment ;
+   - **Favoris** : vos titres de toujours, et quelques-uns à retrouver ;
+   - **Énergie** et **Détente** : surtout des titres que vous connaissez, complétés par des découvertes qui vous ressemblent ;
+   - **Nouveautés** : les dernières sorties de vos artistes.
+
+   Un mix n'apparaît qu'avec assez de titres (8 à 12). Chaque carte a « Renouveler le mix », « Enregistrer comme playlist » et, dans un mix, « Retirer du mix » (30 jours). Les mix sont aussi dans le Centre de contrôle et Siri.
+14. **« J'ai envie de… »** (une tuile de l'étagère et une ligne des Playlists) : une ambiance (Énergie, Bonne humeur, Soirée, Détente, Concentration, Mélancolie), jusqu'à 3 styles, une part de découvertes (valeurs sûres, équilibré, découvertes), une durée (30 min, 1 h, 2 h), et en option un artiste et « sans contenu explicite ». Le résultat se lit, se régénère ou s'enregistre en playlist ; le dernier se reprend.
+
+Comment le moteur (`EchoKit/Mixes`, logique pure et testée) devine l'ambiance d'un titre, sans données d'énergie par titre chez Deezer :
+- les radios d'ambiance de Deezer ;
+- le genre de l'album ;
+- des mots du titre (« acoustic », « piano », « club mix »…) ;
+- le nom de vos playlists (« Sport », « Chill »…).
+
+Chaque indice pèse peu : il en faut plusieurs pour qu'un titre soit jugé calme ou énergique. Pour suivre vos goûts, il ajoute les radios de vos artistes préférés et le top de votre genre favori. Un titre nouveau doit avoir un vrai indice d'ambiance, pas seulement son genre (Deezer range le trip-hop en Electro). Un titre que vous connaissez peut entrer dans Énergie sur son seul genre (Electro, Rap, Rock), jamais dans Détente.
+
 **Écarté**
 4. Synchronisation iCloud : l'app reste autonome, sans déploiement sur l'App Store.
 9. Notifications de sortie : impossible sans compte ni serveur.
 10. Filtre de contenu explicite : on reste simple.
 11. Spotlight et Handoff : pas d'intérêt pour cet usage.
 12. Localisation : pas prioritaire pour le moment.
-
-**En attente de décision**
-6. Enregistrer une playlist du catalogue dans la bibliothèque (aujourd'hui, on peut l'écouter et ajouter ses titres à une playlist, mais pas la garder telle quelle).
 
 Corrigé au passage : dans l'onglet Rechercher, effacer la recherche laissait affichés les sets de DJ de la recherche précédente.
 
@@ -141,12 +158,14 @@ Déjà présents (pour mémoire) : paroles synchronisées, minuteur, fondu encha
 ## Vérifications faites
 
 - Build Debug réussi pour `EchoiOS` (avec l'extension de widgets), `EchoMac` et `EchotvOS` (Xcode 27.2).
-- `EchoMac` › Test : 234 tests, 0 échec. Ils couvrent notamment le moteur de goûts, la file (`QueueEditTests`), la recherche dans la bibliothèque et l'historique des recherches (`LibrarySearchTests`), et le récap (`ListeningStatsTests`).
+- `EchoMac` › Test : 300 tests, 0 échec. Ils couvrent notamment le moteur de goûts, la file (`QueueEditTests`), la recherche dans la bibliothèque et l'historique des recherches (`LibrarySearchTests`), le récap (`ListeningStatsTests`), et les mix : ambiance d'un titre (`TrackMoodTests`), choix et ordre des titres (`MixEngineTests`), chargement des sources (`MixPoolLoaderTests`), cache (`MixCacheTests`), playlists enregistrées (`UserLibraryTests`).
 - App iOS lancée dans le simulateur (iPhone 17 Pro, iOS 26.5) :
   - accueil personnalisé, « Vos mix », page « Vos goûts », barre d'onglets iOS 26, mini-lecteur ;
   - « Lire ensuite » et « Ajouter à la file », la file réordonnée au doigt et un titre retiré, les paroles, le menu « ••• » pour un titre du catalogue et pour un set, le volume ; le bouton AirPlay est affiché, mais aucun appareil n'a été choisi ;
   - la page artiste (Daft Punk, The Weeknd), la recherche dans la bibliothèque avec ses portées, l'historique des recherches après relance, la carte et la page du récap ;
   - les deux contrôles du Centre de contrôle : le mix a lancé la radio de Justice, l'interrupteur a mis en pause ;
-  - la feuille de partage, d'un titre, du lecteur et d'un artiste.
+  - la feuille de partage, d'un titre, du lecteur et d'un artiste ;
+  - l'étagère « Faits pour vous », les pages Énergie et Détente, « Renouveler le mix », la feuille « J'ai envie de… » (choix gardés à la réouverture, résultat, « Régénérer », « Enregistrer », « Lire »), le cœur d'une playlist Deezer et sa copie dans la Bibliothèque (mise à jour depuis Deezer).
+- Une fois, l'app iOS a planté en revenant à l'accueil (dans le code de Liquid Glass d'Apple, sans message). Le plantage ne s'est pas reproduit en refaisant le même parcours.
 - Les contrôles du Centre de contrôle ne s'affichent qu'avec une app signée. C'est le cas quand on la lance depuis Xcode ; un build sans signature (`CODE_SIGNING_ALLOWED=NO`) laisse les contrôles vides.
 - **Non vérifié à l'écran** : le rendu Mac et Apple TV (builds seulement) ; le lecteur large (iPad, Mac) ; une vraie sortie AirPlay ; l'ancien chemin (avant iOS 26.1) du mini-lecteur ; un vrai torrent (seule une source directe hearthis.at a été lue).

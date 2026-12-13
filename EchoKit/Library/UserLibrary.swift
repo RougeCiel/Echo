@@ -35,6 +35,25 @@ public struct HistoryEntry: Codable, Hashable, Sendable {
     }
 }
 
+/// Where a playlist came from when it was not made by hand. Every field is optional and
+/// unknown keys are ignored: it must stay a struct of optionals (never an enum with payloads),
+/// or a file written by a later build would make `UserLibrary.load` set the whole library aside.
+public struct PlaylistSource: Codable, Hashable, Sendable {
+    /// The catalog playlist it is a copy of.
+    public var catalogId: String?
+    public var curator: String?
+    public var pictureURL: URL?
+    /// The mix it was saved from (`PersonalMix.Kind` raw value, or "wish").
+    public var mix: String?
+
+    public init(catalogId: String? = nil, curator: String? = nil, pictureURL: URL? = nil, mix: String? = nil) {
+        self.catalogId = catalogId
+        self.curator = curator
+        self.pictureURL = pictureURL
+        self.mix = mix
+    }
+}
+
 /// A playlist made in the app. A track may appear more than once.
 public struct Playlist: Codable, Hashable, Sendable, Identifiable {
     public var id: UUID
@@ -42,14 +61,23 @@ public struct Playlist: Codable, Hashable, Sendable, Identifiable {
     public var tracks: [Track]
     public var createdAt: Date
     public var updatedAt: Date
+    /// nil: made by hand, as is every playlist of older files. Synthesized
+    /// Codable leaves a nil source out, so those are written as before.
+    public var source: PlaylistSource?
 
-    public init(id: UUID = UUID(), name: String, tracks: [Track] = [], createdAt: Date = Date()) {
+    public init(id: UUID = UUID(), name: String, tracks: [Track] = [], createdAt: Date = Date(),
+                source: PlaylistSource? = nil) {
         self.id = id
         self.name = name
         self.tracks = tracks
         self.createdAt = createdAt
         self.updatedAt = createdAt
+        self.source = source
     }
+
+    /// The catalog's cover of a saved catalog playlist; nil: show `artworkURLs`.
+    public var coverURL: URL? { source?.pictureURL }
+    public var isHandMade: Bool { source == nil }
 
     /// The covers to show for it: the first distinct ones, up to four.
     public var artworkURLs: [URL] {
@@ -189,12 +217,32 @@ public struct UserLibrary: Codable, Equatable, Sendable {
 
     public func playlist(id: UUID) -> Playlist? { playlists.first { $0.id == id } }
 
+    /// The saved copy of a catalog playlist, if any.
+    public func playlist(catalogId: String) -> Playlist? { playlists.first { $0.source?.catalogId == catalogId } }
+
     @discardableResult
-    public mutating func createPlaylist(named name: String, tracks: [Track] = [], at date: Date = Date()) -> Playlist {
+    public mutating func createPlaylist(named name: String, tracks: [Track] = [], source: PlaylistSource? = nil,
+                                        at date: Date = Date()) -> Playlist {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        let playlist = Playlist(name: trimmed.isEmpty ? defaultPlaylistName : trimmed, tracks: tracks, createdAt: date)
+        let playlist = Playlist(name: trimmed.isEmpty ? defaultPlaylistName : trimmed, tracks: tracks, createdAt: date,
+                                source: source)
         playlists.insert(playlist, at: 0)
         return playlist
+    }
+
+    /// Copies a catalog playlist, once: saving it again returns the existing
+    /// copy. A snapshot in the catalog's order, refreshed only by `replaceTracks`.
+    @discardableResult
+    public mutating func save(_ catalog: CatalogPlaylist, tracks: [Track], at date: Date = Date()) -> Playlist {
+        if let existing = playlist(catalogId: catalog.id) { return existing }
+        let source = PlaylistSource(catalogId: catalog.id, curator: catalog.curator, pictureURL: catalog.pictureURL)
+        return createPlaylist(named: catalog.title, tracks: tracks, source: source, at: date)
+    }
+
+    /// New tracks for a playlist ("Mettre à jour depuis Deezer"): its id,
+    /// name, folder, pin and source stay, and it stays where it is.
+    public mutating func replaceTracks(of id: UUID, with tracks: [Track], at date: Date = Date()) {
+        edit(id, at: date) { $0.tracks = tracks }
     }
 
     /// « Playlist 1 », « Playlist 2 »… the first number not taken.

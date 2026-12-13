@@ -34,6 +34,7 @@ struct EchoApp: App {
                         LibraryStore.shared.flush()
                         TasteStore.shared.flush()
                         StatsStore.shared.flush()
+                        MixStore.shared.flush()
                     }
                 }
         }

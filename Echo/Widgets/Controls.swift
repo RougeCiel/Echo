@@ -13,7 +13,7 @@ struct PlayMixControl: ControlWidget {
             }
         }
         .displayName("Lancer un mix")
-        .description("Lance un mix Echo d'après vos goûts : pour vous, titres aimés, découvertes ou genre favori.")
+        .description("Lance un mix Echo d'après vos goûts : en boucle, favoris, énergie, détente, nouveautés, découvertes ou genre favori.")
         .promptsForUserConfiguration()
     }
 }

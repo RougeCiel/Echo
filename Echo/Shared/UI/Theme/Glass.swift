@@ -258,6 +258,7 @@ struct MonoPillButtonStyle: ButtonStyle {
         let configuration: ButtonStyleConfiguration
         let selected: Bool
         @Environment(\.isFocused) private var isFocused
+        @Environment(\.isEnabled) private var isEnabled
 
         var body: some View {
             let filled = selected || isFocused
@@ -275,6 +276,8 @@ struct MonoPillButtonStyle: ButtonStyle {
                     }
                 }
                 .contentShape(Capsule())
+                // A choice out of reach (« Style » once 3 are picked) says so.
+                .opacity(isEnabled ? 1 : 0.4)
                 .scaleEffect(configuration.isPressed ? 0.96 : (isFocused ? 1.08 : 1))
                 .animation(.easeOut(duration: 0.15), value: filled)
         }

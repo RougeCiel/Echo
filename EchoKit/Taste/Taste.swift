@@ -151,6 +151,50 @@ public struct TasteProfile: Equatable, Sendable {
     public func share(ofGenre id: String) -> Double { genres.first { $0.item == id }?.share ?? 0 }
 }
 
+/// The genre of a track or an artist as far as the listener's own signs
+/// tell: the release's known genre ("" means none, keep looking), else the
+/// genre most of the artist's releases carry (weighted like the profile),
+/// else the genre known for the artist directly. The profile uses it too.
+public struct GenreIndex: Sendable {
+    private let releaseGenres: [String: String]
+    private let artistGenres: [String: String]
+    /// The dominant genre of each artist's releases.
+    private let dominant: [String: String]
+
+    public init(_ library: UserLibrary, _ settings: TasteSettings, now: Date = Date()) {
+        self.init(signs: TasteEngine.signs(library, settings, now: now), settings)
+    }
+
+    init(signs: [TasteEngine.Sign], _ settings: TasteSettings) {
+        releaseGenres = settings.releaseGenres
+        artistGenres = settings.artistGenres
+        var weights: [String: [String: Double]] = [:]
+        for s in signs where s.weight > 0 {
+            if let r = s.releaseId, let g = settings.releaseGenres[r], !g.isEmpty {
+                weights[s.artist.id, default: [:]][g, default: 0] += s.weight
+            }
+        }
+        dominant = weights.compactMapValues { genres in
+            genres.max { $0.value != $1.value ? $0.value < $1.value : $0.key > $1.key }?.key
+        }
+    }
+
+    public func genre(of track: Track) -> String? {
+        genre(release: track.releaseId, artist: track.artists.first?.id ?? "")
+    }
+
+    public func genre(ofArtist id: String) -> String? {
+        if let g = dominant[id] { return g }
+        if let g = artistGenres[id], !g.isEmpty { return g }
+        return nil
+    }
+
+    func genre(release: String?, artist: String) -> String? {
+        if let r = release, let g = releaseGenres[r], !g.isEmpty { return g }
+        return artist.isEmpty ? nil : genre(ofArtist: artist)
+    }
+}
+
 /// Builds the profile and the personal shelves. Pure logic: the app feeds it
 /// the library, the settings and the date.
 public enum TasteEngine {
@@ -161,6 +205,10 @@ public enum TasteEngine {
         public static let savedRelease = 2.5
         public static let follow = 4.0
         public static let inPlaylist = 0.8
+        /// A saved catalog playlist or a saved mix weighs like this many
+        /// tracks at most: 200 tracks picked by someone else, or by the
+        /// mixes themselves, would otherwise drown what was really heard.
+        public static let sourcedPlaylistTracks = 20.0
         public static let pickedArtist = 5.0
         public static let skip = -1.5
         /// An explicit genre pick weighs at least this…
@@ -212,7 +260,8 @@ public enum TasteEngine {
         }
         for p in library.playlists {
             let fade = decay(p.updatedAt, now: now, halfLife: W.playlistHalfLife)
-            for t in p.tracks { add(t.artists, t.releaseId, W.inPlaylist * fade) }
+            let scale = p.source == nil ? 1 : min(1, W.sourcedPlaylistTracks / Double(max(1, p.tracks.count)))
+            for t in p.tracks { add(t.artists, t.releaseId, W.inPlaylist * fade * scale) }
         }
         for a in settings.artists { add([a], nil, W.pickedArtist) }
         for s in settings.skips {
@@ -226,29 +275,15 @@ public enum TasteEngine {
         let signs = signs(library, settings, now: now)
         var artistScore: [String: Double] = [:]
         var names: [String: String] = [:]
-        // The genres of an artist's releases, weighted: the artist's genre
-        // when a sign comes without a release of known genre.
-        var artistGenreWeight: [String: [String: Double]] = [:]
         for s in signs {
             artistScore[s.artist.id, default: 0] += s.weight
             if !s.artist.name.isEmpty { names[s.artist.id] = s.artist.name }
-            if let r = s.releaseId, let g = settings.releaseGenres[r], !g.isEmpty, s.weight > 0 {
-                artistGenreWeight[s.artist.id, default: [:]][g, default: 0] += s.weight
-            }
         }
-        func genre(ofArtist id: String) -> String? {
-            if let best = artistGenreWeight[id]?.max(by: { $0.value != $1.value ? $0.value < $1.value : $0.key > $1.key }) {
-                return best.key
-            }
-            if let g = settings.artistGenres[id], !g.isEmpty { return g }
-            return nil
-        }
+        let index = GenreIndex(signs: signs, settings)
 
         var genreScore: [String: Double] = [:]
         for s in signs {
-            let g = s.releaseId.flatMap { settings.releaseGenres[$0] }.flatMap { $0.isEmpty ? nil : $0 }
-                ?? genre(ofArtist: s.artist.id)
-            if let g { genreScore[g, default: 0] += s.weight }
+            if let g = index.genre(release: s.releaseId, artist: s.artist.id) { genreScore[g, default: 0] += s.weight }
         }
         let mass = genreScore.values.filter { $0 > 0 }.reduce(0, +)
         for id in settings.genres {

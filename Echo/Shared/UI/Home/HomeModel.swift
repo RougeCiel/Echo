@@ -13,6 +13,15 @@ final class HomeModel {
     private(set) var error: String?
     /// New releases of the artists followed and of those played most.
     private(set) var newReleases: [Release] = []
+    /// `newReleases` was looked for at least once and the catalog answered
+    /// (it may be empty): the Nouveautés mix waits for it.
+    private(set) var newReleasesLoaded = false
+    /// Some lookups of the last answer failed: `newReleases` may miss some,
+    /// and a short Nouveautés then is no real shortage.
+    private(set) var newReleasesIncomplete = false
+    /// Every lookup of the last try failed (offline): what was found before
+    /// stays, and the next visit tries again.
+    private(set) var newReleasesFailed = false
     /// Artists similar to the profile's, that the library does not know yet.
     private(set) var recommended: [ArtistSummary] = []
     /// Artists similar to each of the profile's top artists, by artist id.
@@ -99,7 +108,9 @@ final class HomeModel {
     /// "Vos mix": a mix per favourite artist (their radio: them and similar
     /// artists), per favourite genre (its chart, shuffled), the liked tracks
     /// shuffled, and a discovery mix around an artist new to the listener.
-    func mixes(library: UserLibrary) -> [HomeMix] {
+    /// `hasFavorites`: the Favoris mix is ready (« Faits pour vous »), and the
+    /// liked tracks would only repeat it.
+    func mixes(library: UserLibrary, hasFavorites: Bool = false) -> [HomeMix] {
         let artists = profile.topArtists(4).map { a -> HomeMix in
             let others = (related[a.id] ?? []).prefix(2).map(\.name)
             let subtitle = others.isEmpty ? "\(a.name) et des artistes proches" : ([a.name] + others).joined(separator: ", ") + " et plus"
@@ -117,7 +128,7 @@ final class HomeModel {
                                   subtitle: "\(r.name) et d'autres artistes nouveaux pour vous", artworkURL: r.avatarURL))
         }
         let liked = library.likedTracks
-        if liked.count >= 8 {
+        if liked.count >= 8, !hasFavorites {
             extras.append(HomeMix(kind: .liked, title: "Titres aimés",
                                   subtitle: "\(liked.count) titres, dans un nouvel ordre", artworkURL: liked.first?.item.artworkURL))
         }
@@ -138,6 +149,9 @@ final class HomeModel {
         case .genre(let g):
             if charts[g.id] == nil { await loadChart(of: g) }
             if let tracks = charts[g.id]?.tracks, !tracks.isEmpty { player.playShuffled(tracks) }
+        case .personal(let k):
+            // In the mix's own order (its energy curve).
+            if let mix = MixStore.shared.ready(k) { MixStore.shared.play(mix) }
         }
     }
 
@@ -245,30 +259,47 @@ final class HomeModel {
         guard !picked.isEmpty else {
             newReleases = []
             newReleasesKey = key
+            newReleasesLoaded = true
+            newReleasesIncomplete = false
+            newReleasesFailed = false
             return
         }
         let cutoff = Date().addingTimeInterval(-Self.newWindow)
         var found: [Release] = []
+        var failures = 0
         // A few at a time: stays well under Deezer's quota.
         for chunk in picked.chunks(of: 4) {
-            await withTaskGroup(of: [Release].self) { group in
+            await withTaskGroup(of: [Release]?.self) { group in
                 for artist in chunk {
                     group.addTask {
-                        let releases = (try? await Catalog.shared.latestReleases(of: artist)) ?? []
+                        // nil: no answer, unlike an artist with nothing new.
+                        guard let releases = try? await Catalog.shared.latestReleases(of: artist) else { return nil }
                         // Newest first: a prolific artist's run of singles stays short.
                         return Array(releases.filter { ($0.releaseDate ?? .distantPast) >= cutoff }.prefix(Self.perArtist))
                     }
                 }
-                for await releases in group { found += releases }
+                for await releases in group {
+                    if let releases { found += releases } else { failures += 1 }
+                }
             }
             if Task.isCancelled { return }
+        }
+        guard failures < picked.count else {
+            // Offline: an empty list would read as "nothing new" and empty
+            // Nouveautés for the day.
+            newReleasesFailed = true
+            return
         }
         var seen = Set<String>()
         newReleases = found
             .filter { seen.insert($0.id).inserted }
             .sorted { ($0.releaseDate ?? .distantPast) > ($1.releaseDate ?? .distantPast) }
         newReleasesKey = key
-        newReleasesAt = Date()
+        // A partial answer is asked again on the next visit.
+        newReleasesAt = failures > 0 ? nil : Date()
+        newReleasesIncomplete = failures > 0
+        newReleasesFailed = false
+        newReleasesLoaded = true
     }
 }
 
@@ -279,6 +310,8 @@ struct HomeMix: Identifiable, Hashable {
         case genre(Genre)
         case liked
         case discovery(ArtistSummary)
+        /// « Faits pour vous »: a mix Echo made (`MixStore`).
+        case personal(PersonalMix.Kind)
     }
 
     let kind: Kind
@@ -292,6 +325,7 @@ struct HomeMix: Identifiable, Hashable {
         case .genre(let g): return "genre-\(g.id)"
         case .liked: return "liked"
         case .discovery: return "discovery"
+        case .personal(let k): return "personal-\(k.rawValue)"
         }
     }
 

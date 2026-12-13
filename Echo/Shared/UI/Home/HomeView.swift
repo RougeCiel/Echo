@@ -4,7 +4,8 @@ import SwiftUI
 /// The Accueil tab, in the manner of Apple Music and Spotify, made for the
 /// listener (`TasteStore`): what was played last as quick tiles, the hero
 /// (their artists' new releases, the top of their genre, then the albums and
-/// playlists of the moment), their mixes, new releases, the charts per genre
+/// playlists of the moment), the mixes Echo made for them (« Faits pour
+/// vous »), their mixes, new releases, the charts per genre
 /// (theirs first), what they play on repeat, artists like theirs, the chart,
 /// songs to rediscover, then the catalog's shelves. With nothing to go on yet,
 /// an invitation to pick genres and artists, and the catalog's page.
@@ -13,6 +14,7 @@ struct HomeView: View {
     @State private var model = HomeModel.shared
     @State private var store = LibraryStore.shared
     @State private var taste = TasteStore.shared
+    @State private var mixStore = MixStore.shared
     @State private var heroSlide: HeroSlide.ID?
 
     /// The same song heard from two releases shows once, and an album once.
@@ -45,6 +47,20 @@ struct HomeView: View {
             + [String(store.library.history.count), String(store.library.likedTracks.count), String(store.library.followedArtists.count)]
     }
 
+    /// The made-for-you mixes are made again each day, and Nouveautés once
+    /// Home's new releases are known (`MixStore.refresh` skips what is up to date).
+    private var mixRefreshKey: String {
+        let day = PersonalMix.period(.onRepeat, now: Date(), calendar: .current)
+        let releases = model.newReleasesLoaded ? model.newReleases.prefix(12).map(\.id).joined(separator: ",")
+            : model.newReleasesFailed ? "unreachable" : "…"
+        return day + "|" + releases
+    }
+
+    /// Home's own first loads are done once its new releases are in (or out
+    /// of reach): until then the mixes made from the catalog wait, so that
+    /// both do not go over Deezer's quota together.
+    private var homeSettled: Bool { model.newReleasesLoaded || model.newReleasesFailed }
+
     var body: some View {
         let profile = taste.profile
         ScrollView {
@@ -62,6 +78,7 @@ struct HomeView: View {
                     if !model.heroSlides.isEmpty {
                         HeroCarousel(slides: model.heroSlides, current: $heroSlide)
                     }
+                    ForYouShelf()
                     mixesShelf
                     Shelf(title: "Nouveautés pour vous", items: model.newReleases) { release in
                         NavigationLink(value: release) { PosterCard(release: release) }
@@ -73,6 +90,9 @@ struct HomeView: View {
                     rediscover
                     catalogShelves(feed)
                 } else if let error = model.error {
+                    // Offline, the mixes already made stay at hand: En boucle
+                    // and Favoris need no network.
+                    ForYouShelf()
                     VStack(spacing: 14 * Metrics.scale) {
                         MonoMessage(symbol: "wifi.exclamationmark", title: "Accueil indisponible", message: error)
                         Button("Réessayer") { Task { await model.load(force: true) } }
@@ -81,6 +101,7 @@ struct HomeView: View {
                     .frame(maxWidth: .infinity)
                     .padding(.top, 40)
                 } else {
+                    ForYouShelf()
                     HomeSkeleton()
                 }
             }
@@ -129,19 +150,28 @@ struct HomeView: View {
         .task(id: model.favoriteGenre?.id) {
             if let genre = model.favoriteGenre { await model.loadChart(of: genre) }
         }
+        .task(id: mixRefreshKey) {
+            await MixStore.shared.refresh(catalog: homeSettled)
+        }
         .navigationDestination(for: Release.self) { ReleaseView(releaseId: $0.id, preview: $0) }
         .navigationDestination(for: ArtistLink.self) { ArtistView(artistId: $0.id) }
         .navigationDestination(for: Genre.self) { GenreView(genre: $0) }
         .navigationDestination(for: CatalogPlaylist.self) { CatalogPlaylistView(playlist: $0) }
         .navigationDestination(for: TasteRoute.self) { _ in TasteView(opensArtists: false) }
         .navigationDestination(for: RecapRoute.self) { _ in RecapView() }
+        .navigationDestination(for: MixRoute.self) { route in
+            switch route {
+            case .personal(let kind): MixView(content: .personal(kind))
+            }
+        }
     }
 
     // MARK: Made for the listener
 
     @ViewBuilder
     private var mixesShelf: some View {
-        let mixes = model.mixes(library: store.library)
+        // Favoris, once ready, says more than the liked tracks shuffled.
+        let mixes = model.mixes(library: store.library, hasFavorites: mixStore.ready(.favorites) != nil)
         Shelf(title: "Vos mix", items: mixes) { mix in
             MixCard(mix: mix) { Task { await model.play(mix, with: player) } }
                 .contextMenu {
@@ -156,7 +186,8 @@ struct HomeView: View {
 
     @ViewBuilder
     private func personalShelves(_ profile: TasteProfile) -> some View {
-        Shelf(title: "En boucle en ce moment", items: TasteEngine.heavyRotation(store.library)) { release in
+        // « En boucle » is the name of a mix now (« Faits pour vous »).
+        Shelf(title: "Vos albums du moment", items: TasteEngine.heavyRotation(store.library)) { release in
             NavigationLink(value: release) { PosterCard(release: release) }
                 .buttonStyle(MonoTileButtonStyle())
         }

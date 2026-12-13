@@ -28,8 +28,12 @@ public protocol MusicCatalog: Sendable {
     func genres() async throws -> [Genre]
     /// A genre's charts.
     func genreFeed(id: String) async throws -> GenreFeed
-    /// A catalog playlist's tracks.
+    /// A catalog playlist's tracks, in its order (duplicates kept).
     func playlistTracks(id: String) async throws -> [Track]
+    /// A catalog radio's tracks (a mood radio), most popular first.
+    func radioTracks(id: String) async throws -> [Track]
+    /// A genre's chart tracks.
+    func chartTracks(genreId: String) async throws -> [Track]
     /// A playlist's title, curator and cover (an opened or shared link).
     func playlist(id: String) async throws -> CatalogPlaylist
     /// Artists similar to this one.
@@ -55,6 +59,8 @@ public extension MusicCatalog {
     func genres() async throws -> [Genre] { [] }
     func genreFeed(id: String) async throws -> GenreFeed { .empty }
     func playlistTracks(id: String) async throws -> [Track] { [] }
+    func radioTracks(id: String) async throws -> [Track] { [] }
+    func chartTracks(genreId: String) async throws -> [Track] { [] }
     func playlist(id: String) async throws -> CatalogPlaylist { throw CatalogError.decoding("playlist") }
     func relatedArtists(of id: String) async throws -> [ArtistSummary] { [] }
     func genreId(ofRelease id: String) async throws -> String? { nil }
@@ -247,8 +253,41 @@ public actor DeezerCatalog: MusicCatalog {
         return p.playlist
     }
 
+    /// Deezer pages playlists (`next` carries the next `index`): up to
+    /// `playlistTrackLimit` tracks, 200 a request.
     public func playlistTracks(id: String) async throws -> [Track] {
-        let page: Page<DTrack> = try await get("playlist/\(id)/tracks", ["limit": "200"])
+        var tracks: [DTrack] = []
+        var index = 0
+        while tracks.count < Self.playlistTrackLimit {
+            let query = index == 0 ? ["limit": "200"] : ["limit": "200", "index": String(index)]
+            let page: Page<DTrack> = try await get("playlist/\(id)/tracks", query)
+            tracks += page.data
+            guard let next = page.next, !page.data.isEmpty else { break }
+            // The index the next page names; 200 further on when it names none.
+            let named = URLComponents(string: next)?.queryItems?.first { $0.name == "index" }?.value.flatMap { Int($0) }
+            let following = named ?? index + 200
+            guard following > index else { break }
+            index = following
+        }
+        return tracks.prefix(Self.playlistTrackLimit).map { $0.track() }
+    }
+
+    static let playlistTrackLimit = 1000
+
+    /// A radio's tracks come in a fixed order (popular and obscure mixed):
+    /// the 60 most listened to, the likeliest to be found in a torrent.
+    public func radioTracks(id: String) async throws -> [Track] {
+        let page: Page<DTrack> = try await get("radio/\(id)/tracks", ["limit": "100"])
+        return page.data.enumerated()
+            .sorted { a, b in
+                let (ra, rb) = (a.element.rank ?? 0, b.element.rank ?? 0)
+                return ra != rb ? ra > rb : a.offset < b.offset
+            }
+            .prefix(60).map { $0.element.track() }
+    }
+
+    public func chartTracks(genreId: String) async throws -> [Track] {
+        let page: Page<DTrack> = try await get("chart/\(genreId)/tracks", ["limit": "100"])
         return page.data.map { $0.track() }
     }
 
@@ -373,6 +412,9 @@ public actor DeezerCatalog: MusicCatalog {
         inFlight[url] = task
         defer { inFlight[url] = nil }
         let data = try await task.value
+        // An error (the quota's, still there after the retries) is not the
+        // page: kept, it would fail every call to it for the cache's lifetime.
+        if (try? JSONDecoder().decode(DError.self, from: data)) != nil { return data }
         let now = Date()
         cache[url] = (now, data)
         // Expired answers are only skipped on read: drop them now and then,
@@ -473,7 +515,8 @@ struct DAlbum: Decodable {
     /// The cover's image id: some albums (the GTA VI score) have it with every
     /// `cover_*` field null.
     let md5_image: String?
-    /// The main genre (-1 or absent: none); only on an album's own page.
+    /// The main genre (-1 or absent: none). Album pages, artists' releases
+    /// and search give it; charts and the album inside a track do not.
     let genre_id: Int64?
 
     var genreId: String? { genre_id.flatMap { $0 > 0 ? String($0) : nil } }
@@ -506,7 +549,7 @@ struct DAlbum: Decodable {
         return Release(id: String(id), title: title ?? "", artists: artists(fallback: fallback), kind: kind,
                        releaseDate: release_date.flatMap(CatalogDate.parse), label: label, artworkURL: coverURL,
                        trackCount: nb_tracks ?? (tracks.isEmpty ? nil : tracks.count), discCount: discs,
-                       tracks: tracks)
+                       tracks: tracks, genreId: genreId)
     }
 }
 
@@ -534,12 +577,17 @@ struct DTrack: Decodable {
 }
 
 extension DeezerCatalog {
+    /// Deezer names genres, radios and charts in the language asked for,
+    /// not the country: without this, a phone set to English gets « French
+    /// Chanson » in an app that is French throughout.
+    static let requestHeaders = ["Accept": "application/json", "Accept-Language": "fr-FR,fr;q=0.9"]
+
     /// GET with a retry on 502/503/504 and network errors.
     static func fetchWithRetry(_ url: URL, transport: HTTPTransport, retries: Int = 2) async throws -> Data {
         var attempt = 0
         while true {
             do {
-                let (data, status) = try await transport.get(url, headers: ["Accept": "application/json"])
+                let (data, status) = try await transport.get(url, headers: requestHeaders)
                 if (200..<300).contains(status) { return data }
                 if [502, 503, 504].contains(status), attempt < retries {
                     attempt += 1

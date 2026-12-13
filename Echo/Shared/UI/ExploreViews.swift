@@ -1,12 +1,21 @@
 import EchoKit
 import SwiftUI
 
-/// A catalog playlist's page: its tracks, to play or shuffle.
+/// A catalog playlist's page: its tracks, to play or shuffle, and to keep
+/// in the library (a copy, updated only when asked).
 struct CatalogPlaylistView: View {
     @Environment(PlayerController.self) private var player
+    #if os(iOS)
+    @Environment(\.horizontalSizeClass) private var sizeClass
+    private var compact: Bool { sizeClass == .compact }
+    #else
+    private let compact = false
+    #endif
     let playlist: CatalogPlaylist
     @State private var tracks: [Track]?
     @State private var error: String?
+    @State private var store = LibraryStore.shared
+    @State private var confirmRemove = false
 
     var body: some View {
         ScrollView {
@@ -20,6 +29,9 @@ struct CatalogPlaylistView: View {
                         if let curator = playlist.curator {
                             Text(curator).font(MonoFont.secondary).foregroundStyle(Mono.mutedForeground)
                         }
+                        if let count = playlist.trackCount ?? tracks?.count {
+                            Text(Format.titles(count)).font(MonoFont.secondary).foregroundStyle(Mono.mutedForeground)
+                        }
                     }
                 }
                 .padding(.horizontal, Metrics.pagePadding)
@@ -27,11 +39,16 @@ struct CatalogPlaylistView: View {
                     HStack(spacing: 10) {
                         Button { player.play(tracks) } label: { Label("Lire", systemImage: "play.fill") }
                             .buttonStyle(MonoPrimaryButtonStyle())
-                        Button { player.playShuffled(tracks) } label: { Label("Aléatoire", systemImage: "shuffle") }
-                            .monoSecondaryButtonStyle()
+                        // A narrow phone has no room for every title, with the heart.
+                        Button { player.playShuffled(tracks) } label: {
+                            Label("Aléatoire", systemImage: "shuffle").labelStyle(CompactLabelStyle(iconOnly: compact))
+                        }
+                        .monoSecondaryButtonStyle()
+                        .accessibilityLabel("Aléatoire")
+                        saveButton(tracks)
                         Menu {
                             QueueMenuItems(tracks: tracks)
-                            Button { LibraryStore.shared.addToPlaylist(tracks) } label: {
+                            Button { store.addToPlaylist(tracks, name: playlist.title) } label: {
                                 Label("Ajouter à une playlist", systemImage: "text.badge.plus")
                             }
                             #if !os(tvOS)
@@ -70,6 +87,35 @@ struct CatalogPlaylistView: View {
             do { tracks = try await Catalog.shared.playlistTracks(id: playlist.id) }
             catch { self.error = error.localizedDescription }
         }
+        .confirmationDialog("Retirer « \(playlist.title) » de la bibliothèque ?", isPresented: $confirmRemove,
+                            titleVisibility: .visible) {
+            Button("Retirer", role: .destructive) {
+                guard let saved = store.library.playlist(catalogId: playlist.id) else { return }
+                store.update { $0.deletePlaylist(saved.id) }
+                ToastCenter.shared.show("Playlist retirée de la bibliothèque", symbol: "heart.slash")
+            }
+        } message: {
+            Text("Votre copie et vos modifications seront supprimées.")
+        }
+    }
+
+    /// The heart: saves a copy in the library's playlists, or, asked first,
+    /// removes it (with the listener's changes).
+    private func saveButton(_ tracks: [Track]) -> some View {
+        let saved = store.library.playlist(catalogId: playlist.id) != nil
+        return Button {
+            if saved {
+                confirmRemove = true
+            } else {
+                store.update { $0.save(playlist, tracks: tracks) }
+                ToastCenter.shared.show("Playlist ajoutée à la bibliothèque", symbol: "heart.fill")
+            }
+        } label: {
+            Label(saved ? "Retirer de la bibliothèque" : "Ajouter à la bibliothèque", systemImage: saved ? "heart.fill" : "heart")
+                .labelStyle(.iconOnly)
+        }
+        .monoSecondaryButtonStyle()
+        .accessibilityLabel(saved ? "Retirer de la bibliothèque" : "Ajouter à la bibliothèque")
     }
 }
 

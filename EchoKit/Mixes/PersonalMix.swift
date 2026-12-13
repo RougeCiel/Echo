@@ -1,0 +1,396 @@
+import Foundation
+
+/// The mixes Echo makes for the listener and renews on its own ("Faits pour
+/// vous"). Never stored in the library: only a mix saved as a playlist is.
+public enum PersonalMix {
+    public enum Kind: String, Codable, CaseIterable, Sendable {
+        case onRepeat, favorites, energy, chill, fresh
+
+        public var title: String {
+            switch self {
+            case .onRepeat: return "En boucle"
+            case .favorites: return "Favoris"
+            case .energy: return "Énergie"
+            case .chill: return "Détente"
+            case .fresh: return "Nouveautés"
+            }
+        }
+
+        /// The mix page's description.
+        public var blurb: String {
+            switch self {
+            case .onRepeat: return "Les titres que vous écoutez en ce moment, encore et encore."
+            case .favorites: return "Vos titres préférés de toujours, et quelques-uns à retrouver."
+            case .energy: return "Des titres qui donnent envie de bouger, d'après vos goûts."
+            case .chill: return "Des titres pour ralentir, d'après vos goûts."
+            case .fresh: return "Les dernières sorties de vos artistes."
+            }
+        }
+
+        /// Renewed each Monday rather than each day: favourites change slowly.
+        public var isWeekly: Bool { self == .favorites }
+
+        /// Below this the mix is not shown: a few tracks do not make a mix.
+        public var minimumTracks: Int {
+            switch self {
+            case .onRepeat: return 8
+            case .favorites, .energy, .chill: return 12
+            case .fresh: return 6
+            }
+        }
+
+        /// The mood mixes are the generator's own path. They follow the
+        /// listener's preferences: mostly tracks they know (`.known`), with
+        /// discoveries only when too few known tracks fit the mood.
+        public var request: MixRequest? {
+            switch self {
+            case .energy: return MixRequest(mood: .energy, familiarity: .known, minutes: 100)
+            case .chill: return MixRequest(mood: .chill, familiarity: .known, minutes: 100)
+            default: return nil
+            }
+        }
+    }
+
+    /// The day ("2026-12-13", local) or, for a weekly mix, the ISO week
+    /// ("2026-W50", same time zone) the mix belongs to: a new period, a new mix.
+    public static func period(_ kind: Kind, now: Date, calendar: Calendar) -> String {
+        if kind.isWeekly {
+            var iso = Calendar(identifier: .iso8601)
+            iso.timeZone = calendar.timeZone
+            let c = iso.dateComponents([.yearForWeekOfYear, .weekOfYear], from: now)
+            return String(format: "%04d-W%02d", c.yearForWeekOfYear ?? 0, c.weekOfYear ?? 0)
+        }
+        let c = calendar.dateComponents([.year, .month, .day], from: now)
+        return String(format: "%04d-%02d-%02d", c.year ?? 0, c.month ?? 0, c.day ?? 0)
+    }
+
+    /// The same mix all day (or week); "Renouveler le mix" bumps `reroll`.
+    public static func seed(_ kind: Kind, period: String, reroll: Int) -> UInt64 {
+        stableSeed(kind.rawValue, period, String(reroll))
+    }
+}
+
+/// FNV-1a 64 over the UTF-8 of `parts` joined by "|". Never `hashValue`:
+/// `Hasher` is seeded per launch, and a mix must not change on relaunch.
+public func stableSeed(_ parts: String...) -> UInt64 { stableSeed(parts) }
+
+func stableSeed(_ parts: [String]) -> UInt64 {
+    var hash: UInt64 = 0xcbf2_9ce4_8422_2325
+    for byte in parts.joined(separator: "|").utf8 {
+        hash ^= UInt64(byte)
+        hash = hash &* 0x0000_0100_0000_01b3
+    }
+    return hash
+}
+
+/// A per-song uniform draw strictly inside (0, 1), whatever the input order
+/// and whichever other candidates exist. 52 bits, so that adding ½ stays
+/// exact and the top value never rounds up to 1 (which would make the
+/// Gumbel key infinite).
+func unitDraw(seed: UInt64, key: String) -> Double {
+    (Double(stableSeed(String(seed), key) >> 12) + 0.5) / 4_503_599_627_370_496 // 2^52
+}
+
+/// What the listener asked for in « J'ai envie de… ». Also the recipe of the
+/// automatic mood mixes.
+public struct MixRequest: Codable, Hashable, Sendable {
+    public enum Mood: String, Codable, CaseIterable, Sendable {
+        case energy, goodMood, party, chill, focus, melancholy
+
+        public var title: String {
+            switch self {
+            case .energy: return "Énergie"
+            case .goodMood: return "Bonne humeur"
+            case .party: return "Soirée"
+            case .chill: return "Détente"
+            case .focus: return "Concentration"
+            case .melancholy: return "Mélancolie"
+            }
+        }
+
+        /// « Un mix … »
+        var adjective: String {
+            switch self {
+            case .energy: return "énergique"
+            case .goodMood: return "de bonne humeur"
+            case .party: return "pour une soirée"
+            case .chill: return "détente"
+            case .focus: return "pour se concentrer"
+            case .melancholy: return "mélancolique"
+            }
+        }
+    }
+
+    public enum Familiarity: String, Codable, CaseIterable, Sendable {
+        case known, mixed, discover
+
+        /// The share of tracks the listener already knows.
+        public var familiarQuota: Double {
+            switch self {
+            case .known: return 0.85
+            case .mixed: return 0.5
+            case .discover: return 0.15
+            }
+        }
+    }
+
+    /// nil: « peu importe ».
+    public var mood: Mood?
+    /// Up to 3 catalog genre ids; empty: the listener's own styles.
+    public var genres: [String]
+    public var familiarity: Familiarity
+    /// 30, 60 or 120.
+    public var minutes: Int
+    /// « Autour d'un artiste ».
+    public var artist: ArtistRef?
+    public var noExplicit: Bool
+
+    public init(mood: Mood? = nil, genres: [String] = [], familiarity: Familiarity = .mixed, minutes: Int = 60,
+                artist: ArtistRef? = nil, noExplicit: Bool = false) {
+        self.mood = mood
+        self.genres = genres
+        self.familiarity = familiarity
+        self.minutes = minutes
+        self.artist = artist
+        self.noExplicit = noExplicit
+    }
+
+    /// Lenient: the request lives in UserDefaults and in the mix cache, and a
+    /// value from another build (an unknown mood) must not lose the rest.
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        mood = (try? c.decodeIfPresent(Mood.self, forKey: .mood)) ?? nil
+        genres = (try? c.decodeIfPresent([String].self, forKey: .genres)) ?? []
+        familiarity = (try? c.decodeIfPresent(Familiarity.self, forKey: .familiarity)) ?? .mixed
+        minutes = (try? c.decodeIfPresent(Int.self, forKey: .minutes)) ?? 60
+        artist = (try? c.decodeIfPresent(ArtistRef.self, forKey: .artist)) ?? nil
+        noExplicit = (try? c.decodeIfPresent(Bool.self, forKey: .noExplicit)) ?? false
+    }
+
+    /// The same request gives the same mix; « Régénérer » bumps `reroll`.
+    public func seed(reroll: Int) -> UInt64 { stableSeed(canonicalJSON, String(reroll)) }
+
+    /// Sorted keys, so the seed does not depend on how the encoder orders them.
+    var canonicalJSON: String {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        return (try? encoder.encode(self)).flatMap { String(data: $0, encoding: .utf8) } ?? ""
+    }
+
+    /// « Détente · Jazz », « Détente », « Jazz, Soul & Funk », « Détente · autour de X »,
+    /// « Autour de X », or « Mix du moment » when nothing is chosen.
+    public func title(genreName: (String) -> String?) -> String {
+        let names = genres.compactMap(genreName)
+        if let artist {
+            return mood.map { "\($0.title) · autour de \(artist.name)" } ?? "Autour de \(artist.name)"
+        }
+        if let first = names.first {
+            return mood.map { "\($0.title) · \(first)" } ?? names.joined(separator: ", ")
+        }
+        return mood?.title ?? "Mix du moment"
+    }
+
+    /// « Un mix détente plutôt Jazz et Soul & Funk, entre valeurs sûres et
+    /// découvertes, pendant 1 heure. »
+    public func summary(genreName: (String) -> String?) -> String {
+        let names = genres.compactMap(genreName)
+        var what: [String] = []
+        if let mood {
+            what.append(mood.adjective)
+        } else if names.isEmpty && artist == nil {
+            what.append("d'après vos goûts")
+        }
+        if !names.isEmpty { what.append("plutôt " + Self.list(names)) }
+        if let artist { what.append("autour de \(artist.name)") }
+        let discovery: String
+        switch familiarity {
+        case .known: discovery = "avec vos valeurs sûres"
+        case .mixed: discovery = "entre valeurs sûres et découvertes"
+        case .discover: discovery = "plein de découvertes"
+        }
+        return "Un mix \(what.joined(separator: " ")), \(discovery), pendant \(Self.duration(minutes))."
+    }
+
+    /// « Jazz », « Jazz et Blues », « Jazz, Blues et Soul & Funk ».
+    static func list(_ names: [String]) -> String {
+        guard names.count > 1 else { return names.first ?? "" }
+        return names.dropLast().joined(separator: ", ") + " et " + names[names.count - 1]
+    }
+
+    /// « 30 minutes », « 1 heure », « 2 heures », « 1 h 40 ».
+    static func duration(_ minutes: Int) -> String {
+        let m = max(0, minutes)
+        if m < 60 { return "\(m) minutes" }
+        if m % 60 == 0 { return m == 60 ? "1 heure" : "\(m / 60) heures" }
+        return String(format: "%d h %02d", m / 60, m % 60)
+    }
+}
+
+/// A track's energy as a mood source vouches for it (a mood radio).
+public struct MoodHint: Hashable, Sendable {
+    /// 0 calm … 1 intense.
+    public var energy: Double
+    public var confidence: Double
+
+    public init(energy: Double, confidence: Double) {
+        self.energy = energy
+        self.confidence = confidence
+    }
+}
+
+/// A track from the catalog, with what its source said about it.
+public struct MixCandidate: Hashable, Sendable {
+    public var track: Track
+    /// A genre chart's id, or the release's genre.
+    public var genre: String?
+    /// It came from a mood radio.
+    public var mood: MoodHint?
+    /// Nouveautés: the release it came with.
+    public var releaseDate: Date?
+    public var releaseKind: Release.Kind?
+    /// The artist whose radio brought it.
+    public var radioOf: String?
+
+    public init(track: Track, genre: String? = nil, mood: MoodHint? = nil, releaseDate: Date? = nil,
+                releaseKind: Release.Kind? = nil, radioOf: String? = nil) {
+        self.track = track
+        self.genre = genre
+        self.mood = mood
+        self.releaseDate = releaseDate
+        self.releaseKind = releaseKind
+        self.radioOf = radioOf
+    }
+}
+
+/// Everything a mix is made from, snapshotted by the app: the engine is pure.
+public struct MixContext: Sendable {
+    public var library: UserLibrary
+    public var stats: ListeningStats
+    public var settings: TasteSettings
+    public var profile: TasteProfile
+    /// Similar artists by artist id (the home page's).
+    public var related: [String: [ArtistSummary]]
+    /// Genre names by id, for titles.
+    public var genreNames: [String: String]
+    /// Track ids no source was found for.
+    public var unavailable: Set<String>
+    /// Song keys removed from this mix (« Retirer du mix », 30 days).
+    public var removed: Set<String>
+    public var now: Date
+    public var calendar: Calendar
+
+    public init(library: UserLibrary, stats: ListeningStats, settings: TasteSettings, profile: TasteProfile,
+                related: [String: [ArtistSummary]] = [:], genreNames: [String: String] = [:],
+                unavailable: Set<String> = [], removed: Set<String> = [], now: Date = Date(),
+                calendar: Calendar = .current) {
+        self.library = library
+        self.stats = stats
+        self.settings = settings
+        self.profile = profile
+        self.related = related
+        self.genreNames = genreNames
+        self.unavailable = unavailable
+        self.removed = removed
+        self.now = now
+        self.calendar = calendar
+    }
+}
+
+/// A mix as made: a snapshot, shown and played until the next one is ready.
+public struct GeneratedMix: Codable, Equatable, Sendable, Identifiable {
+    /// Why the mix is not quite what was asked.
+    public enum Note: String, Codable, Sendable {
+        /// Too few tracks in the chosen styles: tracks of close styles came in.
+        case widenedStyles
+        /// Too few known tracks: more discoveries.
+        case fewerKnown
+        /// Too few discoveries: more known tracks.
+        case fewerNew
+    }
+
+    /// The kind's raw value, or "wish".
+    public var id: String
+    public var kind: PersonalMix.Kind?
+    public var request: MixRequest?
+    public var title: String
+    public var tracks: [Track]
+    /// Up to 3 most frequent main artists (ties: first to appear).
+    public var leadArtists: [String]
+    public var notes: [Note]
+    /// "" for a wish.
+    public var period: String
+    public var reroll: Int
+    /// Nouveautés: the release ids it was made from, sorted; else "".
+    public var inputKey: String
+    public var generatedAt: Date
+
+    public init(id: String, kind: PersonalMix.Kind?, request: MixRequest?, title: String, tracks: [Track],
+                leadArtists: [String], notes: [Note], period: String, reroll: Int, inputKey: String,
+                generatedAt: Date) {
+        self.id = id
+        self.kind = kind
+        self.request = request
+        self.title = title
+        self.tracks = tracks
+        self.leadArtists = leadArtists
+        self.notes = notes
+        self.period = period
+        self.reroll = reroll
+        self.inputKey = inputKey
+        self.generatedAt = generatedAt
+    }
+
+    public var duration: TimeInterval { tracks.reduce(0) { $0 + $1.duration } }
+}
+
+/// The latest mixes and what was removed from them
+/// (Caches/Monochrome/personal-mixes.json). Purgeable: anything worth
+/// keeping is saved as a playlist, and a lost cache only means remaking them.
+public struct MixCache: Codable, Sendable {
+    /// « Retirer du mix » holds this long.
+    public static let removalLifetime: TimeInterval = 30 * 24 * 3600
+
+    public var mixes: [GeneratedMix] = []
+    public var lastWish: GeneratedMix?
+    /// Mix id (kind raw value) → song key → when it was removed.
+    public var removed: [String: [String: Date]] = [:]
+
+    public init(mixes: [GeneratedMix] = [], lastWish: GeneratedMix? = nil, removed: [String: [String: Date]] = [:]) {
+        self.mixes = mixes
+        self.lastWish = lastWish
+        self.removed = removed
+    }
+
+    /// Any error (no file, a damaged one, a kind from a later build) gives an
+    /// empty cache: the mixes are made again.
+    public static func load(from url: URL) -> MixCache {
+        guard let data = try? Data(contentsOf: url) else { return MixCache() }
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .secondsSince1970
+        return (try? decoder.decode(MixCache.self, from: data)) ?? MixCache()
+    }
+
+    public func save(to url: URL) throws {
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .secondsSince1970
+        try encoder.encode(self).write(to: url, options: .atomic)
+    }
+
+    /// Without the removals older than 30 days.
+    public func pruned(now: Date) -> MixCache {
+        var copy = self
+        copy.removed = removed
+            .mapValues { $0.filter { now.timeIntervalSince($0.value) < Self.removalLifetime } }
+            .filter { !$0.value.isEmpty }
+        return copy
+    }
+
+    /// The song keys still removed from a mix (`MixContext.removed`).
+    public func removedKeys(_ mixId: String, now: Date) -> Set<String> {
+        Set((removed[mixId] ?? [:]).filter { now.timeIntervalSince($0.value) < Self.removalLifetime }.keys)
+    }
+
+    /// The mix of a kind, if any.
+    public func mix(_ kind: PersonalMix.Kind) -> GeneratedMix? { mixes.first { $0.kind == kind } }
+}

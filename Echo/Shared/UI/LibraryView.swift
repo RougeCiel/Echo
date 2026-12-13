@@ -63,7 +63,8 @@ struct LibraryView: View {
             .navigationDestination(for: ArtistLink.self) { ArtistView(artistId: $0.id) }
             .navigationDestination(for: Genre.self) { GenreView(genre: $0) }
             .navigationDestination(for: CatalogPlaylist.self) { CatalogPlaylistView(playlist: $0) }
-            .playlistNaming($naming)
+            // A playlist made here opens, ready to fill.
+            .playlistNaming($naming) { path.append(LibraryRoute.playlist($0)) }
             #if !os(tvOS)
             .toolbar {
                 ToolbarItem(placement: .primaryAction) {
@@ -102,6 +103,7 @@ struct LibraryView: View {
         }
         Section {
             actionRow("Nouvelle playlist", symbol: "plus") { naming = .new(tracks: []) }
+            actionRow("J'ai envie de…", symbol: "wand.and.stars") { MixWish.shared.open() }
             actionRow("Nouveau dossier", symbol: "folder.badge.plus") { naming = .newFolder }
             ForEach(library.pinned, id: \.self) { id in
                 if let folder = library.folder(id: id) {
@@ -394,7 +396,8 @@ private struct PlaylistRow: View {
                 .frame(width: 48 * Metrics.scale, height: 48 * Metrics.scale)
             VStack(alignment: .leading, spacing: 2) {
                 Text(playlist.name).foregroundStyle(Mono.foreground).lineLimit(1)
-                Text(Format.titles(playlist.tracks.count))
+                Text(playlist.source?.catalogId != nil ? "Deezer · \(Format.titles(playlist.tracks.count))"
+                                                       : Format.titles(playlist.tracks.count))
                     .font(MonoFont.secondary)
                     .foregroundStyle(Mono.mutedForeground)
             }
@@ -490,14 +493,17 @@ private struct FolderView: View {
     }
 }
 
-/// The first cover, or a 2×2 grid of four.
+/// A saved catalog playlist's own cover, else the first cover of its
+/// tracks, or a 2×2 grid of four.
 struct PlaylistCover: View {
     let playlist: Playlist
 
     var body: some View {
         let urls = playlist.artworkURLs
         Group {
-            if urls.count >= 4 {
+            if let cover = playlist.coverURL {
+                tile(cover)
+            } else if urls.count >= 4 {
                 Grid(horizontalSpacing: 0, verticalSpacing: 0) {
                     GridRow { tile(urls[0]); tile(urls[1]) }
                     GridRow { tile(urls[2]); tile(urls[3]) }
@@ -532,9 +538,23 @@ struct PlaylistView: View {
     @State private var store = LibraryStore.shared
     @State private var naming: PlaylistNaming?
     @State private var confirmDelete = false
+    @State private var confirmUpdate = false
+    @State private var updating = false
+    @State private var showsCatalog = false
+    /// The Deezer page « Voir la playlist Deezer » opened, kept apart from
+    /// the copy: removing the copy from that page must not close it.
+    @State private var catalogPage: CatalogPlaylist?
     let id: UUID
 
     var body: some View {
+        content
+            .navigationDestination(isPresented: $showsCatalog) {
+                if let catalogPage { CatalogPlaylistView(playlist: catalogPage) }
+            }
+    }
+
+    @ViewBuilder
+    private var content: some View {
         if let playlist = store.library.playlist(id: id) {
             List {
                 Section { header(playlist).listRowBackground(Color.clear) }
@@ -578,8 +598,39 @@ struct PlaylistView: View {
                     store.update { $0.deletePlaylist(id) }
                 }
             }
+            .confirmationDialog("Mettre à jour « \(playlist.name) » ?", isPresented: $confirmUpdate, titleVisibility: .visible) {
+                Button("Mettre à jour") { Task { await update(playlist) } }
+            } message: {
+                Text("Les titres seront remplacés par la version actuelle de Deezer. Vos ajouts et retraits seront perdus.")
+            }
         } else {
             MonoMessage(symbol: "music.note.list", title: "Playlist supprimée")
+        }
+    }
+
+    /// The catalog playlist a saved copy comes from.
+    private static func catalogPlaylist(of playlist: Playlist) -> CatalogPlaylist? {
+        guard let source = playlist.source, let id = source.catalogId else { return nil }
+        return CatalogPlaylist(id: id, title: playlist.name, curator: source.curator, trackCount: nil,
+                               pictureURL: source.pictureURL)
+    }
+
+    /// « Mettre à jour depuis Deezer »: the catalog's tracks replace the copy's.
+    /// An empty answer is taken for a failure, never for an empty playlist.
+    private func update(_ playlist: Playlist) async {
+        guard let catalogId = playlist.source?.catalogId, !updating else { return }
+        updating = true
+        defer { updating = false }
+        guard let tracks = try? await Catalog.shared.playlistTracks(id: catalogId), !tracks.isEmpty else {
+            ToastCenter.shared.show("Mise à jour impossible pour l'instant", symbol: "wifi.exclamationmark")
+            return
+        }
+        let current = store.library.playlist(id: playlist.id)?.tracks ?? []
+        if tracks.map(\.id) == current.map(\.id) {
+            ToastCenter.shared.show("Playlist déjà à jour", symbol: "checkmark")
+        } else {
+            store.update { $0.replaceTracks(of: playlist.id, with: tracks) }
+            ToastCenter.shared.show("Playlist mise à jour", symbol: "checkmark")
         }
     }
 
@@ -589,15 +640,27 @@ struct PlaylistView: View {
                 .frame(width: Metrics.headerArtwork * 0.7, height: Metrics.headerArtwork * 0.7)
                 .shadow(color: .black.opacity(0.5), radius: 20, y: 10)
                 .frame(maxWidth: .infinity)
-            Text("PLAYLIST").font(MonoFont.eyebrow).tracking(1).foregroundStyle(Mono.foreground.opacity(0.85))
+            let fromCatalog = playlist.source?.catalogId != nil
+            Text(fromCatalog ? "PLAYLIST DEEZER" : "PLAYLIST")
+                .font(MonoFont.eyebrow).tracking(1).foregroundStyle(Mono.foreground.opacity(0.85))
             Text(playlist.name)
                 .font(Format.heroFont(for: playlist.name))
                 .foregroundStyle(Mono.foreground)
                 .lineLimit(2)
                 .minimumScaleFactor(0.5)
-            Text([Format.titles(playlist.tracks.count), Format.totalLength(playlist.duration)].compactMap { $0 }.joined(separator: " • "))
-                .font(MonoFont.secondary)
-                .foregroundStyle(Mono.mutedForeground)
+            if fromCatalog, let curator = playlist.source?.curator, !curator.isEmpty {
+                Text("Par \(curator)").font(MonoFont.body).foregroundStyle(Mono.foreground.opacity(0.85))
+            }
+            HStack(spacing: 8 * Metrics.scale) {
+                Text([Format.titles(playlist.tracks.count), Format.totalLength(playlist.duration)].compactMap { $0 }.joined(separator: " • "))
+                    .font(MonoFont.secondary)
+                    .foregroundStyle(Mono.mutedForeground)
+                // « Mettre à jour depuis Deezer » at work: a few paced requests.
+                if updating {
+                    ProgressView().controlSize(.small)
+                        .accessibilityLabel("Mise à jour…")
+                }
+            }
             HStack(spacing: 10 * Metrics.scale) {
                 Button { player.play(playlist.tracks) } label: { Label("Lire", systemImage: "play.fill").labelStyle(.titleAndIcon).lineLimit(1).fixedSize() }
                     .buttonStyle(MonoPrimaryButtonStyle())
@@ -617,6 +680,19 @@ struct PlaylistView: View {
                     }
                     .disabled(playlist.tracks.isEmpty)
                     #endif
+                    if fromCatalog {
+                        Divider()
+                        Button { confirmUpdate = true } label: {
+                            Label("Mettre à jour depuis Deezer", systemImage: "arrow.clockwise")
+                        }
+                        .disabled(updating)
+                        Button {
+                            catalogPage = Self.catalogPlaylist(of: playlist)
+                            showsCatalog = catalogPage != nil
+                        } label: {
+                            Label("Voir la playlist Deezer", systemImage: "music.note.list")
+                        }
+                    }
                     Divider()
                     Button { naming = .rename(playlist) } label: { Label("Renommer", systemImage: "pencil") }
                     Button(role: .destructive) { confirmDelete = true } label: { Label("Supprimer", systemImage: "trash") }
@@ -634,7 +710,11 @@ struct PlaylistView: View {
 
 /// Creating or renaming a playlist: an alert with a text field.
 enum PlaylistNaming: Identifiable {
-    case new(tracks: [Track])
+    /// `name`: the name suggested (an album's title, « File du 13 déc. »);
+    /// empty, the listener types one (else « Playlist N »).
+    case new(tracks: [Track], name: String = "")
+    /// A mix kept as a playlist (`MixStore.save`), named after it.
+    case mix(GeneratedMix)
     case rename(Playlist)
     case newFolder
     case renameFolder(PlaylistFolder)
@@ -642,16 +722,33 @@ enum PlaylistNaming: Identifiable {
     var id: String {
         switch self {
         case .new: return "new"
+        case .mix(let m): return "mix-\(m.id)"
         case .rename(let p): return p.id.uuidString
         case .newFolder: return "new-folder"
         case .renameFolder(let f): return f.id.uuidString
         }
     }
+
+    /// « 13 déc. »
+    static func day(_ date: Date) -> String {
+        date.formatted(.dateTime.day().month(.abbreviated).locale(Locale(identifier: "fr_FR")))
+    }
+
+    /// The queue's name: « Radio · X » while a radio plays, else « File du 13 déc. ».
+    static func queueName(radioName: String?, on date: Date = Date()) -> String {
+        if let radioName, !radioName.isEmpty { return "Radio · \(radioName)" }
+        return "File du \(day(date))"
+    }
+
+    /// « Énergie · 13 déc. » (the day it was made); a « J'ai envie de… » mix keeps its title.
+    static func name(of mix: GeneratedMix) -> String {
+        mix.kind == nil ? mix.title : "\(mix.title) · \(day(mix.generatedAt))"
+    }
 }
 
 private struct PlaylistNamingModifier: ViewModifier {
     @Binding var naming: PlaylistNaming?
-    var onCreate: (() -> Void)?
+    var onCreate: ((UUID) -> Void)?
     @State private var name = ""
     @State private var store = LibraryStore.shared
 
@@ -662,11 +759,13 @@ private struct PlaylistNamingModifier: ViewModifier {
                 Button("Annuler", role: .cancel) { naming = nil }
                 Button(isRename ? "Renommer" : "Créer") { commit() }
             }
-            .onChange(of: naming?.id) {
+            .onChange(of: naming?.id, initial: true) {
                 switch naming {
+                case .new(_, let suggested): name = suggested
+                case .mix(let mix): name = PlaylistNaming.name(of: mix)
                 case .rename(let p): name = p.name
                 case .renameFolder(let f): name = f.name
-                case .new, .newFolder: name = ""
+                case .newFolder: name = ""
                 case nil: break
                 }
             }
@@ -690,9 +789,15 @@ private struct PlaylistNamingModifier: ViewModifier {
 
     private func commit() {
         switch naming {
-        case .new(let tracks):
-            store.update { $0.createPlaylist(named: name, tracks: tracks) }
-            onCreate?()
+        case .new(let tracks, _):
+            var created: Playlist?
+            store.update { created = $0.createPlaylist(named: name, tracks: tracks) }
+            if let created {
+                ToastCenter.shared.show("Playlist « \(created.name) » créée", symbol: "checkmark")
+                onCreate?(created.id)
+            }
+        case .mix(let mix):
+            if let created = MixStore.shared.save(mix, named: name) { onCreate?(created.id) }
         case .rename(let p): store.update { $0.renamePlaylist(p.id, to: name) }
         case .newFolder: store.update { $0.createFolder(named: name) }
         case .renameFolder(let f): store.update { $0.renameFolder(f.id, to: name) }
@@ -703,7 +808,8 @@ private struct PlaylistNamingModifier: ViewModifier {
 }
 
 extension View {
-    func playlistNaming(_ naming: Binding<PlaylistNaming?>, onCreate: (() -> Void)? = nil) -> some View {
+    /// `onCreate`: the id of the playlist just made (`.new`, `.mix`).
+    func playlistNaming(_ naming: Binding<PlaylistNaming?>, onCreate: ((UUID) -> Void)? = nil) -> some View {
         modifier(PlaylistNamingModifier(naming: naming, onCreate: onCreate))
     }
 }
@@ -714,17 +820,22 @@ struct AddToPlaylistSheet: View {
     @State private var naming: PlaylistNaming?
     @Environment(\.dismiss) private var dismiss
     let tracks: [Track]
+    /// Suggested for « Nouvelle playlist » (`LibraryStore.pendingPlaylistName`).
+    var suggestedName = ""
 
     var body: some View {
         NavigationStack {
             List {
-                Button { naming = .new(tracks: tracks) } label: {
+                Button { naming = .new(tracks: tracks, name: suggestedName) } label: {
                     Label("Nouvelle playlist", systemImage: "plus").foregroundStyle(Mono.foreground)
                 }
                 .monoRow()
                 ForEach(store.library.playlists) { playlist in
                     Button {
                         store.update { $0.add(tracks, to: playlist.id) }
+                        ToastCenter.shared.show(tracks.count == 1 ? "Ajouté à « \(playlist.name) »"
+                                                                  : "\(tracks.count) titres ajoutés à « \(playlist.name) »",
+                                                symbol: "checkmark")
                         dismiss()
                     } label: {
                         PlaylistRow(playlist: playlist).contentShape(Rectangle())
@@ -745,7 +856,7 @@ struct AddToPlaylistSheet: View {
                 ToolbarItem(placement: .cancellationAction) { Button("Annuler") { dismiss() } }
             }
             // A playlist created here already holds the tracks.
-            .playlistNaming($naming, onCreate: { dismiss() })
+            .playlistNaming($naming, onCreate: { _ in dismiss() })
         }
         #if os(macOS)
         .frame(minWidth: 360, minHeight: 420)
@@ -920,8 +1031,11 @@ private struct PlaylistPicker: ViewModifier {
 
     func body(content: Content) -> some View {
         content.sheet(isPresented: Binding(get: { active && store.pendingPlaylistTracks != nil },
-                                           set: { if !$0 { store.pendingPlaylistTracks = nil } })) {
-            AddToPlaylistSheet(tracks: store.pendingPlaylistTracks ?? [])
+                                           set: { if !$0 {
+                                               store.pendingPlaylistTracks = nil
+                                               store.pendingPlaylistName = nil
+                                           } })) {
+            AddToPlaylistSheet(tracks: store.pendingPlaylistTracks ?? [], suggestedName: store.pendingPlaylistName ?? "")
         }
     }
 }

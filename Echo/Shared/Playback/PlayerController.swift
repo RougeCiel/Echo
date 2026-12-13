@@ -237,6 +237,18 @@ final class PlayerController {
         }
     }
 
+    /// Plays `tracks` in the order given (a mix's energy curve): shuffle,
+    /// when on, is turned off first instead of scrambling them.
+    func playInOrder(_ tracks: [Track], startAt start: Int = 0) {
+        guard tracks.indices.contains(start) else { return }
+        if isShuffled {
+            isShuffled = false
+            originalQueue = []
+            updateRemoteModes()
+        }
+        play(tracks, startAt: start)
+    }
+
     /// Plays `tracks` in shuffled order, and leaves shuffle on.
     func playShuffled(_ tracks: [Track]) {
         guard !tracks.isEmpty else { return }
@@ -588,6 +600,7 @@ final class PlayerController {
         if let known = PlayedSourcesStore.shared.entry(for: track.id), StreamCache.isCached(known.candidate.infoHash),
            !tooHeavy(known.candidate, of: known.release) {
             chosenTorrent[known.release.id] = known.candidate
+            learnGenre(of: known.release)
             do {
                 try await play(track, at: i, from: known.release, listed: known.listed)
                 return
@@ -600,6 +613,7 @@ final class PlayerController {
         do {
             let (release, listed) = try await resolver.playableRelease(for: track)
             try Task.checkCancellation()
+            learnGenre(of: release)
             var lastError: Error
             do {
                 try await play(track, at: i, from: release, listed: listed)
@@ -724,6 +738,14 @@ final class PlayerController {
         try Task.checkCancellation()
         guard !candidates.isEmpty else { throw SourceError.noTorrent(release.title) }
         return Array(candidates.prefix(6))
+    }
+
+    /// The release's genre comes with it: kept for the taste profile and the
+    /// mixes, without asking the catalog again.
+    private func learnGenre(of release: Release) {
+        guard let genre = release.genreId, !release.id.contains(":"),
+              TasteStore.shared.settings.releaseGenres[release.id]?.isEmpty ?? true else { return }
+        TasteStore.shared.learn(releaseGenres: [release.id: genre])
     }
 
     /// A track kept without a cover (saved before the catalog gave one): its

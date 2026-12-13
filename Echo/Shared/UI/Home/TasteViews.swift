@@ -10,47 +10,126 @@ enum TasteRoute: Hashable { case profile }
 /// cover), tinted with its colour, "Mix" and its name over it; tapping plays.
 struct MixCard: View {
     let mix: HomeMix
+    /// The play glyph on the cover; false where tapping opens the mix instead.
+    var showsPlay = true
     let play: () -> Void
+
+    var body: some View {
+        Button(action: play) { MixCardFace(mix: mix, showsPlay: showsPlay) }
+            .buttonStyle(MonoTileButtonStyle())
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Mix \(mix.title). \(mix.subtitle)")
+            .accessibilityHint("Lance la lecture")
+    }
+}
+
+/// What a mix card shows, whatever tapping it does (plays, or opens the
+/// mix's page for « Faits pour vous »).
+struct MixCardFace: View {
+    let mix: HomeMix
+    var showsPlay = true
 
     private var width: CGFloat { HomeMetrics.largePoster }
 
     var body: some View {
-        Button(action: play) {
-            VStack(alignment: .leading, spacing: 3 * Metrics.scale) {
-                cover
-                    .frame(width: width, height: width)
-                    .shadow(color: .black.opacity(0.35), radius: 10, y: 5)
-                    .padding(.bottom, 7 * Metrics.scale)
-                Text(mix.subtitle)
-                    .font(MonoFont.secondary)
-                    .foregroundStyle(Mono.mutedForeground)
-                    .lineLimit(2, reservesSpace: true)
-            }
-            .frame(width: width, alignment: .leading)
-            .contentShape(Rectangle())
+        VStack(alignment: .leading, spacing: 3 * Metrics.scale) {
+            MixCover(title: mix.title, artworkURL: mix.artworkURL, side: width, base: base,
+                     symbol: personal?.symbol, showsPlay: showsPlay)
+                .shadow(color: .black.opacity(0.35), radius: 10, y: 5)
+                .padding(.bottom, 7 * Metrics.scale)
+            Text(mix.subtitle)
+                .font(MonoFont.secondary)
+                .foregroundStyle(Mono.mutedForeground)
+                .lineLimit(2, reservesSpace: true)
         }
-        .buttonStyle(MonoTileButtonStyle())
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Mix \(mix.title). \(mix.subtitle)")
-        .accessibilityHint("Lance la lecture")
+        .frame(width: width, alignment: .leading)
+        .contentShape(Rectangle())
     }
 
-    private var cover: some View {
+    private var personal: PersonalMix.Kind? {
+        if case .personal(let k) = mix.kind { return k }
+        return nil
+    }
+
+    /// The genre's own colour, a made-for-you mix's own, else the picture's.
+    private func base(_ tint: ArtworkColor) -> Color {
+        if case .genre(let g) = mix.kind { return GenrePalette.color(for: g) }
+        if case .personal(let k) = mix.kind { return k.color }
+        if case .liked = mix.kind, mix.artworkURL == nil { return Color(white: 0.3) }
+        return tint.shade(0.75)
+    }
+}
+
+/// A mix's square cover: its picture fading into its colour, « MIX » and its
+/// name over it. With a `symbol` (the mixes Echo makes, « J'ai envie de… »)
+/// the colour is the mix's own and the picture is drawn in it, so each mix
+/// keeps its colour whatever its first track; without a picture, the symbol
+/// fills the corner.
+struct MixCover: View {
+    let title: String
+    let artworkURL: URL?
+    var side: CGFloat = HomeMetrics.largePoster
+    /// The colour under the title, from the picture's when it has to be.
+    var base: (ArtworkColor) -> Color = { $0.shade(0.75) }
+    var symbol: String?
+    var eyebrow: String? = "MIX"
+    var showsPlay = true
+
+    var body: some View {
         let shape = RoundedRectangle(cornerRadius: HomeMetrics.posterRadius, style: .continuous)
-        return ArtworkTinted(url: mix.artworkURL) { tint in
+        // A mix with its own colour needs nothing from its picture.
+        ArtworkTinted(url: symbol == nil ? artworkURL : nil) { tint in
+            let color = base(tint)
             ZStack(alignment: .bottomLeading) {
-                shape.fill(base(tint))
-                CachedImage(url: mix.artworkURL, size: 500) { Color.clear }
-                    .frame(width: width, height: width)
-                    .clipped()
+                if symbol != nil {
+                    LinearGradient(colors: [color, color.opacity(0.7)], startPoint: .topLeading, endPoint: .bottomTrailing)
+                        .background(Color.black)
+                } else {
+                    shape.fill(color)
+                }
+                picture
                 LinearGradient(stops: [.init(color: .clear, location: 0.35),
-                                       .init(color: base(tint).opacity(0.85), location: 0.72),
-                                       .init(color: base(tint), location: 1)],
+                                       .init(color: color.opacity(0.85), location: 0.72),
+                                       .init(color: color, location: 1)],
                                startPoint: .top, endPoint: .bottom)
-                VStack(alignment: .leading, spacing: 0) {
+                if let symbol, artworkURL == nil {
+                    Image(systemName: symbol)
+                        .font(.system(size: side * 0.42, weight: .bold))
+                        .foregroundStyle(.white.opacity(0.22))
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+                        .padding(.top, side * 0.14)
+                        .padding(.trailing, side * 0.1)
+                }
+                labels
+            }
+            // The tinted picture blends with the colour only.
+            .compositingGroup()
+            .frame(width: side, height: side)
+            .clipShape(shape)
+            .modifier(FocusRing())
+        }
+    }
+
+    @ViewBuilder
+    private var picture: some View {
+        let image = CachedImage(url: artworkURL, size: 500) { Color.clear }
+            .frame(width: side, height: side)
+            .clipped()
+        if symbol != nil {
+            // The cover's light and shade in the mix's colour.
+            image.grayscale(1).blendMode(.luminosity).opacity(0.9)
+        } else {
+            image
+        }
+    }
+
+    private var labels: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(alignment: .top, spacing: 0) {
+                if let eyebrow {
                     HStack(spacing: 5 * Metrics.scale) {
                         EchoLogo(size: 13 * Metrics.scale, color: .white)
-                        Text("MIX")
+                        Text(eyebrow)
                             .font(MonoFont.eyebrow)
                             .tracking(1.2)
                             .foregroundStyle(.white)
@@ -58,34 +137,35 @@ struct MixCard: View {
                     .padding(.horizontal, 8 * Metrics.scale)
                     .padding(.vertical, 5 * Metrics.scale)
                     .background(Capsule().fill(.black.opacity(0.35)))
-                    Spacer(minLength: 0)
-                    HStack(alignment: .bottom, spacing: 8 * Metrics.scale) {
-                        Text(mix.title)
-                            .font(MonoFont.sectionTitle)
-                            .foregroundStyle(.white)
-                            .lineLimit(2)
-                            .minimumScaleFactor(0.7)
-                            .shadow(color: .black.opacity(0.3), radius: 6)
-                        Spacer(minLength: 0)
-                        Image(systemName: "play.fill")
-                            .font(.system(size: 14 * Metrics.scale, weight: .bold))
-                            .foregroundStyle(Mono.primaryForeground)
-                            .frame(width: 34 * Metrics.scale, height: 34 * Metrics.scale)
-                            .background(Circle().fill(Mono.foreground))
-                    }
                 }
-                .padding(12 * Metrics.scale)
+                Spacer(minLength: 0)
+                if let symbol, artworkURL != nil {
+                    Image(systemName: symbol)
+                        .font(.system(size: 17 * Metrics.scale, weight: .bold))
+                        .foregroundStyle(.white.opacity(0.92))
+                        .shadow(color: .black.opacity(0.3), radius: 4)
+                }
             }
-            .clipShape(shape)
-            .modifier(FocusRing())
+            Spacer(minLength: 0)
+            HStack(alignment: .bottom, spacing: 8 * Metrics.scale) {
+                // « Énergie · Electro » breaks at its dot, not wherever it falls.
+                Text(title.replacingOccurrences(of: " · ", with: "\n"))
+                    .font(MonoFont.sectionTitle)
+                    .foregroundStyle(.white)
+                    .lineLimit(2)
+                    .minimumScaleFactor(0.7)
+                    .shadow(color: .black.opacity(0.3), radius: 6)
+                Spacer(minLength: 0)
+                if showsPlay {
+                    Image(systemName: "play.fill")
+                        .font(.system(size: 14 * Metrics.scale, weight: .bold))
+                        .foregroundStyle(Mono.primaryForeground)
+                        .frame(width: 34 * Metrics.scale, height: 34 * Metrics.scale)
+                        .background(Circle().fill(Mono.foreground))
+                }
+            }
         }
-    }
-
-    /// The genre's own colour, else the picture's.
-    private func base(_ tint: ArtworkColor) -> Color {
-        if case .genre(let g) = mix.kind { return GenrePalette.color(for: g) }
-        if case .liked = mix.kind, mix.artworkURL == nil { return Color(white: 0.3) }
-        return tint.shade(0.75)
+        .padding(12 * Metrics.scale)
     }
 }
 
@@ -397,15 +477,17 @@ private struct ArtistDestination: ViewModifier {
 }
 
 /// An artist to pick: round picture, a check once picked, the name under it.
-private struct ArtistBubble: View {
+struct ArtistBubble: View {
     let artist: ArtistSummary
     let picked: Bool
+    /// Shown without a picture (« Aucun » in « J'ai envie de… »).
+    var placeholderSymbol = "person.fill"
     let toggle: () -> Void
 
     var body: some View {
         Button(action: toggle) {
             VStack(spacing: 6 * Metrics.scale) {
-                ArtworkView(url: artist.avatarURL, circle: true, placeholderSymbol: "person.fill")
+                ArtworkView(url: artist.avatarURL, circle: true, placeholderSymbol: placeholderSymbol)
                     .frame(width: 84 * Metrics.scale, height: 84 * Metrics.scale)
                     .overlay {
                         Circle().stroke(Mono.foreground, lineWidth: picked ? 3 : 0)
@@ -440,7 +522,7 @@ private struct ArtistBubble: View {
 }
 
 /// Icon then title, tight, for pills.
-private struct PillLabelStyle: LabelStyle {
+struct PillLabelStyle: LabelStyle {
     func makeBody(configuration: Configuration) -> some View {
         HStack(spacing: 5 * Metrics.scale) {
             configuration.icon.font(.system(size: 11 * Metrics.scale, weight: .bold))

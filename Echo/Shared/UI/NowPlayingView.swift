@@ -198,6 +198,8 @@ struct NowPlayingView: View {
     var onOpen: ((DeepLink) -> Void)?
     @State private var scrubbing: TimeInterval?
     @AppStorage("player.panel") private var panel: Panel = .cover
+    /// « Enregistrer la file comme playlist ».
+    @State private var naming: PlaylistNaming?
 
     var body: some View {
         ZStack {
@@ -218,6 +220,7 @@ struct NowPlayingView: View {
         // In the background, so the oversized blurred cover never sizes the page.
         .background { background }
         .preferredColorScheme(.dark)
+        .playlistNaming($naming)
     }
 
     private var background: some View {
@@ -483,6 +486,12 @@ struct NowPlayingView: View {
             Button { library.addToPlaylist([track]) } label: {
                 Label("Ajouter à une playlist", systemImage: "text.badge.plus")
             }
+            Button {
+                naming = .new(tracks: player.queue, name: PlaylistNaming.queueName(radioName: player.radioName))
+            } label: {
+                Label("Enregistrer la file comme playlist", systemImage: "music.note.list")
+            }
+            .disabled(player.queue.isEmpty)
             if DJSet.path(of: track) == nil, AudiomackSong.id(of: track) == nil {
                 Button { player.startRadio(from: track) } label: {
                     Label("Lancer la radio", systemImage: "dot.radiowaves.left.and.right")
