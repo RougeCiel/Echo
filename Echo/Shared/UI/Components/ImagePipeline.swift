@@ -30,6 +30,15 @@ final class ImagePipeline {
         memory.object(forKey: Self.key(url, size) as NSString)?.image
     }
 
+    /// The largest smaller size already decoded: drawn, scaled up, while
+    /// `size` loads (the mini player's cover under the full player's).
+    func cached(_ url: URL, below size: Int) -> CGImage? {
+        for bucket in ArtworkSizing.buckets.reversed() where bucket < size {
+            if let image = cached(url, size: bucket) { return image }
+        }
+        return nil
+    }
+
     func image(_ url: URL, size: Int) async -> CGImage? {
         let key = Self.key(url, size)
         if let hit = memory.object(forKey: key as NSString) { return hit.image }

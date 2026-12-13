@@ -30,7 +30,7 @@ enum AppSection: Hashable, CaseIterable {
 /// - macOS: the web's sidebar (logo, nav items with a white active pill) and
 ///   the floating glass player bar over the page; the bar opens "À l'écoute".
 /// - iOS: tabs, the floating glass player above the tab bar, the full player
-///   as a full-screen cover.
+///   growing out of it over everything.
 /// - tvOS: top tabs, the player as a tab (no floating bar on Apple TV).
 struct RootView: View {
     @State private var wish = MixWish.shared
@@ -66,47 +66,51 @@ struct RootView: View {
 private struct PhoneRoot: View {
     @Environment(PlayerController.self) private var player
     @State private var section: AppSection = .home
-    @State private var showsPlayer = false
     @State private var search = SearchModel()
     @State private var homePath = NavigationPath()
     @State private var wish = MixWish.shared
-    /// The full player zooms out of the mini player, and back into it.
-    @Namespace private var playerZoom
+    /// The full player, grown out of the mini player over the tabs.
+    @State private var expansion = PlayerExpansion()
 
     var body: some View {
-        Group {
-            if #available(iOS 26.1, *) {
-                glassTabs
-            } else {
-                classicTabs
+        ZStack {
+            Group {
+                if #available(iOS 26.1, *) {
+                    glassTabs
+                } else {
+                    classicTabs
+                }
             }
+            .accessibilityHidden(expansion.isExpanded)
+            // Above the tabs, their bar and its accessory, so the mini player
+            // itself seems to grow into the full one.
+            ExpandingPlayer(expansion: expansion) {
+                NowPlayingView(onDismiss: { expansion.close() }, onOpen: { link in
+                    expansion.close()
+                    section = .search
+                    Task { await search.open(link, player: player) }
+                }, showsBackground: false)
+            } miniRow: {
+                MiniRowCopy(expansion: expansion)
+            }
+            // The naming alert's keyboard must not squeeze the player.
+            .ignoresSafeArea(.keyboard)
         }
-        // The picker is presented by whatever is on top: the tabs, the
-        // player, or « J'ai envie de… ».
-        .playlistPicker(active: !showsPlayer && !wish.isPresented)
+        // The player is part of this view, not presented over it: the picker
+        // hangs here even while it is open (« J'ai envie de… » has its own),
+        // and the root's toasts draw above it.
+        .playlistPicker(active: !wish.isPresented)
         .mixWishSheet()
-        .fullScreenCover(isPresented: $showsPlayer) {
-            NowPlayingView(onDismiss: { showsPlayer = false }, onOpen: { link in
-                showsPlayer = false
-                section = .search
-                Task { await search.open(link, player: player) }
-            })
-                .playlistPicker()
-                .toastOverlay()
-                .modifier(ZoomTransition(id: Self.playerZoomID, namespace: playerZoom))
-        }
         .onChange(of: player.current == nil) { _, isEmpty in
-            if isEmpty { showsPlayer = false }
+            if isEmpty { expansion.dismiss() }
         }
         .onOpenURL { url in
             guard let link = DeepLink(url: url) else { return }
-            showsPlayer = false
+            expansion.close()
             section = .search
             Task { await search.open(link, player: player) }
         }
     }
-
-    private static let playerZoomID = "player"
 
     /// iOS 26.1 and later, as Apple Music: Search apart at the end of the tab
     /// bar (its field takes the bar's place), the tab bar shrinking when the
@@ -129,8 +133,7 @@ private struct PhoneRoot: View {
         }
         .tabBarMinimizeBehavior(.onScrollDown)
         .tabViewBottomAccessory(isEnabled: player.current != nil) {
-            NowPlayingAccessory { showsPlayer = true }
-                .modifier(ZoomSource(id: Self.playerZoomID, namespace: playerZoom))
+            NowPlayingAccessory(expansion: expansion) { expansion.open() }
         }
     }
 
@@ -138,50 +141,38 @@ private struct PhoneRoot: View {
     private var classicTabs: some View {
         TabView(selection: $section) {
             NavigationStack(path: $homePath) { HomeView() }
-                .modifier(MiniPlayerInset(zoom: (Self.playerZoomID, playerZoom)) { showsPlayer = true })
+                .modifier(MiniPlayerInset(expansion: expansion) { expansion.open() })
                 .tabItem { Label(AppSection.home.title, systemImage: AppSection.home.symbol) }
                 .tag(AppSection.home)
             NavigationStack(path: $search.path) { SearchView(model: search) }
-                .modifier(MiniPlayerInset(zoom: (Self.playerZoomID, playerZoom)) { showsPlayer = true })
+                .modifier(MiniPlayerInset(expansion: expansion) { expansion.open() })
                 .tabItem { Label(AppSection.search.title, systemImage: AppSection.search.symbol) }
                 .tag(AppSection.search)
             LibraryView()
-                .modifier(MiniPlayerInset(zoom: (Self.playerZoomID, playerZoom)) { showsPlayer = true })
+                .modifier(MiniPlayerInset(expansion: expansion) { expansion.open() })
                 .tabItem { Label(AppSection.downloads.title, systemImage: AppSection.downloads.symbol) }
                 .tag(AppSection.downloads)
             SettingsView()
-                .modifier(MiniPlayerInset(zoom: (Self.playerZoomID, playerZoom)) { showsPlayer = true })
+                .modifier(MiniPlayerInset(expansion: expansion) { expansion.open() })
                 .tabItem { Label(AppSection.settings.title, systemImage: AppSection.settings.symbol) }
                 .tag(AppSection.settings)
         }
     }
 }
+#endif
 
-/// The view the full player zooms out of (iOS 18 and later).
-private struct ZoomSource: ViewModifier {
-    let id: String
-    let namespace: Namespace.ID
+#if os(iOS)
+/// The mini player's row, as the full player's card carries it while it
+/// grows and shrinks. A view of its own: the accessory's placement, which
+/// changes as the tab bar shrinks and grows, is read here and not by the root.
+private struct MiniRowCopy: View {
+    let expansion: PlayerExpansion
 
-    func body(content: Content) -> some View {
-        if #available(iOS 18.0, *) {
-            content.matchedTransitionSource(id: id, in: namespace)
+    var body: some View {
+        if #available(iOS 26.1, *) {
+            MiniAccessoryRow(inline: expansion.miniIsInline, isCopy: true)
         } else {
-            content
-        }
-    }
-}
-
-/// Zooms the full player out of its source; a swipe down closes it, back
-/// into the mini player (iOS 18 and later; a slide from the bottom before).
-private struct ZoomTransition: ViewModifier {
-    let id: String
-    let namespace: Namespace.ID
-
-    func body(content: Content) -> some View {
-        if #available(iOS 18.0, *) {
-            content.navigationTransition(.zoom(sourceID: id, in: namespace))
-        } else {
-            content
+            NowPlayingBar(isCopy: true)
         }
     }
 }
@@ -193,8 +184,8 @@ private struct ZoomTransition: ViewModifier {
 private struct MiniPlayerInset: ViewModifier {
     @Environment(PlayerController.self) private var player
     #if os(iOS)
-    /// The full player's zoom source (iOS 18 and later).
-    var zoom: (id: String, namespace: Namespace.ID)?
+    /// The full player grows out of the bar.
+    var expansion: PlayerExpansion?
     #endif
     let onExpand: () -> Void
 
@@ -206,15 +197,9 @@ private struct MiniPlayerInset: ViewModifier {
                     .padding(.horizontal, 20)
                     .padding(.bottom, 14)
                 #else
-                Group {
-                    if let zoom {
-                        NowPlayingBar(onExpand: onExpand).modifier(ZoomSource(id: zoom.id, namespace: zoom.namespace))
-                    } else {
-                        NowPlayingBar(onExpand: onExpand)
-                    }
-                }
-                .padding(.horizontal, 12)
-                .padding(.bottom, 6)
+                NowPlayingBar(onExpand: onExpand, expansion: expansion)
+                    .padding(.horizontal, 12)
+                    .padding(.bottom, 6)
                 #endif
             }
         }

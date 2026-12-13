@@ -19,6 +19,11 @@ struct NowPlayingBar: View {
     @Environment(PlayerController.self) private var player
     var onExpand: () -> Void = {}
     #if os(iOS)
+    /// The full player grows out of this bar (before iOS 26.1).
+    var expansion: PlayerExpansion?
+    /// The copy on the top edge of the full player's card while it grows out
+    /// of the bar or shrinks back into it: no glass, no cover (it flies).
+    var isCopy = false
     @Environment(\.horizontalSizeClass) private var sizeClass
     private var compact: Bool { sizeClass == .compact }
     #else
@@ -28,13 +33,31 @@ struct NowPlayingBar: View {
 
     var body: some View {
         if let track = player.current {
-            Group {
-                if compact { compactBar(track) } else { wideBar(track) }
+            #if os(iOS)
+            if isCopy {
+                Group {
+                    if compact { compactBar(track) } else { wideBar(track) }
+                }
+            } else {
+                bar(track)
             }
-            .glassPanel(cornerRadius: compact ? 22 : 16, interactive: true)
-            .shadow(color: .black.opacity(0.35), radius: 24, y: 10)
-            .transition(.move(edge: .bottom).combined(with: .opacity))
+            #else
+            bar(track)
+            #endif
         }
+    }
+
+    private func bar(_ track: Track) -> some View {
+        Group {
+            if compact { compactBar(track) } else { wideBar(track) }
+        }
+        .glassPanel(cornerRadius: compact ? 22 : 16, interactive: true)
+        #if os(iOS)
+        .expansionMiniSurface(expansion, cornerRadius: compact ? 22 : 16)
+        .expansionSwipeUp(expansion)
+        #endif
+        .shadow(color: .black.opacity(0.35), radius: 24, y: 10)
+        .transition(.move(edge: .bottom).combined(with: .opacity))
     }
 
     // iPhone
@@ -43,18 +66,20 @@ struct NowPlayingBar: View {
             Button(action: onExpand) {
                 HStack(spacing: 12) {
                     ArtworkView(url: track.artworkURL, cornerRadius: 6).frame(width: 42, height: 42)
-                    titles(track)
+                        .barArtwork(self)
+                    titles(track).barContent(self)
                     Spacer(minLength: 0)
                 }
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityHint("Ouvre le lecteur")
-            playPause(size: 20)
+            playPause(size: 20).barContent(self)
             Button { player.next() } label: { Image(systemName: "forward.fill").font(.system(size: 18)) }
                 .buttonStyle(MonoIconButtonStyle(diameter: 38))
                 .disabled(!player.hasNext)
                 .accessibilityLabel("Titre suivant")
+                .barContent(self)
         }
         .padding(.leading, 8)
         .padding(.trailing, 6)
@@ -67,6 +92,7 @@ struct NowPlayingBar: View {
             .frame(height: 2)
             .padding(.horizontal, 18)
             .padding(.bottom, 3)
+            .barContent(self)
         }
     }
 
@@ -76,7 +102,8 @@ struct NowPlayingBar: View {
             Button(action: onExpand) {
                 HStack(spacing: 12) {
                     ArtworkView(url: track.artworkURL, cornerRadius: 6).frame(width: 52, height: 52)
-                    titles(track)
+                        .barArtwork(self)
+                    titles(track).barContent(self)
                 }
                 .contentShape(Rectangle())
             }
@@ -106,6 +133,7 @@ struct NowPlayingBar: View {
                 .foregroundStyle(Mono.mutedForeground)
             }
             .frame(minWidth: 260, maxWidth: 460)
+            .barContent(self)
 
             HStack(spacing: 8) {
                 streamBadge
@@ -114,6 +142,7 @@ struct NowPlayingBar: View {
                     .help("Lecteur plein écran")
                     .accessibilityLabel("Ouvrir le lecteur")
             }
+            .barContent(self)
             .frame(maxWidth: .infinity, alignment: .trailing)
         }
         .padding(.horizontal, 12)
@@ -178,6 +207,73 @@ struct NowPlayingBar: View {
     }
 }
 
+private extension View {
+    /// The bar's cover gives way to the full player's flying cover (iOS).
+    @ViewBuilder
+    func barArtwork(_ bar: NowPlayingBar) -> some View {
+        #if os(iOS)
+        opacity(bar.isCopy ? 0 : 1).expansionMiniArtwork(bar.expansion, cornerRadius: 6)
+        #else
+        self
+        #endif
+    }
+
+    /// The bar's titles and buttons fade under the full player (iOS).
+    @ViewBuilder
+    func barContent(_ bar: NowPlayingBar) -> some View {
+        #if os(iOS)
+        expansionMiniContent(bar.expansion)
+        #else
+        self
+        #endif
+    }
+
+    /// A cover of the full player, which the mini player's cover flies to (iOS).
+    @ViewBuilder
+    func expansionArtwork(cornerRadius: CGFloat, scale: CGFloat, shadow: ArtworkShadow) -> some View {
+        #if os(iOS)
+        modifier(PlayerArtworkSlot(cornerRadius: cornerRadius, scale: scale, shadow: shadow))
+        #else
+        self
+        #endif
+    }
+
+    /// Pulling down here closes the full player (iOS).
+    @ViewBuilder
+    func expansionDismissDrag() -> some View {
+        #if os(iOS)
+        modifier(PlayerDismissDrag())
+        #else
+        self
+        #endif
+    }
+}
+
+/// A cover's shadow in the player. Named, so that the flying cover (iOS)
+/// lands with the very one drawn under the cover it stands in for.
+struct ArtworkShadow: Equatable {
+    var opacity: Double
+    var radius: CGFloat
+    var y: CGFloat
+
+    static let none = ArtworkShadow(opacity: 0, radius: 0, y: 0)
+    /// The large cover.
+    static let cover = ArtworkShadow(opacity: 0.4, radius: 40, y: 24)
+    /// The lyrics' and queue's thumbnail.
+    static let thumbnail = ArtworkShadow(opacity: 0.3, radius: 8, y: 4)
+
+    /// As drawn under a `scaleEffect(scale)`.
+    func scaled(by scale: CGFloat) -> ArtworkShadow {
+        ArtworkShadow(opacity: opacity, radius: radius * scale, y: y * scale)
+    }
+}
+
+private extension View {
+    func artworkShadow(_ shadow: ArtworkShadow) -> some View {
+        self.shadow(color: .black.opacity(shadow.opacity), radius: shadow.radius, y: shadow.y)
+    }
+}
+
 // MARK: - Full player
 
 /// The full-screen player, over the cover blurred. On an iPhone, as in
@@ -196,6 +292,9 @@ struct NowPlayingView: View {
     var onDismiss: (() -> Void)?
     /// Opens an artist or album page (the player gives way to the browser).
     var onOpen: ((DeepLink) -> Void)?
+    /// The blurred cover behind. Off in the iPhone's expanding player, which
+    /// draws it on its card to fade it apart from the controls.
+    var showsBackground = true
     @State private var scrubbing: TimeInterval?
     @AppStorage("player.panel") private var panel: Panel = .cover
     /// « Enregistrer la file comme playlist ».
@@ -218,28 +317,9 @@ struct NowPlayingView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         // In the background, so the oversized blurred cover never sizes the page.
-        .background { background }
+        .background { if showsBackground { NowPlayingBackground() } }
         .preferredColorScheme(.dark)
         .playlistNaming($naming)
-    }
-
-    private var background: some View {
-        Color(red: 11 / 255, green: 13 / 255, blue: 17 / 255)
-            .overlay {
-                if let url = player.current?.artworkURL {
-                    CachedImage(url: url, size: 250, fade: 0.6) { Color.clear }
-                        .blur(radius: 80, opaque: true)
-                        .brightness(-0.3)
-                        .saturation(1.3)
-                        .opacity(0.75)
-                }
-            }
-            .overlay {
-                LinearGradient(colors: [Color.black.opacity(0.1), Color.black.opacity(0.45)], startPoint: .top, endPoint: .bottom)
-            }
-            .clipped()
-            .ignoresSafeArea()
-            .accessibilityHidden(true)
     }
 
     // MARK: Layouts
@@ -255,6 +335,7 @@ struct NowPlayingView: View {
                     cover(track)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .padding(.vertical, 8)
+                        .expansionDismissDrag()
                 case .lyrics:
                     VStack(spacing: 14) {
                         compactHeader(track)
@@ -294,6 +375,7 @@ struct NowPlayingView: View {
             VStack(alignment: .leading, spacing: 18 * Metrics.scale) {
                 cover(track)
                     .frame(width: column * Self.wideCoverScale, height: column * Self.wideCoverScale)
+                    .expansionDismissDrag()
                 titleRow(track)
                 progress
                 transport
@@ -370,15 +452,18 @@ struct NowPlayingView: View {
                 }
             }
             .frame(height: 48)
+            .expansionDismissDrag()
         }
     }
 
     private func cover(_ track: Track) -> some View {
-        ArtworkView(url: track.artworkURL, cornerRadius: 18 * Metrics.scale)
+        let scale: CGFloat = player.isPlaying || player.phase.isLoading ? 1 : 0.9
+        return ArtworkView(url: track.artworkURL, cornerRadius: 18 * Metrics.scale)
             .aspectRatio(1, contentMode: .fit)
-            .shadow(color: .black.opacity(0.4), radius: 40, y: 24)
-            .scaleEffect(player.isPlaying || player.phase.isLoading ? 1 : 0.9)
+            .artworkShadow(.cover)
+            .scaleEffect(scale)
             .animation(.spring(response: 0.45, dampingFraction: 0.8), value: player.isPlaying)
+            .expansionArtwork(cornerRadius: 18 * Metrics.scale, scale: scale, shadow: .cover)
             .accessibilityHidden(true)
     }
 
@@ -389,7 +474,8 @@ struct NowPlayingView: View {
             Button { show(.cover) } label: {
                 ArtworkView(url: track.artworkURL, cornerRadius: 8)
                     .frame(width: 56, height: 56)
-                    .shadow(color: .black.opacity(0.3), radius: 8, y: 4)
+                    .artworkShadow(.thumbnail)
+                    .expansionArtwork(cornerRadius: 8, scale: 1, shadow: .thumbnail)
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Afficher la pochette")
@@ -398,6 +484,7 @@ struct NowPlayingView: View {
             likeButton
             moreMenu(track)
         }
+        .expansionDismissDrag()
     }
 
     private func titleRow(_ track: Track) -> some View {
@@ -684,6 +771,42 @@ struct NowPlayingView: View {
     }
 }
 
+/// The player's backdrop: the cover blurred and darkened, over the page
+/// colour. Apart from the player so the iPhone's expanding card can fade it
+/// in before the controls.
+struct NowPlayingBackground: View {
+    @Environment(PlayerController.self) private var player
+    /// Under the status bar and the home indicator too; the expanding card
+    /// (iOS) lays it out at the window's size itself instead.
+    var ignoresSafeArea = true
+
+    var body: some View {
+        if ignoresSafeArea {
+            backdrop.ignoresSafeArea()
+        } else {
+            backdrop
+        }
+    }
+
+    private var backdrop: some View {
+        Color(red: 11 / 255, green: 13 / 255, blue: 17 / 255)
+            .overlay {
+                if let url = player.current?.artworkURL {
+                    CachedImage(url: url, size: 250, fade: 0.6) { Color.clear }
+                        .blur(radius: 80, opaque: true)
+                        .brightness(-0.3)
+                        .saturation(1.3)
+                        .opacity(0.75)
+                }
+            }
+            .overlay {
+                LinearGradient(colors: [Color.black.opacity(0.1), Color.black.opacity(0.45)], startPoint: .top, endPoint: .bottom)
+            }
+            .clipped()
+            .accessibilityHidden(true)
+    }
+}
+
 
 // MARK: - Tab bar accessory (iOS 26)
 
@@ -693,11 +816,29 @@ struct NowPlayingView: View {
 /// has shrunk on scroll, where only the title and play / pause fit.
 @available(iOS 26.0, *)
 struct NowPlayingAccessory: View {
-    @Environment(PlayerController.self) private var player
     @Environment(\.tabViewBottomAccessoryPlacement) private var placement
+    /// The full player grows out of this capsule.
+    let expansion: PlayerExpansion
     var onExpand: () -> Void
 
-    private var inline: Bool { placement == .inline }
+    var body: some View {
+        let inline = placement == .inline
+        MiniAccessoryRow(inline: inline, expansion: expansion, onExpand: onExpand)
+            // The copy on the growing card takes the same row.
+            .onChange(of: inline, initial: true) { _, inline in expansion.miniIsInline = inline }
+    }
+}
+
+/// The accessory's row: in the accessory, and copied (`isCopy`) on the top
+/// edge of the full player's card while it grows out of the accessory or
+/// shrinks back into it. The copy leaves its cover to the flying one.
+struct MiniAccessoryRow: View {
+    @Environment(PlayerController.self) private var player
+    let inline: Bool
+    /// None for the copy: it reports no frame and hides nothing.
+    var expansion: PlayerExpansion?
+    var isCopy = false
+    var onExpand: () -> Void = {}
 
     var body: some View {
         if let track = player.current {
@@ -706,6 +847,8 @@ struct NowPlayingAccessory: View {
                     HStack(spacing: 10) {
                         ArtworkView(url: track.artworkURL, cornerRadius: inline ? 5 : 6)
                             .frame(width: inline ? 26 : 32, height: inline ? 26 : 32)
+                            .opacity(isCopy ? 0 : 1)
+                            .expansionMiniArtwork(expansion, cornerRadius: inline ? 5 : 6)
                         VStack(alignment: .leading, spacing: 1) {
                             Text(track.title)
                                 .font(.subheadline.weight(.semibold))
@@ -718,6 +861,7 @@ struct NowPlayingAccessory: View {
                             }
                         }
                         .lineLimit(1)
+                        .expansionMiniContent(expansion)
                         Spacer(minLength: 0)
                     }
                     .contentShape(Rectangle())
@@ -742,6 +886,7 @@ struct NowPlayingAccessory: View {
                 .buttonStyle(.plain)
                 .disabled(!player.canSeek)
                 .accessibilityLabel(player.isPlaying ? "Pause" : "Lecture")
+                .expansionMiniContent(expansion)
 
                 if !inline {
                     Button { player.next() } label: {
@@ -753,11 +898,16 @@ struct NowPlayingAccessory: View {
                     .buttonStyle(.plain)
                     .disabled(!player.hasNext)
                     .accessibilityLabel("Titre suivant")
+                    .expansionMiniContent(expansion)
                 }
             }
             .foregroundStyle(Mono.foreground)
             .padding(.leading, inline ? 6 : 10)
             .padding(.trailing, 8)
+            // The whole capsule the system draws: where the full player grows from.
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .expansionMiniSurface(expansion)
+            .expansionSwipeUp(expansion)
         }
     }
 }
