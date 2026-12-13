@@ -8,6 +8,22 @@ final class UserLibraryTests: XCTestCase {
         Track(id: "t\(n)", title: "Track \(n)", artists: [artist], duration: 100)
     }
 
+    func testUnreadableFileIsKeptAside() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let url = dir.appendingPathComponent("user-library.json")
+        let damaged = Data("{\"likedTracks\": [{\"item\": 42}]".utf8)
+        try damaged.write(to: url)
+
+        let lib = UserLibrary.load(from: url)
+
+        XCTAssertTrue(lib.likedTracks.isEmpty)
+        let names = try FileManager.default.contentsOfDirectory(atPath: dir.path)
+        let aside = try XCTUnwrap(names.first { $0.hasPrefix("user-library.unreadable-") && $0.hasSuffix(".json") })
+        XCTAssertEqual(try Data(contentsOf: dir.appendingPathComponent(aside)), damaged)
+    }
+
     func testLikeTogglesAndKeepsNewestFirst() {
         var lib = UserLibrary()
         XCTAssertTrue(lib.toggleLike(track(1)))

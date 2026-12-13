@@ -318,9 +318,17 @@ public actor DeezerCatalog: MusicCatalog {
         inFlight[url] = task
         defer { inFlight[url] = nil }
         let data = try await task.value
-        cache[url] = (Date(), data)
+        let now = Date()
+        cache[url] = (now, data)
+        // Expired answers are only skipped on read: drop them now and then,
+        // or a long session keeps every page it ever fetched.
+        if cache.count > Self.cacheSweepThreshold {
+            cache = cache.filter { now.timeIntervalSince($0.value.date) < cacheTTL }
+        }
         return data
     }
+
+    private static let cacheSweepThreshold = 400
 
     /// Retries Deezer's quota error (code 4, sent with a 200) after a pause.
     static func fetch(_ url: URL, transport: HTTPTransport, retries: Int = 2) async throws -> Data {

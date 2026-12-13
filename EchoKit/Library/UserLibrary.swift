@@ -350,9 +350,22 @@ public struct UserLibrary: Codable, Equatable, Sendable {
 
     // MARK: Storage
 
+    /// The library at `url`, or an empty one. A file that cannot be read (a
+    /// newer format, a damaged file) is first copied aside, next to it
+    /// (`user-library.unreadable-<date>.json`): the next save would
+    /// otherwise replace it with the empty library.
     public static func load(from url: URL) -> UserLibrary {
         guard let data = try? Data(contentsOf: url) else { return UserLibrary() }
-        return (try? decoder.decode(UserLibrary.self, from: data)) ?? UserLibrary()
+        do {
+            return try decoder.decode(UserLibrary.self, from: data)
+        } catch {
+            let stamp = Int(Date().timeIntervalSince1970)
+            let aside = url.deletingPathExtension()
+                .appendingPathExtension("unreadable-\(stamp)")
+                .appendingPathExtension(url.pathExtension)
+            try? FileManager.default.copyItem(at: url, to: aside)
+            return UserLibrary()
+        }
     }
 
     public func save(to url: URL) throws {
