@@ -3,7 +3,7 @@ import SwiftUI
 
 /// The pages of the Bibliothèque tab.
 enum LibraryRoute: Hashable {
-    case liked, history, releases, artists, downloads
+    case liked, history, releases, artists, downloads, recap
     case playlist(UUID)
     case folder(UUID)
 }
@@ -48,6 +48,7 @@ struct LibraryView: View {
                 case .releases: SavedReleasesView()
                 case .artists: FollowedArtistsView()
                 case .downloads: DownloadsView()
+                case .recap: RecapView()
                 case .playlist(let id): PlaylistView(id: id)
                 case .folder(let id): FolderView(id: id)
                 }
@@ -91,6 +92,7 @@ struct LibraryView: View {
             link(.history, "Historique", symbol: "clock.arrow.circlepath", count: nil)
             link(.downloads, "Téléchargements", symbol: "arrow.down.circle", count: downloads.library.releases.count,
                  detail: downloads.jobs.isEmpty ? nil : "\(downloads.jobs.count) en cours")
+        link(.recap, "Récap d'écoute", symbol: "chart.bar.xaxis", count: nil)
         }
         Section {
             actionRow("Nouvelle playlist", symbol: "plus") { naming = .new(tracks: []) }

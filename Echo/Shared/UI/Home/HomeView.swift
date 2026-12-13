@@ -57,6 +57,7 @@ struct HomeView: View {
                 if quickPicks.count >= 2 {
                     QuickPicksGrid(tracks: quickPicks)
                 }
+                RecapCard()
                 if let feed = model.feed {
                     if !model.heroSlides.isEmpty {
                         HeroCarousel(slides: model.heroSlides, current: $heroSlide)
@@ -133,6 +134,7 @@ struct HomeView: View {
         .navigationDestination(for: Genre.self) { GenreView(genre: $0) }
         .navigationDestination(for: CatalogPlaylist.self) { CatalogPlaylistView(playlist: $0) }
         .navigationDestination(for: TasteRoute.self) { _ in TasteView(opensArtists: false) }
+        .navigationDestination(for: RecapRoute.self) { _ in RecapView() }
     }
 
     // MARK: Made for the listener

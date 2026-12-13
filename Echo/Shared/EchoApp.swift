@@ -15,6 +15,7 @@ struct EchoApp: App {
         #endif
         DownloadManager.shared.resume()
         ScrobbleCenter.shared.flush()
+        StatsStore.shared.seedIfNeeded()
         _player = State(initialValue: PlayerController.shared)
     }
 
@@ -29,6 +30,7 @@ struct EchoApp: App {
                     if phase != .active {
                         LibraryStore.shared.flush()
                         TasteStore.shared.flush()
+                        StatsStore.shared.flush()
                     }
                 }
         }

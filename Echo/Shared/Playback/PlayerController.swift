@@ -865,6 +865,7 @@ final class PlayerController {
         unavailable.remove(track.id)
         LibraryStore.shared.update { $0.recordPlay(self.current ?? track) }
         ScrobbleCenter.shared.trackStarted(self.current ?? track)
+        StatsStore.shared.trackStarted(self.current ?? track)
         phase = startPaused ? .paused : .playing
         startPaused = false
         var offset: TimeInterval = 0
@@ -1184,6 +1185,7 @@ final class PlayerController {
         if let url = (item.asset as? AVURLAsset)?.url { playing = (url, upcoming.track) }
         LibraryStore.shared.update { $0.recordPlay(self.current ?? upcoming.track) }
         ScrobbleCenter.shared.trackStarted(self.current ?? upcoming.track)
+        StatsStore.shared.trackStarted(self.current ?? upcoming.track)
         stall.reset()
         fallback.reset()
         observe(item)
@@ -1310,7 +1312,10 @@ final class PlayerController {
         let position = max(0, time.seconds - clipStart)
         // Heard time for scrobbling: small steps forward only, not seeks.
         let step = position - elapsed
-        if phase == .playing, step > 0, step < 1.5 { ScrobbleCenter.shared.heard(step) }
+        if phase == .playing, step > 0, step < 1.5 {
+            ScrobbleCenter.shared.heard(step)
+            StatsStore.shared.heard(step)
+        }
         elapsed = position
     }
 
