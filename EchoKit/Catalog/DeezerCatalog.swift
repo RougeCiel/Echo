@@ -32,6 +32,12 @@ public protocol MusicCatalog: Sendable {
     func playlistTracks(id: String) async throws -> [Track]
     /// Artists similar to this one.
     func relatedArtists(of id: String) async throws -> [ArtistSummary]
+    /// The catalog genre of a release (nil: none).
+    func genreId(ofRelease id: String) async throws -> String?
+    /// The genre of an artist, from the release of their most popular track.
+    func genreId(ofArtist id: String) async throws -> String?
+    /// An artist's name and picture, without the rest of their page.
+    func artistSummary(id: String) async throws -> ArtistSummary?
 }
 
 public extension MusicCatalog {
@@ -48,6 +54,9 @@ public extension MusicCatalog {
     func genreFeed(id: String) async throws -> GenreFeed { .empty }
     func playlistTracks(id: String) async throws -> [Track] { [] }
     func relatedArtists(of id: String) async throws -> [ArtistSummary] { [] }
+    func genreId(ofRelease id: String) async throws -> String? { nil }
+    func genreId(ofArtist id: String) async throws -> String? { nil }
+    func artistSummary(id: String) async throws -> ArtistSummary? { nil }
 }
 
 /// The home page's catalog shelves.
@@ -209,8 +218,25 @@ public actor DeezerCatalog: MusicCatalog {
         let c: DChart = try await get("chart/\(id)", ["limit": "20"])
         return GenreFeed(tracks: (c.tracks?.data ?? []).map { $0.track() },
                          releases: Self.distinctReleases((c.albums?.data ?? []).map { $0.release() }),
-                         artists: (c.artists?.data ?? []).map(\.summary),
+                         artists: id == "0" ? (c.artists?.data ?? []).map(\.summary) : Self.genreArtists(c),
                          playlists: (c.playlists?.data ?? []).map(\.playlist))
+    }
+
+    /// A genre's artists: those of its chart's tracks and albums, in turn.
+    /// Deezer's artist chart (`chart/{id}/artists`, and `genre/{id}/artists`
+    /// too) is the country's whatever the genre: Jul and Ninho in Blues.
+    private static func genreArtists(_ c: DChart) -> [ArtistSummary] {
+        let fromTracks = (c.tracks?.data ?? []).compactMap(\.artist)
+        let fromAlbums = (c.albums?.data ?? []).compactMap(\.artist)
+        var seen = Set<Int64>()
+        var out: [ArtistSummary] = []
+        for i in 0..<max(fromTracks.count, fromAlbums.count) {
+            for a in [i < fromTracks.count ? fromTracks[i] : nil, i < fromAlbums.count ? fromAlbums[i] : nil].compactMap({ $0 })
+            where a.name?.isEmpty == false && seen.insert(a.id).inserted {
+                out.append(a.summary)
+            }
+        }
+        return out
     }
 
     public func playlistTracks(id: String) async throws -> [Track] {
@@ -221,6 +247,27 @@ public actor DeezerCatalog: MusicCatalog {
     public func relatedArtists(of id: String) async throws -> [ArtistSummary] {
         let page: Page<DArtist> = try await get("artist/\(id)/related", ["limit": "20"])
         return page.data.map(\.summary)
+    }
+
+    public func genreId(ofRelease id: String) async throws -> String? {
+        let a: DAlbum = try await get("album/\(id)")
+        return a.genreId
+    }
+
+    public func genreId(ofArtist id: String) async throws -> String? {
+        let top: Page<DTrack> = try await get("artist/\(id)/top", ["limit": "5"])
+        // The first albums of the top tracks; the first one with a genre.
+        var seen = Set<Int64>()
+        for albumId in top.data.compactMap({ $0.album?.id }) where seen.insert(albumId).inserted {
+            if let g = try? await genreId(ofRelease: String(albumId)) { return g }
+            if seen.count == 2 { break }
+        }
+        return nil
+    }
+
+    public func artistSummary(id: String) async throws -> ArtistSummary? {
+        let a: DArtist = try await get("artist/\(id)")
+        return a.name == nil ? nil : a.summary
     }
 
     public func latestReleases(of artist: ArtistRef) async throws -> [Release] {
@@ -416,6 +463,10 @@ struct DAlbum: Decodable {
     /// The cover's image id: some albums (the GTA VI score) have it with every
     /// `cover_*` field null.
     let md5_image: String?
+    /// The main genre (-1 or absent: none); only on an album's own page.
+    let genre_id: Int64?
+
+    var genreId: String? { genre_id.flatMap { $0 > 0 ? String($0) : nil } }
 
     var coverURL: URL? {
         if let url = cover_xl.flatMap(URL.init(string:)) { return url }

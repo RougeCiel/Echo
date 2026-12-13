@@ -32,8 +32,34 @@ final class DeezerCatalogTests: XCTestCase {
             "/artist/27/albums": "deezer-artist-daft-punk-albums.json",
             "/artist/27/radio": "deezer-artist-daft-punk-radio.json",
             "/chart/0": "deezer-chart.json",
+            "/chart/106": "deezer-chart.json",
             "/editorial/0/selection": "deezer-editorial-selection.json",
         ]))
+    }
+
+    /// Deezer's artist chart is the country's whatever the genre: a genre's
+    /// artists are those of its tracks and albums, in turn.
+    func testGenreArtistsComeFromItsTracksAndAlbums() async throws {
+        let feed = try await catalog().genreFeed(id: "106")
+        XCTAssertEqual(feed.artists.prefix(4).map(\.name), ["Shakira", "Jul", "Tame Impala", "Bouss"])
+        XCTAssertEqual(Set(feed.artists.map(\.id)).count, feed.artists.count)
+        XCTAssertNotNil(feed.artists.first?.avatarURL)
+        // The whole catalog's chart keeps Deezer's artist chart.
+        let all = try await catalog().genreFeed(id: "0")
+        XCTAssertEqual(all.artists.prefix(2).map(\.name), ["Jul", "Ninho"])
+    }
+
+    func testGenreOfAReleaseAndOfAnArtist() async throws {
+        let release = try await catalog().genreId(ofRelease: "302127")
+        XCTAssertEqual(release, "106")
+        // The artist's: the first album of their top tracks that answers
+        // (here the first fails, the second is Discovery's fixture).
+        let c = DeezerCatalog(transport: DeezerFixtures(routes: [
+            "/artist/27/top": "deezer-artist-daft-punk-top.json",
+            "/album/6516139": "deezer-album-discovery.json",
+        ]))
+        let artist = try await c.genreId(ofArtist: "27")
+        XCTAssertEqual(artist, "106")
     }
 
     /// The catalog this replaced had no trace of it a month after release.
