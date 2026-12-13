@@ -47,7 +47,7 @@ struct GenreView: View {
         }
         .scrollIndicators(.hidden)
         .background { backdrop }
-        .navigationTitle(genre.name)
+        .modifier(ScrollRevealedTitle(title: genre.name, after: 200))
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         #endif

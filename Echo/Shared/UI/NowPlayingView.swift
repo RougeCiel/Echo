@@ -624,3 +624,81 @@ struct NowPlayingView: View {
     }
 }
 
+
+// MARK: - Tab bar accessory (iOS 26)
+
+#if os(iOS)
+/// The player in the tab bar's accessory, as in Apple Music: the system draws
+/// the glass, above the tab bar, or beside it (`inline`) once the tab bar
+/// has shrunk on scroll, where only the title and play / pause fit.
+@available(iOS 26.0, *)
+struct NowPlayingAccessory: View {
+    @Environment(PlayerController.self) private var player
+    @Environment(\.tabViewBottomAccessoryPlacement) private var placement
+    var onExpand: () -> Void
+
+    private var inline: Bool { placement == .inline }
+
+    var body: some View {
+        if let track = player.current {
+            HStack(spacing: 10) {
+                Button(action: onExpand) {
+                    HStack(spacing: 10) {
+                        ArtworkView(url: track.artworkURL, cornerRadius: inline ? 5 : 6)
+                            .frame(width: inline ? 26 : 32, height: inline ? 26 : 32)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(track.title)
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(Mono.foreground)
+                            if !inline {
+                                Text(player.canSeek ? track.artistLine : player.phase.label)
+                                    .font(.caption)
+                                    .foregroundStyle(player.isFailed ? Mono.warning : Mono.mutedForeground)
+                                    .contentTransition(.opacity)
+                            }
+                        }
+                        .lineLimit(1)
+                        Spacer(minLength: 0)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityElement(children: .combine)
+                .accessibilityHint("Ouvre le lecteur")
+
+                Button { player.togglePlayPause() } label: {
+                    ZStack {
+                        if player.phase.isLoading {
+                            ProgressView().controlSize(.small)
+                        } else {
+                            Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
+                                .font(.system(size: 19, weight: .semibold))
+                                .contentTransition(.symbolEffect(.replace))
+                        }
+                    }
+                    .frame(width: 36, height: 36)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(!player.canSeek)
+                .accessibilityLabel(player.isPlaying ? "Pause" : "Lecture")
+
+                if !inline {
+                    Button { player.next() } label: {
+                        Image(systemName: "forward.fill")
+                            .font(.system(size: 17, weight: .semibold))
+                            .frame(width: 36, height: 36)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(!player.hasNext)
+                    .accessibilityLabel("Titre suivant")
+                }
+            }
+            .foregroundStyle(Mono.foreground)
+            .padding(.leading, inline ? 6 : 10)
+            .padding(.trailing, 8)
+        }
+    }
+}
+#endif

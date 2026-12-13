@@ -45,6 +45,9 @@ struct RootView: View {
         }
         .preferredColorScheme(.dark)
         .tint(Mono.foreground)
+        #if !os(tvOS)
+        .toggleStyle(MonoSwitchToggleStyle())
+        #endif
         .privacyNoticeOnFirstLaunch()
         #if !os(iOS)
         .playlistPicker()
@@ -61,25 +64,16 @@ private struct PhoneRoot: View {
     @State private var showsPlayer = false
     @State private var search = SearchModel()
     @State private var homePath = NavigationPath()
+    /// The full player zooms out of the mini player, and back into it.
+    @Namespace private var playerZoom
 
     var body: some View {
-        TabView(selection: $section) {
-            NavigationStack(path: $homePath) { HomeView() }
-                .modifier(MiniPlayerInset { showsPlayer = true })
-                .tabItem { Label(AppSection.home.title, systemImage: AppSection.home.symbol) }
-                .tag(AppSection.home)
-            NavigationStack(path: $search.path) { SearchView(model: search) }
-                .modifier(MiniPlayerInset { showsPlayer = true })
-                .tabItem { Label(AppSection.search.title, systemImage: AppSection.search.symbol) }
-                .tag(AppSection.search)
-            LibraryView()
-                .modifier(MiniPlayerInset { showsPlayer = true })
-                .tabItem { Label(AppSection.downloads.title, systemImage: AppSection.downloads.symbol) }
-                .tag(AppSection.downloads)
-            SettingsView()
-                .modifier(MiniPlayerInset { showsPlayer = true })
-                .tabItem { Label(AppSection.settings.title, systemImage: AppSection.settings.symbol) }
-                .tag(AppSection.settings)
+        Group {
+            if #available(iOS 26.1, *) {
+                glassTabs
+            } else {
+                classicTabs
+            }
         }
         // The picker is presented by whatever is on top: the tabs, or the player.
         .playlistPicker(active: !showsPlayer)
@@ -90,6 +84,7 @@ private struct PhoneRoot: View {
                 Task { await search.open(link, player: player) }
             })
                 .playlistPicker()
+                .modifier(ZoomTransition(id: Self.playerZoomID, namespace: playerZoom))
         }
         .onChange(of: player.current == nil) { _, isEmpty in
             if isEmpty { showsPlayer = false }
@@ -101,6 +96,85 @@ private struct PhoneRoot: View {
             Task { await search.open(link, player: player) }
         }
     }
+
+    private static let playerZoomID = "player"
+
+    /// iOS 26.1 and later, as Apple Music: Search apart at the end of the tab
+    /// bar (its field takes the bar's place), the tab bar shrinking when the
+    /// page scrolls down, the player in the tab bar's accessory.
+    @available(iOS 26.1, *)
+    private var glassTabs: some View {
+        TabView(selection: $section) {
+            Tab(AppSection.home.title, systemImage: AppSection.home.symbol, value: AppSection.home) {
+                NavigationStack(path: $homePath) { HomeView() }
+            }
+            Tab(AppSection.downloads.title, systemImage: AppSection.downloads.symbol, value: AppSection.downloads) {
+                LibraryView()
+            }
+            Tab(AppSection.settings.title, systemImage: AppSection.settings.symbol, value: AppSection.settings) {
+                SettingsView()
+            }
+            Tab(AppSection.search.title, systemImage: AppSection.search.symbol, value: AppSection.search, role: .search) {
+                NavigationStack(path: $search.path) { SearchView(model: search) }
+            }
+        }
+        .tabBarMinimizeBehavior(.onScrollDown)
+        .tabViewBottomAccessory(isEnabled: player.current != nil) {
+            NowPlayingAccessory { showsPlayer = true }
+                .modifier(ZoomSource(id: Self.playerZoomID, namespace: playerZoom))
+        }
+    }
+
+    /// Before: the floating glass player docked above the tab bar.
+    private var classicTabs: some View {
+        TabView(selection: $section) {
+            NavigationStack(path: $homePath) { HomeView() }
+                .modifier(MiniPlayerInset(zoom: (Self.playerZoomID, playerZoom)) { showsPlayer = true })
+                .tabItem { Label(AppSection.home.title, systemImage: AppSection.home.symbol) }
+                .tag(AppSection.home)
+            NavigationStack(path: $search.path) { SearchView(model: search) }
+                .modifier(MiniPlayerInset(zoom: (Self.playerZoomID, playerZoom)) { showsPlayer = true })
+                .tabItem { Label(AppSection.search.title, systemImage: AppSection.search.symbol) }
+                .tag(AppSection.search)
+            LibraryView()
+                .modifier(MiniPlayerInset(zoom: (Self.playerZoomID, playerZoom)) { showsPlayer = true })
+                .tabItem { Label(AppSection.downloads.title, systemImage: AppSection.downloads.symbol) }
+                .tag(AppSection.downloads)
+            SettingsView()
+                .modifier(MiniPlayerInset(zoom: (Self.playerZoomID, playerZoom)) { showsPlayer = true })
+                .tabItem { Label(AppSection.settings.title, systemImage: AppSection.settings.symbol) }
+                .tag(AppSection.settings)
+        }
+    }
+}
+
+/// The view the full player zooms out of (iOS 18 and later).
+private struct ZoomSource: ViewModifier {
+    let id: String
+    let namespace: Namespace.ID
+
+    func body(content: Content) -> some View {
+        if #available(iOS 18.0, *) {
+            content.matchedTransitionSource(id: id, in: namespace)
+        } else {
+            content
+        }
+    }
+}
+
+/// Zooms the full player out of its source; a swipe down closes it, back
+/// into the mini player (iOS 18 and later; a slide from the bottom before).
+private struct ZoomTransition: ViewModifier {
+    let id: String
+    let namespace: Namespace.ID
+
+    func body(content: Content) -> some View {
+        if #available(iOS 18.0, *) {
+            content.navigationTransition(.zoom(sourceID: id, in: namespace))
+        } else {
+            content
+        }
+    }
 }
 #endif
 
@@ -109,19 +183,30 @@ private struct PhoneRoot: View {
 /// on iOS), with the web bar's margins.
 private struct MiniPlayerInset: ViewModifier {
     @Environment(PlayerController.self) private var player
+    #if os(iOS)
+    /// The full player's zoom source (iOS 18 and later).
+    var zoom: (id: String, namespace: Namespace.ID)?
+    #endif
     let onExpand: () -> Void
 
     func body(content: Content) -> some View {
         content.safeAreaInset(edge: .bottom, spacing: 0) {
             if player.current != nil {
+                #if os(macOS)
                 NowPlayingBar(onExpand: onExpand)
-                    #if os(macOS)
                     .padding(.horizontal, 20)
                     .padding(.bottom, 14)
-                    #else
-                    .padding(.horizontal, 12)
-                    .padding(.bottom, 6)
-                    #endif
+                #else
+                Group {
+                    if let zoom {
+                        NowPlayingBar(onExpand: onExpand).modifier(ZoomSource(id: zoom.id, namespace: zoom.namespace))
+                    } else {
+                        NowPlayingBar(onExpand: onExpand)
+                    }
+                }
+                .padding(.horizontal, 12)
+                .padding(.bottom, 6)
+                #endif
             }
         }
         .animation(.spring(response: 0.4, dampingFraction: 0.85), value: player.current == nil)

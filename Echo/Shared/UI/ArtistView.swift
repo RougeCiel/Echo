@@ -49,7 +49,7 @@ struct ArtistView: View {
         }
         .scrollIndicators(.hidden)
         .background { PageBackdrop(url: artist?.bannerURL ?? artist?.avatarURL) }
-        .navigationTitle(artist?.name ?? "")
+        .modifier(ScrollRevealedTitle(title: artist?.name ?? "", after: 400))
         #if !os(tvOS)
         .toolbar {
             if let url = DeepLink.artist(artistId).webURL {

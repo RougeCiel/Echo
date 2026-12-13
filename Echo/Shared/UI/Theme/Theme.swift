@@ -167,6 +167,20 @@ enum Format {
         return f
     }()
 
+    /// "0 octet", "2,1 Go": the system's own formatter says "Zéro ko" for 0.
+    static func bytes(_ count: Int64) -> String { bytes.string(fromByteCount: count) }
+
+    private static let binaryBytes: ByteCountFormatter = {
+        let f = ByteCountFormatter()
+        f.countStyle = .memory
+        f.allowsNonnumericFormatting = false
+        return f
+    }()
+
+    /// A size counted in powers of 1024, as the cache's choices are: "2 Go",
+    /// not "2,15 Go".
+    static func binaryBytes(_ count: Int64) -> String { binaryBytes.string(fromByteCount: count) }
+
     static func speed(_ bytesPerSecond: Int) -> String {
         bytes.string(fromByteCount: Int64(bytesPerSecond)) + "/s"
     }

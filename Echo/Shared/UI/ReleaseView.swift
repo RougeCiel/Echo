@@ -50,7 +50,7 @@ struct ReleaseView: View {
         }
         .scrollIndicators(.hidden)
         .background { PageBackdrop(url: shown?.artworkURL) }
-        .navigationTitle(shown?.title ?? "")
+        .modifier(ScrollRevealedTitle(title: shown?.title ?? "", after: 380))
         #if !os(tvOS)
         .toolbar {
             if let url = DeepLink.album(releaseId).webURL {

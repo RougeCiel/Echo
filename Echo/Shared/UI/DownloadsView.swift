@@ -58,7 +58,7 @@ struct DownloadsView: View {
                     }
                     #endif
                     if !downloads.library.releases.isEmpty {
-                        Text("\(downloads.library.releases.count) album\(downloads.library.releases.count > 1 ? "s" : "") · \(ByteCountFormatter.string(fromByteCount: downloads.library.totalBytes, countStyle: .file))")
+                        Text("\(downloads.library.releases.count) album\(downloads.library.releases.count > 1 ? "s" : "") · \(Format.bytes(downloads.library.totalBytes))")
                             .foregroundStyle(Mono.mutedForeground)
                     }
                 }
@@ -129,7 +129,7 @@ private struct OfflineRow: View {
                 .frame(width: 48 * Metrics.scale, height: 48 * Metrics.scale)
             VStack(alignment: .leading, spacing: 2) {
                 Text(offline.release.title).foregroundStyle(Mono.foreground).lineLimit(1)
-                Text("\(offline.release.artistLine) · \(Format.titles(offline.tracks.count)) · \(ByteCountFormatter.string(fromByteCount: offline.bytes, countStyle: .file))")
+                Text("\(offline.release.artistLine) · \(Format.titles(offline.tracks.count)) · \(Format.bytes(offline.bytes))")
                     .font(MonoFont.secondary)
                     .foregroundStyle(Mono.mutedForeground)
                     .lineLimit(1)

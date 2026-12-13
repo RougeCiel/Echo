@@ -17,14 +17,14 @@ struct SettingsView: View {
             Form {
                 Section {
                     LabeledContent("Utilisé") {
-                        Text("\(ByteCountFormatter.string(fromByteCount: cache.totalBytes, countStyle: .file)) · \(cache.torrentCount) torrent\(cache.torrentCount > 1 ? "s" : "")")
+                        Text("\(Format.bytes(cache.totalBytes)) · \(cache.torrentCount) torrent\(cache.torrentCount > 1 ? "s" : "")")
                             .monospacedDigit()
                             .foregroundStyle(Mono.mutedForeground)
                     }
                     .monoRow()
                     Picker("Taille maximale", selection: $cache.quota) {
                         ForEach(StreamCachePolicy.quotaChoices, id: \.self) { bytes in
-                            Text(ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)).tag(bytes)
+                            Text(Format.binaryBytes(bytes)).tag(bytes)
                         }
                     }
                     .monoRow()
@@ -74,6 +74,14 @@ struct SettingsView: View {
                     .monoRow()
                     Toggle("Lecture automatique", isOn: Bindable(player).autoplay)
                         .monoRow()
+                    NavigationLink {
+                        TasteView()
+                    } label: {
+                        LabeledContent("Vos goûts") {
+                            Text(tasteSummary).foregroundStyle(Mono.mutedForeground)
+                        }
+                    }
+                    .monoRow()
                     NavigationLink {
                         ScrobblingView()
                     } label: {
@@ -204,6 +212,12 @@ struct SettingsView: View {
                 Text("Le titre en cours de lecture est conservé.")
             }
         }
+    }
+
+    /// "Rap, Électro" (the favourite genres), or nothing yet.
+    private var tasteSummary: String {
+        let names = TasteStore.shared.profile.topGenres(2).compactMap { id in HomeModel.shared.genres.first { $0.id == id }?.name }
+        return names.isEmpty ? "À définir" : names.joined(separator: ", ")
     }
 
     @ViewBuilder

@@ -44,7 +44,7 @@ struct CatalogPlaylistView: View {
         }
         .scrollIndicators(.hidden)
         .background { PageBackdrop(url: playlist.pictureURL) }
-        .navigationTitle(playlist.title)
+        .modifier(ScrollRevealedTitle(title: playlist.title, after: 150))
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         #endif

@@ -329,3 +329,48 @@ extension View {
         modifier(LinkForeground(color: color))
     }
 }
+
+// MARK: - Switches
+
+#if !os(tvOS)
+/// Switches in the system green. The app's tint is white: a switch turned on
+/// was a white track under a white knob, and its state could barely be told
+/// at a glance.
+struct MonoSwitchToggleStyle: ToggleStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        Toggle(configuration)
+            .toggleStyle(.switch)
+            .tint(.green)
+    }
+}
+#endif
+
+// MARK: - Title revealed on scroll
+
+/// The page's name in the navigation bar only once its header, which shows
+/// it in large type, has scrolled away (Apple Music's album and artist pages).
+/// iOS 18 and later; the title stays in the bar before, and on Mac and TV.
+struct ScrollRevealedTitle: ViewModifier {
+    let title: String
+    /// How far the page scrolls before the title shows: the header's height.
+    var after: CGFloat = 280
+    @State private var revealed = false
+
+    func body(content: Content) -> some View {
+        #if os(iOS)
+        if #available(iOS 18.0, *) {
+            content
+                .onScrollGeometryChange(for: Bool.self) { geo in
+                    geo.contentOffset.y + geo.contentInsets.top > after
+                } action: { _, isPast in
+                    withAnimation(.easeInOut(duration: 0.2)) { revealed = isPast }
+                }
+                .navigationTitle(revealed ? title : "")
+        } else {
+            content.navigationTitle(title)
+        }
+        #else
+        content.navigationTitle(title)
+        #endif
+    }
+}
