@@ -74,9 +74,69 @@ L'accueil était caché dans l'onglet Rechercher (visible seulement sans requêt
 
 Nouveaux fichiers : `Echo/Shared/UI/Home/` (`HomeView`, `HeroCarousel`, `GenreChartSection`, `GenreView`, `HomeComponents`) et `Echo/Shared/UI/Components/ArtworkPalette.swift`.
 
+## Audit d'interface iPhone (Liquid Glass, iOS 26)
+
+Passé écran par écran dans le simulateur (iPhone 17 Pro, iOS 26.5).
+
+| Écran | Constat | État |
+|---|---|---|
+| Barre d'onglets | Barre standard à 4 onglets ; Rechercher était un onglet comme les autres ; la barre ne se réduisait jamais. | **Corrigé** (iOS 26.1+) : `Tab(role: .search)` (Rechercher à part, en bouton rond), `tabBarMinimizeBehavior(.onScrollDown)`. |
+| Mini-lecteur | Panneau verre maison posé au-dessus de la barre, plus large qu'elle, ombre lourde. | **Corrigé** : `tabViewBottomAccessory` (le système dessine le verre) ; titre et lecture/pause dans la barre réduite, artiste et suivant quand elle est ouverte. Ancien panneau gardé avant iOS 26.1. |
+| Lecteur plein écran | Monte du bas, **un glissement vers le bas ne le fermait pas**. | **Corrigé** : zoom depuis le mini-lecteur et fermeture par glissement (`matchedTransitionSource` + `.navigationTransition(.zoom)`, iOS 18+). |
+| Interrupteurs | Activé = piste blanche et bouton blanc (teinte globale blanche) : état illisible. | **Corrigé** : `MonoSwitchToggleStyle`, vert système. |
+| Album, artiste, playlist, genre | Titre en double : dans la barre de navigation et en grand dans l'en-tête. | **Corrigé** : `ScrollRevealedTitle`, le titre n'apparaît dans la barre qu'une fois l'en-tête passé (iOS 18+). |
+| Réglages, Téléchargements | « Zéro ko » ; « 2.15 Go » pour 2 Gio. | **Corrigé** : `Format.bytes` (« 0 octet ») et `Format.binaryBytes` (« 2 Go »). |
+| Bibliothèque, boutons de barre | Boutons ronds en verre, teintés par la page ; effet de bord de défilement sous la barre. | Conforme. |
+| Page artiste | Avatar rond sur fond uni, là où Apple Music met une photo pleine largeur (`backgroundExtensionEffect`). | À faire. |
+| Lecteur plein écran | Pas de sélecteur AirPlay ni de volume. | À faire (voir plus bas). |
+| Réglages | Onglet à part ; Apple Music les met derrière le bouton de compte. | Au choix : le bouton « Vos goûts » occupe déjà cette place sur l'accueil. |
+
+À savoir : la barre réduite le reste quand on revient en haut d'une page par « retour » ; un toucher sur l'icône la rouvre (comportement du système, identique dans Musique).
+
+## Accueil personnalisé (goûts)
+
+L'accueil n'est plus le même pour tous. `TasteEngine` (EchoKit, testé) calcule un profil sur l'appareil, sans compte ni serveur :
+
+- **Signaux** : écoutes (demi-vie 21 jours), titres aimés, albums enregistrés, artistes suivis, titres des playlists, choix explicites, et titres **passés** avant 30 s (négatif). Les artistes invités comptent pour 0,3.
+- **Genres** : déduits des albums (Deezer `genre_id`), appris en arrière-plan par petits lots et gardés dans `taste.json`.
+- **Accueil** :
+  - le genre préféré est le premier des pastilles et ouvert par défaut ;
+  - le carrousel commence par les nouveautés de vos artistes et le n°1 de votre genre ;
+  - « Vos mix » (radio de vos artistes, mix de vos genres, Découvertes, Titres aimés) ;
+  - « Nouveautés pour vous », « En boucle en ce moment », « Parce que vous écoutez X », « À redécouvrir » (aimés ou joués souvent, plus écoutés depuis 30 jours) ;
+  - les étagères d'albums et de playlists suivent le genre préféré.
+- **Page « Vos goûts »** (bouton en haut de l'accueil, ou Réglages) : répartition par genre, artistes en tête, choix des genres et artistes aimés (les artistes proposés sont ceux du classement du genre), liste « Ne plus recommander », réinitialisation. Une carte d'accueil invite à la remplir tant que l'historique est trop mince.
+- **« Ne plus recommander »** : appui long sur un mix ou un artiste proposé.
+
+Correction au passage : le classement d'artistes de Deezer (`chart/{genre}/artists`) est celui du pays quel que soit le genre (Jul et Ninho en Blues). Les artistes d'un genre viennent maintenant des titres et albums de son classement.
+
+## Fonctionnalités manquantes (par priorité)
+
+**Lecture et file**
+1. « Lire ensuite » / « Ajouter à la file » dans le menu des titres, et file réordonnable (glisser, supprimer).
+2. Sélecteur AirPlay (`AVRoutePickerView`) et volume dans le lecteur.
+3. Contrôle du Centre de contrôle et de l’écran verrouillé (iOS 18) pour lancer une radio ou vos mix.
+
+**Bibliothèque**
+4. Synchronisation iCloud de la bibliothèque (iPhone, Mac et Apple TV partagent mal ; sur Apple TV le stockage peut être vidé).
+5. Recherche et filtres dans la bibliothèque ; historique des recherches.
+6. Enregistrer une playlist du catalogue dans la bibliothèque.
+7. Partage des titres et des playlists (seuls albums et artistes ont un bouton).
+
+**Découverte**
+8. Récap d'écoute (« Replay » / « Wrapped ») : les données du profil de goûts le permettent déjà.
+9. Notifications de sortie pour les artistes suivis.
+10. Filtre de contenu explicite.
+
+**Système**
+11. Spotlight (`CSSearchableItem`) et Handoff (`NSUserActivity`) entre iPhone et Mac.
+12. Localisation : le texte est en français en dur (pas de String Catalog) ; Dynamic Type partiel (tailles fixes sur tvOS).
+
+Déjà présents (pour mémoire) : paroles synchronisées, minuteur, fondu enchaîné, AutoMix, égaliseur et AutoEQ, scrobbling, téléchargements et export, CarPlay, widget, App Intents, Top Shelf, radio et lecture automatique, import de la version web, dossiers et épingles.
+
 ## Vérifications faites
 
-- Build Debug réussi pour `EchoiOS`, `EchoMac` et `EchotvOS` (Xcode 27.2), sans nouvel avertissement.
-- `EchoMac` › Test : 195 tests, 0 échec (dont le nouveau test de la bibliothèque).
-- App iOS lancée dans le simulateur : accueil, carrousel (défilement auto et teinte), changement de genre, grille Parcourir et page Genre contrôlés à l'écran.
-- **Non vérifié à l'écran** : le rendu Mac et Apple TV (builds seulement) ; la lecture elle-même (aucun torrent lancé pendant l'audit).
+- Build Debug réussi pour `EchoiOS`, `EchoMac` et `EchotvOS` (Xcode 27.2).
+- `EchoMac` › Test : 210 tests, 0 échec (dont 13 pour le moteur de goûts et 2 pour les genres Deezer).
+- App iOS lancée dans le simulateur : accueil personnalisé, « Vos mix », page « Vos goûts » (choix d'un genre et d'un artiste, effet immédiat sur le profil), barre d'onglets iOS 26 (réduction au défilement, Rechercher à part), mini-lecteur dans la barre, ouverture en zoom et fermeture par glissement, interrupteurs, titres révélés au défilement, tailles en octets.
+- **Non vérifié à l'écran** : le rendu Mac et Apple TV (builds seulement) ; l'ancien chemin (avant iOS 26.1) du mini-lecteur ; un vrai torrent (seule une source directe hearthis.at a été lue).
