@@ -1,0 +1,337 @@
+import AVKit
+import EchoKit
+import MediaPlayer
+import SwiftUI
+
+// MARK: - AirPlay and volume (iPhone, iPad)
+
+#if os(iOS)
+/// The system's AirPlay button: lists the speakers, TVs and headphones to
+/// play on (AirPlay 2 works with the long-form audio session).
+struct AirPlayButton: UIViewRepresentable {
+    var diameter: CGFloat = 44
+
+    func makeUIView(context: Context) -> AVRoutePickerView {
+        let view = AVRoutePickerView()
+        view.prioritizesVideoDevices = false
+        view.backgroundColor = .clear
+        view.tintColor = UIColor(white: 1, alpha: 0.6)
+        view.activeTintColor = .white
+        view.accessibilityLabel = "AirPlay"
+        return view
+    }
+
+    func updateUIView(_ view: AVRoutePickerView, context: Context) {}
+
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: AVRoutePickerView, context: Context) -> CGSize? {
+        CGSize(width: diameter, height: diameter)
+    }
+}
+
+/// The system volume (the hardware buttons move it, and it is the volume
+/// of whatever route plays, AirPlay included). Read from the audio session;
+/// set through the system's volume slider, hidden in `VolumeRow`: the one
+/// way an app may change it. With that slider on screen, the system's
+/// volume overlay stays away while the player shows.
+@MainActor
+@Observable
+final class SystemVolume {
+    private(set) var level: Float = AVAudioSession.sharedInstance().outputVolume
+    /// The hidden `MPVolumeView`'s slider.
+    @ObservationIgnored weak var slider: UISlider?
+    /// While dragging, the session's value lags behind the finger.
+    @ObservationIgnored var isDragging = false
+    @ObservationIgnored private var observation: NSKeyValueObservation?
+
+    init() {
+        observation = AVAudioSession.sharedInstance().observe(\.outputVolume, options: [.new]) { [weak self] session, _ in
+            let value = session.outputVolume
+            Task { @MainActor in
+                guard let self, !self.isDragging else { return }
+                self.level = value
+            }
+        }
+    }
+
+    func set(_ value: Float) {
+        let value = min(max(value, 0), 1)
+        level = value
+        slider?.value = value
+    }
+}
+
+/// The system's volume view, invisible: it gives `SystemVolume` its slider.
+private struct HiddenVolumeView: UIViewRepresentable {
+    let volume: SystemVolume
+
+    func makeUIView(context: Context) -> MPVolumeView {
+        let view = MPVolumeView(frame: CGRect(x: 0, y: 0, width: 40, height: 20))
+        view.alpha = 0.0001
+        view.isUserInteractionEnabled = false
+        view.accessibilityElementsHidden = true
+        DispatchQueue.main.async {
+            volume.slider = view.subviews.lazy.compactMap { $0 as? UISlider }.first
+        }
+        return view
+    }
+
+    func updateUIView(_ view: MPVolumeView, context: Context) {
+        if volume.slider == nil {
+            volume.slider = view.subviews.lazy.compactMap { $0 as? UISlider }.first
+        }
+    }
+}
+
+/// Speaker, the volume line, louder speaker. Like the progress bar: thin,
+/// thicker under the finger; the drag moves the level from where it is, so
+/// touching the line never jumps to full volume.
+struct VolumeRow: View {
+    @State private var volume = SystemVolume()
+    @State private var dragStart: Float?
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "speaker.fill")
+                .accessibilityHidden(true)
+            bar
+            Image(systemName: "speaker.wave.3.fill")
+                .accessibilityHidden(true)
+        }
+        .font(.system(size: 12, weight: .semibold))
+        .foregroundStyle(Color.white.opacity(dragStart != nil ? 0.85 : 0.55))
+        .background { HiddenVolumeView(volume: volume).frame(width: 1, height: 1) }
+    }
+
+    private var bar: some View {
+        let active = dragStart != nil
+        let height: CGFloat = active ? 8 : 5
+        return GeometryReader { geo in
+            ZStack(alignment: .leading) {
+                Capsule().fill(Color.white.opacity(0.2))
+                Capsule().fill(Color.white.opacity(active ? 1 : 0.8))
+                    .frame(width: max(height, geo.size.width * CGFloat(volume.level)))
+            }
+            .frame(height: height)
+            .frame(maxHeight: .infinity)
+            .contentShape(Rectangle())
+            .gesture(DragGesture(minimumDistance: 0)
+                .onChanged { g in
+                    if dragStart == nil {
+                        dragStart = volume.level
+                        volume.isDragging = true
+                    }
+                    let delta = Float(g.translation.width / max(geo.size.width, 1))
+                    volume.set((dragStart ?? volume.level) + delta)
+                }
+                .onEnded { _ in
+                    dragStart = nil
+                    volume.isDragging = false
+                })
+        }
+        .frame(height: 30)
+        .animation(.spring(response: 0.3, dampingFraction: 0.8), value: active)
+        .accessibilityElement()
+        .accessibilityLabel("Volume")
+        .accessibilityValue("\(Int((volume.level * 100).rounded())) %")
+        .accessibilityAdjustableAction { direction in
+            switch direction {
+            case .increment: volume.set(volume.level + 0.0625)
+            case .decrement: volume.set(volume.level - 0.0625)
+            default: break
+            }
+        }
+    }
+}
+#endif
+
+// MARK: - Tool buttons
+
+/// One of the player's bottom buttons (lyrics, queue): plain until it is on,
+/// then on a soft disc, as in Music.
+struct PlayerToolButton: View {
+    let symbol: String
+    let label: String
+    var active = false
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 18 * Metrics.scale, weight: .semibold))
+                .foregroundStyle(active ? Mono.primaryForeground : Color.white.opacity(0.6))
+                .frame(width: 40 * Metrics.scale, height: 40 * Metrics.scale)
+                .background { Circle().fill(Color.white.opacity(active ? 0.9 : 0)) }
+                .contentShape(Circle())
+                .animation(.easeOut(duration: 0.15), value: active)
+        }
+        #if os(tvOS)
+        .buttonStyle(MonoIconButtonStyle(diameter: 52 * Metrics.scale))
+        #else
+        .buttonStyle(.plain)
+        #endif
+        .accessibilityLabel(label)
+        .accessibilityAddTraits(active ? .isSelected : [])
+    }
+}
+
+// MARK: - Queue
+
+/// A track to come, at `index` in the player's queue.
+struct QueueEntry: Identifiable {
+    let index: Int
+    let track: Track
+    /// Appended by autoplay, not queued by the listener.
+    let isAutoplay: Bool
+    /// The track's id and how many times it came before: stable when other
+    /// tracks move.
+    let id: String
+}
+
+extension PlayerController {
+    /// The tracks after the current one, in the order they will play.
+    var upcomingEntries: [QueueEntry] {
+        guard let i = index, i + 1 < queue.count else { return [] }
+        var seen: [String: Int] = [:]
+        return ((i + 1)..<queue.count).map { j in
+            let track = queue[j]
+            let n = seen[track.id, default: 0]
+            seen[track.id] = n + 1
+            return QueueEntry(index: j, track: track, isAutoplay: autoplayIds.contains(track.id), id: "\(track.id)#\(n)")
+        }
+    }
+}
+
+/// What plays next: the tracks queued, then those autoplay found. Drag to
+/// reorder (touch and hold), swipe to remove, touch to play.
+struct QueuePanel: View {
+    @Environment(PlayerController.self) private var player
+
+    var body: some View {
+        let entries = player.upcomingEntries
+        let mine = player.radioName == nil ? entries.filter { !$0.isAutoplay } : entries
+        let auto = player.radioName == nil ? entries.filter(\.isAutoplay) : []
+        VStack(alignment: .leading, spacing: 8 * Metrics.scale) {
+            header(empty: entries.isEmpty)
+            if entries.isEmpty {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Rien à suivre.").foregroundStyle(Mono.foreground)
+                    Text(player.autoplay
+                         ? "La lecture automatique enchaînera des titres proches à la fin de celui-ci."
+                         : "Touche longuement un titre, puis Lire ensuite ou Ajouter à la file.")
+                        .foregroundStyle(Mono.mutedForeground)
+                }
+                .font(MonoFont.secondary)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                .padding(.top, 8)
+            } else {
+                list(mine: mine, auto: auto)
+            }
+        }
+    }
+
+    private func header(empty: Bool) -> some View {
+        HStack(spacing: 8) {
+            Text(player.radioName.map { "Radio · \($0)" } ?? "À suivre")
+                .font(MonoFont.body.weight(.bold))
+                .foregroundStyle(Mono.foreground)
+                .lineLimit(1)
+            Spacer(minLength: 8)
+            if player.radioName == nil {
+                Button { player.autoplay.toggle() } label: {
+                    Image(systemName: "infinity")
+                        .font(.system(size: 14 * Metrics.scale, weight: .bold))
+                        .foregroundStyle(player.autoplay ? Mono.primaryForeground : Color.white.opacity(0.7))
+                        .frame(width: 34 * Metrics.scale, height: 28 * Metrics.scale)
+                        .background { Capsule().fill(Color.white.opacity(player.autoplay ? 0.9 : 0.12)) }
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Lecture automatique")
+                .accessibilityValue(player.autoplay ? "Activée" : "Désactivée")
+            }
+            if !empty {
+                Button("Effacer") { withAnimation { player.clearUpcoming() } }
+                    .font(MonoFont.secondary.weight(.semibold))
+                    .foregroundStyle(Mono.mutedForeground)
+                    #if os(tvOS)
+                    .monoSecondaryButtonStyle()
+                    #else
+                    .buttonStyle(.plain)
+                    #endif
+                    .accessibilityLabel("Effacer la file")
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func list(mine: [QueueEntry], auto: [QueueEntry]) -> some View {
+        #if os(tvOS)
+        ScrollView {
+            LazyVStack(spacing: 2 * Metrics.scale) {
+                ForEach(mine + auto) { row($0) }
+            }
+            .padding(.vertical, 6 * Metrics.scale)
+        }
+        .scrollClipDisabled()
+        #else
+        List {
+            if !mine.isEmpty {
+                Section {
+                    ForEach(mine) { row($0) }
+                        .onMove { move($0, $1, in: mine) }
+                        .onDelete { remove($0, in: mine) }
+                }
+            }
+            if !auto.isEmpty {
+                Section {
+                    ForEach(auto) { row($0) }
+                        .onMove { move($0, $1, in: auto) }
+                        .onDelete { remove($0, in: auto) }
+                } header: {
+                    Text("Lecture automatique")
+                        .font(MonoFont.eyebrow)
+                        .textCase(.uppercase)
+                        .foregroundStyle(Mono.mutedForeground)
+                }
+            }
+        }
+        .listStyle(.plain)
+        .scrollContentBackground(.hidden)
+        .scrollIndicators(.hidden)
+        .environment(\.defaultMinListRowHeight, 1)
+        #endif
+    }
+
+    private func row(_ entry: QueueEntry) -> some View {
+        Button { player.playAt(entry.index) } label: {
+            HStack(spacing: 0) {
+                TrackRow(track: entry.track, removal: TrackRemoval(title: "Retirer de la file") {
+                    withAnimation { player.removeFromQueue(at: [entry.index]) }
+                })
+                #if !os(tvOS)
+                Image(systemName: "line.3.horizontal")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(Color.white.opacity(0.35))
+                    .padding(.leading, 2)
+                    .accessibilityHidden(true)
+                #endif
+            }
+        }
+        .buttonStyle(MonoRowButtonStyle())
+        #if !os(tvOS)
+        .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0))
+        .listRowBackground(Color.clear)
+        .listRowSeparator(.hidden)
+        #endif
+    }
+
+    /// List offsets within a section, to offsets in the queue.
+    private func move(_ source: IndexSet, _ destination: Int, in entries: [QueueEntry]) {
+        let from = IndexSet(source.map { entries[$0].index })
+        let to = destination < entries.count ? entries[destination].index : (entries.last?.index ?? 0) + 1
+        player.moveInQueue(from: from, to: to)
+    }
+
+    private func remove(_ offsets: IndexSet, in entries: [QueueEntry]) {
+        player.removeFromQueue(at: IndexSet(offsets.map { entries[$0].index }))
+    }
+}
