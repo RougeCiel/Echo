@@ -299,12 +299,27 @@ struct NowPlayingView: View {
     @AppStorage("player.panel") private var panel: Panel = .cover
     /// « Enregistrer la file comme playlist ».
     @State private var naming: PlaylistNaming?
+    #if os(iOS)
+    /// Compact on an iPhone on its side.
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
+    #endif
+
+    /// An iPhone on its side: too short for the column, wide enough for two.
+    private var isLandscapePhone: Bool {
+        #if os(iOS)
+        verticalSizeClass == .compact
+        #else
+        false
+        #endif
+    }
 
     var body: some View {
         ZStack {
             if let track = player.current {
                 GeometryReader { geo in
-                    if geo.size.width > 760 {
+                    if isLandscapePhone {
+                        landscape(track, size: geo.size)
+                    } else if geo.size.width > 760 {
                         wide(track, size: geo.size)
                     } else {
                         narrow(track)
@@ -365,6 +380,71 @@ struct NowPlayingView: View {
         }
         .padding(.horizontal, 24)
         .padding(.bottom, 6)
+    }
+
+    /// iPhone on its side: the cover (or the lyrics, or the queue, in its
+    /// place) on the left at the screen's height, the titles and the controls
+    /// on the right.
+    private func landscape(_ track: Track, size: CGSize) -> some View {
+        let padding = EdgeInsets(top: 8, leading: 24, bottom: 8, trailing: 24)
+        let spacing: CGFloat = 32
+        // The controls keep the width the transport row needs (shuffle,
+        // previous, play, next, repeat): the cover takes what is left, up to
+        // the height.
+        let controlsWidth: CGFloat = 320
+        let side = max(0, min(size.height - padding.top - padding.bottom,
+                              size.width - padding.leading - padding.trailing - spacing - controlsWidth,
+                              size.width * 0.5))
+        return HStack(spacing: spacing) {
+            Group {
+                switch panel {
+                case .cover:
+                    cover(track)
+                        .frame(width: side, height: side)
+                        .expansionDismissDrag()
+                case .lyrics:
+                    LyricsPanel(track: track)
+                        .padding(.horizontal, 20)
+                        .frame(width: side, height: side)
+                        .glassPanel(cornerRadius: 18)
+                case .queue:
+                    QueuePanel()
+                        .frame(width: side, height: side)
+                }
+            }
+            .transition(.opacity)
+            .accessibilityElement(children: .contain)
+            VStack(spacing: 0) {
+                topBar
+                Spacer(minLength: 0)
+                Group {
+                    if panel == .cover {
+                        titleRow(track)
+                    } else {
+                        // The cover's way back, and where it flies to.
+                        compactHeader(track)
+                    }
+                }
+                progress.padding(.top, 14)
+                transport.padding(.top, 6)
+                #if os(iOS)
+                VolumeRow().padding(.top, 8)
+                #endif
+                bottomBar.padding(.top, 6)
+                Spacer(minLength: 0)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            // Its rows have fixed heights and its text one line each: the
+            // text is kept to what the screen's height holds, or the bottom
+            // row (lyrics, AirPlay, queue) would leave the screen.
+            .dynamicTypeSize(...(size.height < 340 ? DynamicTypeSize.large
+                                 : size.height < 380 ? .accessibility1 : .accessibility2))
+            // VoiceOver: close, the titles and the controls first, as in
+            // portrait, then the lyrics or the queue on the left.
+            .accessibilityElement(children: .contain)
+            .accessibilitySortPriority(1)
+        }
+        .padding(padding)
     }
 
     /// iPad, Mac, Apple TV: the cover and its controls, the lyrics or the
