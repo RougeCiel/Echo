@@ -86,6 +86,7 @@ targets:
     sources:
       - Echo/Widgets
       - Echo/Shared/Intents/PlaybackIntents.swift
+      - Echo/Shared/Intents/ControlIntents.swift
     dependencies:
       - target: EchoKit_iOS
         embed: false

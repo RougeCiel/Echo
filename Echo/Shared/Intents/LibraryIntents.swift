@@ -96,6 +96,9 @@ struct EchoShortcuts: AppShortcutsProvider {
         AppShortcut(intent: PlayPlaylistIntent(),
                     phrases: ["Lis \(\.$playlist) dans \(.applicationName)", "Mets la playlist \(\.$playlist) sur \(.applicationName)"],
                     shortTitle: "Lire une playlist", systemImageName: "music.note.list")
+        AppShortcut(intent: PlayMixIntent(),
+                    phrases: ["Lance un mix dans \(.applicationName)", "Lance \(\.$mix) dans \(.applicationName)"],
+                    shortTitle: "Lancer un mix", systemImageName: "sparkles")
         AppShortcut(intent: PlayDownloadsIntent(),
                     phrases: ["Lis mes téléchargements dans \(.applicationName)"],
                     shortTitle: "Téléchargements", systemImageName: "arrow.down.circle")

@@ -16,6 +16,9 @@ struct EchoApp: App {
         DownloadManager.shared.resume()
         ScrobbleCenter.shared.flush()
         StatsStore.shared.seedIfNeeded()
+        #if os(iOS)
+        WidgetBridge.refreshControls()
+        #endif
         _player = State(initialValue: PlayerController.shared)
     }
 

@@ -134,5 +134,11 @@ struct NowPlayingWidget: Widget {
 
 @main
 struct EchoWidgets: WidgetBundle {
-    var body: some Widget { NowPlayingWidget() }
+    var body: some Widget {
+        NowPlayingWidget()
+        if #available(iOS 18.0, *) {
+            PlayMixControl()
+            PlayPauseControl()
+        }
+    }
 }
