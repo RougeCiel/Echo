@@ -7,6 +7,7 @@ public enum DeepLink: Hashable, Sendable {
     case album(String)
     case artist(String)
     case track(String)
+    case playlist(String)
     case search(String)
 
     public static let schemes: Set<String> = ["echo", "monochrome"]
@@ -22,7 +23,7 @@ public enum DeepLink: Hashable, Sendable {
                   let host = url.host?.lowercased(), host == "deezer.com" || host.hasSuffix(".deezer.com") {
             parts = url.pathComponents.filter { $0 != "/" }
             // A language prefix: /fr/album/1, /en/artist/2.
-            if let first = parts.first, first.count == 2, !["album", "artist", "track"].contains(first) { parts.removeFirst() }
+            if let first = parts.first, first.count == 2, !["album", "artist", "track", "playlist"].contains(first) { parts.removeFirst() }
         } else {
             return nil
         }
@@ -38,6 +39,7 @@ public enum DeepLink: Hashable, Sendable {
         case "album": self = .album(String(id))
         case "artist": self = .artist(String(id))
         case "track": self = .track(String(id))
+        case "playlist": self = .playlist(String(id))
         default: return nil
         }
     }
@@ -55,6 +57,7 @@ public enum DeepLink: Hashable, Sendable {
         case .album(let id): return URL(string: "echo://album/\(id)")!
         case .artist(let id): return URL(string: "echo://artist/\(id)")!
         case .track(let id): return URL(string: "echo://track/\(id)")!
+        case .playlist(let id): return URL(string: "echo://playlist/\(id)")!
         case .search(let q):
             var c = URLComponents(string: "echo://search")!
             c.queryItems = [URLQueryItem(name: "q", value: q)]
@@ -68,6 +71,7 @@ public enum DeepLink: Hashable, Sendable {
         case .album(let id): return URL(string: "https://www.deezer.com/album/\(id)")
         case .artist(let id): return URL(string: "https://www.deezer.com/artist/\(id)")
         case .track(let id): return URL(string: "https://www.deezer.com/track/\(id)")
+        case .playlist(let id): return URL(string: "https://www.deezer.com/playlist/\(id)")
         case .search: return nil
         }
     }

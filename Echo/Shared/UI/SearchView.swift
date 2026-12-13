@@ -1,8 +1,8 @@
 import EchoKit
 import SwiftUI
 
-/// Home and search: the web's search page (title, Tracks / Albums / Artists
-/// tabs, track list and card grids). With no query, the home page.
+/// Search: the web's search page (title, Tracks / Albums / Artists tabs,
+/// track list and card grids). With no query, every genre to browse.
 struct SearchView: View {
     typealias Filter = SearchModel.Filter
     @Environment(PlayerController.self) private var player
@@ -38,7 +38,8 @@ struct SearchView: View {
                     // Debounce or request in flight.
                     ProgressView().controlSize(.large).frame(maxWidth: .infinity).padding(.top, 120)
                 } else {
-                    HomeView()
+                    recentSearches
+                    BrowseView()
                 }
             }
             .padding(.vertical, 16 * Metrics.scale)
@@ -47,6 +48,19 @@ struct SearchView: View {
         .background(Mono.background.ignoresSafeArea())
         .navigationTitle("Rechercher")
         .searchable(text: $model.query, prompt: "Artistes, albums, titres")
+        .onSubmit(of: .search) { if hasResults || isSearching { model.remember(query) } }
+        // Opened or played from the results: the search led somewhere.
+        .onChange(of: model.path.count) { old, new in
+            if new > old, let q = model.searchedQuery, q == query, hasResults { model.remember(q) }
+        }
+        .onChange(of: player.current?.id) { _, id in
+            guard let id, let q = model.searchedQuery, q == query else { return }
+            if results.tracks.contains(where: { $0.id == id })
+                || model.sets.contains(where: { $0.track.id == id })
+                || model.audiomack.contains(where: { $0.track.id == id }) {
+                model.remember(q)
+            }
+        }
         .task(id: query) { await search() }
         .navigationDestination(for: Release.self) { ReleaseView(releaseId: $0.id, preview: $0) }
         .navigationDestination(for: ArtistLink.self) { ArtistView(artistId: $0.id) }
@@ -56,6 +70,59 @@ struct SearchView: View {
             Button("OK", role: .cancel) {}
         } message: {
             Text(model.linkError ?? "")
+        }
+    }
+
+    // MARK: Recent searches
+
+    @ViewBuilder
+    private var recentSearches: some View {
+        let queries = Array(model.recent.queries.prefix(8))
+        if !queries.isEmpty {
+            VStack(alignment: .leading, spacing: 4 * Metrics.scale) {
+                SectionHeader(title: "Recherches récentes") {
+                    Button("Effacer") { withAnimation { model.clearRecent() } }
+                        .font(MonoFont.secondary.weight(.semibold))
+                        .foregroundStyle(Mono.mutedForeground)
+                        #if os(tvOS)
+                        .monoSecondaryButtonStyle()
+                        #else
+                        .buttonStyle(.plain)
+                        #endif
+                        .accessibilityLabel("Effacer les recherches récentes")
+                }
+                .padding(.horizontal, 12 * Metrics.scale)
+                ForEach(queries, id: \.self) { q in
+                    HStack(spacing: 4) {
+                        Button { model.query = q } label: {
+                            HStack(spacing: 12 * Metrics.scale) {
+                                Image(systemName: "clock.arrow.circlepath")
+                                    .foregroundStyle(Mono.mutedForeground)
+                                    .accessibilityHidden(true)
+                                Text(q).foregroundStyle(Mono.foreground).lineLimit(1)
+                                Spacer(minLength: 0)
+                            }
+                            .padding(.horizontal, 12 * Metrics.scale)
+                            .padding(.vertical, 10 * Metrics.scale)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(MonoRowButtonStyle())
+                        .accessibilityHint("Relance cette recherche")
+                        #if !os(tvOS)
+                        Button { withAnimation { model.forget(q) } } label: {
+                            Image(systemName: "xmark")
+                                .font(.system(size: 12, weight: .bold))
+                                .foregroundStyle(Mono.mutedForeground)
+                                .frame(width: 36, height: 36)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Retirer « \(q) »")
+                        #endif
+                    }
+                }
+            }
+            .padding(.horizontal, Metrics.pagePadding - 12 * Metrics.scale)
         }
     }
 
@@ -165,7 +232,7 @@ struct SearchView: View {
 
     /// .card-grid: auto-fill columns of fixed-width cards.
     private func grid<Content: View>(minimum: CGFloat, @ViewBuilder content: () -> Content) -> some View {
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: minimum + 24 * Metrics.scale), spacing: 16 * Metrics.scale, alignment: .top)],
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: minimum), spacing: 16 * Metrics.scale, alignment: .top)],
                   alignment: .leading, spacing: 20 * Metrics.scale, content: content)
             .padding(.horizontal, Metrics.pagePadding)
     }
@@ -174,6 +241,8 @@ struct SearchView: View {
         let q = query
         guard q.trimmingCharacters(in: .whitespaces).count >= 2 else {
             model.results = .empty
+            model.sets = []
+            model.audiomack = []
             model.error = nil
             model.searchedQuery = nil
             return
@@ -247,6 +316,36 @@ final class SearchModel {
     /// Lists whose next page is loading, or failed to.
     private var loadingMore: Set<SearchKind> = []
     var moreFailed: Set<SearchKind> = []
+    /// The latest searches the listener acted on, kept on the device.
+    private(set) var recent: SearchHistory = SearchModel.loadRecent()
+
+    private static let recentKey = "search.recent"
+
+    private static func loadRecent() -> SearchHistory {
+        guard let data = UserDefaults.standard.data(forKey: recentKey),
+              let history = try? JSONDecoder().decode(SearchHistory.self, from: data) else { return SearchHistory() }
+        return history
+    }
+
+    private func saveRecent() {
+        UserDefaults.standard.set(try? JSONEncoder().encode(recent), forKey: Self.recentKey)
+    }
+
+    /// Keeps the query searched, once something came of it.
+    func remember(_ query: String) {
+        recent.record(query)
+        saveRecent()
+    }
+
+    func forget(_ query: String) {
+        recent.remove(query)
+        saveRecent()
+    }
+
+    func clearRecent() {
+        recent.clear()
+        saveRecent()
+    }
 
     /// Appends the next page of one list of results.
     func loadMore(_ kind: SearchKind) async {
@@ -279,6 +378,10 @@ final class SearchModel {
                 let release = try await Catalog.shared.release(id: id)
                 path = NavigationPath()
                 path.append(release)
+            case .playlist(let id):
+                let playlist = try await Catalog.shared.playlist(id: id)
+                path = NavigationPath()
+                path.append(playlist)
             case .track(let id):
                 guard let track = try await Catalog.shared.track(id: id) else { throw CatalogError.decoding("track") }
                 player.play([track])

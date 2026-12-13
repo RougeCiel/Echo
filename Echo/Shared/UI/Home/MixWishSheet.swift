@@ -1,0 +1,588 @@
+import EchoKit
+import SwiftUI
+
+/// « J'ai envie de… »: what the listener asks for (kept between launches in
+/// UserDefaults "mix.wish"), the mix being made, and whether the sheet is up.
+/// One for the app: the sheet hangs from the root, so Home and the Library
+/// open the same one, and the root's playlist picker steps aside for it.
+@MainActor
+@Observable
+final class MixWish {
+    static let shared = MixWish()
+
+    /// Why no mix came.
+    enum Failure: Equatable {
+        case network, nothing
+
+        var message: String {
+            switch self {
+            case .network: return "Impossible de créer ce mix pour l'instant. Vérifiez la connexion et réessayez."
+            case .nothing: return "Rien ne correspond à ces critères. Essayez une autre ambiance ou un autre style."
+            }
+        }
+
+        var symbol: String { self == .network ? "wifi.exclamationmark" : "questionmark.circle" }
+    }
+
+    /// The colour of « J'ai envie de… »: its tile and its mixes' cover.
+    static let color = Color(red: 0.45, green: 0.28, blue: 0.86)
+
+    private(set) var isPresented = false
+    var request: MixRequest {
+        didSet { if request != oldValue { save() } }
+    }
+    /// The result page is pushed in the sheet.
+    var showsResult = false
+    /// « Créer le mix » is at work.
+    private(set) var creating = false
+    private(set) var failure: Failure?
+    /// « Régénérer » is at work (the result stays on show meanwhile).
+    private(set) var regenerating = false
+    private(set) var regenerateFailure: Failure?
+    /// When the result saved as a playlist was made: its button says « Enregistrée ».
+    private(set) var savedStamp: Date?
+
+    @ObservationIgnored private var task: Task<Void, Never>?
+    private static let defaultsKey = "mix.wish"
+
+    init() {
+        // A request from another build decodes leniently; anything else is the default.
+        request = UserDefaults.standard.data(forKey: Self.defaultsKey)
+            .flatMap { try? JSONDecoder().decode(MixRequest.self, from: $0) } ?? MixRequest()
+    }
+
+    private func save() {
+        guard let data = try? JSONEncoder().encode(request) else { return }
+        UserDefaults.standard.set(data, forKey: Self.defaultsKey)
+    }
+
+    // MARK: Sheet
+
+    /// Opens on the choices (the last result is one tap away, from today).
+    func open() {
+        showsResult = false
+        failure = nil
+        regenerateFailure = nil
+        isPresented = true
+    }
+
+    /// The sheet went away (« Annuler », a swipe, « Lire »): what it was
+    /// making is dropped.
+    func close() {
+        cancel()
+        isPresented = false
+    }
+
+    func reset() { request = MixRequest() }
+
+    // MARK: Making
+
+    /// « Créer le mix »: a new one replaces any being made; the result is
+    /// pushed when it comes.
+    func create() { run(request, reroll: 0, avoid: [], again: false) }
+
+    /// « Régénérer »: another draw of the same request, away from the tracks
+    /// just heard of.
+    func regenerate() {
+        guard let mix = MixStore.shared.lastWish, let request = mix.request else { return }
+        run(request, reroll: mix.reroll + 1, avoid: MixStore.songKeys(of: mix), again: true)
+    }
+
+    private func cancel() {
+        task?.cancel()
+        task = nil
+        creating = false
+        regenerating = false
+    }
+
+    private func run(_ request: MixRequest, reroll: Int, avoid: Set<String>, again: Bool) {
+        cancel()
+        failure = nil
+        regenerateFailure = nil
+        if again { regenerating = true } else { creating = true }
+        task = Task { [weak self] in
+            let result = await MixStore.shared.make(request, reroll: reroll, avoid: avoid)
+            // Cancelled: a newer request (or the sheet closing) owns the state.
+            guard let self, !Task.isCancelled else { return }
+            task = nil
+            creating = false
+            regenerating = false
+            switch result {
+            case .success:
+                if !again { showsResult = true }
+            case .failure(let error):
+                let failure: Failure? = switch error {
+                case .network: .network
+                case .nothing: .nothing
+                case .cancelled: nil
+                }
+                if again { regenerateFailure = failure } else { self.failure = failure }
+            }
+        }
+    }
+
+    // MARK: Result
+
+    /// Plays the result and closes the sheet: listening is what it was for.
+    func play(_ mix: GeneratedMix, shuffled: Bool = false) {
+        MixStore.shared.play(mix, shuffled: shuffled)
+        close()
+    }
+
+    func markSaved(_ mix: GeneratedMix?) { savedStamp = mix?.generatedAt }
+    func isSaved(_ mix: GeneratedMix) -> Bool { savedStamp == mix.generatedAt }
+}
+
+extension View {
+    /// Presents « J'ai envie de… » when `MixWish` asks for it; once, at the root.
+    func mixWishSheet() -> some View { modifier(MixWishPresenter()) }
+}
+
+/// Full screen on Apple TV, a sheet elsewhere.
+private struct MixWishPresenter: ViewModifier {
+    @State private var wish = MixWish.shared
+
+    func body(content: Content) -> some View {
+        let shown = Binding(get: { wish.isPresented }, set: { if !$0 { wish.close() } })
+        #if os(tvOS)
+        content.fullScreenCover(isPresented: shown) { MixWishSheet() }
+        #else
+        content.sheet(isPresented: shown) { MixWishSheet() }
+        #endif
+    }
+}
+
+extension MixRequest.Mood {
+    var symbol: String {
+        switch self {
+        case .energy: return "bolt.fill"
+        case .goodMood: return "sun.max.fill"
+        case .party: return "party.popper"
+        case .chill: return "leaf.fill"
+        case .focus: return "brain.head.profile"
+        case .melancholy: return "cloud.rain.fill"
+        }
+    }
+}
+
+extension MixRequest.Familiarity {
+    var label: String {
+        switch self {
+        case .known: return "Valeurs sûres"
+        case .mixed: return "Équilibré"
+        case .discover: return "Découvertes"
+        }
+    }
+
+    var caption: String {
+        switch self {
+        case .known: return "Surtout des titres que vous connaissez."
+        case .mixed: return "Moitié connus, moitié nouveaux."
+        case .discover: return "Surtout des titres que vous n'avez jamais écoutés."
+        }
+    }
+}
+
+// MARK: - Sheet
+
+/// The choices of « J'ai envie de… », read back as a sentence at the top:
+/// an ambiance, up to 3 styles, how much to discover, how long; more options
+/// (around an artist, no explicit tracks) folded away. The mix made is pushed
+/// as a `MixView`.
+struct MixWishSheet: View {
+    @State private var wish = MixWish.shared
+    @State private var store = MixStore.shared
+    @State private var home = HomeModel.shared
+    @State private var taste = TasteStore.shared
+    @State private var library = LibraryStore.shared
+    @State private var showsAllStyles = false
+    @State private var showsOptions = false
+    @State private var genresTried = false
+    /// Pictures of the artists to build around, by id.
+    @State private var pictures: [String: URL] = [:]
+
+    private static let durations = [30, 60, 120]
+    private static let shortStyleList = 8
+    private static let maxStyles = 3
+
+    var body: some View {
+        NavigationStack {
+            form
+                .navigationTitle("J'ai envie de…")
+                #if os(iOS)
+                .navigationBarTitleDisplayMode(.inline)
+                #endif
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("Annuler") { wish.close() }
+                    }
+                }
+                .navigationDestination(isPresented: $wish.showsResult) { MixView(content: .wish) }
+        }
+        // The root's picker and toasts are under the sheet.
+        .playlistPicker()
+        .toastOverlay()
+        #if os(macOS)
+        .frame(minWidth: 480, minHeight: 640)
+        #endif
+        #if !os(tvOS)
+        .toggleStyle(MonoSwitchToggleStyle())
+        #endif
+        .tint(Mono.foreground)
+        .preferredColorScheme(.dark)
+        .task {
+            if home.genres.isEmpty { await home.loadGenres() }
+            genresTried = true
+        }
+        .task(id: showsOptions ? artistChoices.map(\.id) : []) {
+            if showsOptions { await loadPictures() }
+        }
+        .onAppear {
+            // Options chosen earlier stay in view.
+            showsOptions = wish.request.artist != nil || wish.request.noExplicit
+        }
+    }
+
+    private var form: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 28 * Metrics.scale) {
+                #if os(macOS)
+                // A sheet on the Mac shows no navigation title.
+                Text("J'ai envie de…")
+                    .font(MonoFont.pageTitle)
+                    .foregroundStyle(Mono.foreground)
+                    .accessibilityAddTraits(.isHeader)
+                #endif
+                resume
+                sentence
+                moods
+                styles
+                discovery
+                duration
+                options
+                #if os(tvOS)
+                footer
+                #endif
+            }
+            .frame(maxWidth: 720 * Metrics.scale, alignment: .leading)
+            .frame(maxWidth: .infinity)
+            .padding(.horizontal, Metrics.pagePadding)
+            .padding(.vertical, 16 * Metrics.scale)
+        }
+        .scrollIndicators(.hidden)
+        .background(Mono.background.ignoresSafeArea())
+        #if !os(tvOS)
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            footer
+                .frame(maxWidth: 720 * Metrics.scale)
+                .frame(maxWidth: .infinity)
+                .padding(.horizontal, Metrics.pagePadding)
+                .padding(.top, 20 * Metrics.scale)
+                .padding(.bottom, 12 * Metrics.scale)
+                .background {
+                    // The choices scroll away under it: they fade above the
+                    // buttons and never show through them.
+                    VStack(spacing: 0) {
+                        LinearGradient(colors: [Mono.background.opacity(0), Mono.background],
+                                       startPoint: .top, endPoint: .bottom)
+                            .frame(height: 20 * Metrics.scale)
+                        Mono.background
+                    }
+                    .ignoresSafeArea()
+                }
+        }
+        #endif
+    }
+
+    private func genreName(_ id: String) -> String? { home.genres.first { $0.id == id }?.name }
+
+    // MARK: Top
+
+    /// Today's last result, to go back to without making it again.
+    @ViewBuilder
+    private var resume: some View {
+        if let last = store.lastWish, Calendar.current.isDateInToday(last.generatedAt), !last.tracks.isEmpty {
+            Button { wish.showsResult = true } label: {
+                HStack(spacing: 12 * Metrics.scale) {
+                    ArtworkView(url: last.tracks.first?.artworkURL, cornerRadius: 8 * Metrics.scale)
+                        .frame(width: 48 * Metrics.scale, height: 48 * Metrics.scale)
+                    VStack(alignment: .leading, spacing: 2 * Metrics.scale) {
+                        Text("Reprendre « \(last.title) »")
+                            .font(MonoFont.body.weight(.semibold))
+                            .foregroundStyle(Mono.foreground)
+                            .lineLimit(1)
+                        Text(MixText.meta(last, updated: false))
+                            .font(MonoFont.secondary)
+                            .foregroundStyle(Mono.mutedForeground)
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 0)
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 13 * Metrics.scale, weight: .semibold))
+                        .foregroundStyle(Mono.mutedForeground)
+                }
+                .padding(12 * Metrics.scale)
+                .glassPanel(cornerRadius: 16 * Metrics.scale)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(MonoCardButtonStyle())
+        }
+    }
+
+    /// The choices read back as one sentence, as they change.
+    private var sentence: some View {
+        Text(wish.request.summary(genreName: genreName))
+            .font(MonoFont.sectionTitle)
+            .foregroundStyle(Mono.foreground)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentTransition(.opacity)
+            .animation(.easeInOut(duration: 0.2), value: wish.request)
+    }
+
+    // MARK: Choices
+
+    private func section<Content: View>(_ title: String, hint: String? = nil,
+                                        @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 12 * Metrics.scale) {
+            VStack(alignment: .leading, spacing: 3 * Metrics.scale) {
+                Text(title)
+                    .font(MonoFont.body.weight(.bold))
+                    .foregroundStyle(Mono.foreground)
+                    .accessibilityAddTraits(.isHeader)
+                if let hint {
+                    Text(hint)
+                        .font(MonoFont.secondary)
+                        .foregroundStyle(Mono.mutedForeground)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            content()
+        }
+    }
+
+    private func pill(_ title: String, symbol: String? = nil, selected: Bool,
+                      action: @escaping () -> Void) -> some View {
+        Button {
+            withAnimation(.easeOut(duration: 0.15)) { action() }
+        } label: {
+            if let symbol {
+                Label(title, systemImage: symbol).labelStyle(PillLabelStyle())
+            } else {
+                Text(title)
+            }
+        }
+        .buttonStyle(MonoPillButtonStyle(selected: selected))
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    /// One ambiance or none: tapping the chosen one again clears it.
+    private var moods: some View {
+        section("Ambiance") {
+            FlowLayout(spacing: 8 * Metrics.scale) {
+                ForEach(MixRequest.Mood.allCases, id: \.self) { mood in
+                    let picked = wish.request.mood == mood
+                    pill(mood.title, symbol: mood.symbol, selected: picked) {
+                        wish.request.mood = picked ? nil : mood
+                    }
+                }
+            }
+        }
+    }
+
+    /// The listener's genres first; the first 8, the rest on demand (and any
+    /// chosen among them, so a choice never hides).
+    private var shownGenres: [Genre] {
+        let all = home.chartGenres
+        guard !showsAllStyles else { return all }
+        return Array(all.prefix(Self.shortStyleList))
+            + all.dropFirst(Self.shortStyleList).filter { wish.request.genres.contains($0.id) }
+    }
+
+    private var styles: some View {
+        section("Style", hint: "Jusqu'à 3 styles. Sans choix : vos styles habituels.") {
+            if home.chartGenres.isEmpty {
+                if !genresTried { ProgressView().frame(maxWidth: .infinity) }
+            } else {
+                let chosen = wish.request.genres
+                FlowLayout(spacing: 8 * Metrics.scale) {
+                    ForEach(shownGenres) { genre in
+                        let picked = chosen.contains(genre.id)
+                        pill(genre.name, symbol: picked ? "checkmark" : "plus", selected: picked) {
+                            if picked {
+                                wish.request.genres.removeAll { $0 == genre.id }
+                            } else if chosen.count < Self.maxStyles {
+                                wish.request.genres.append(genre.id)
+                            }
+                        }
+                        .disabled(!picked && chosen.count >= Self.maxStyles)
+                    }
+                }
+                if home.chartGenres.count > Self.shortStyleList {
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.2)) { showsAllStyles.toggle() }
+                    } label: {
+                        Label(showsAllStyles ? "Moins de styles" : "Plus de styles",
+                              systemImage: showsAllStyles ? "chevron.up" : "chevron.down")
+                            .font(MonoFont.secondary.weight(.semibold))
+                            .foregroundStyle(Mono.mutedForeground)
+                    }
+                    #if os(tvOS)
+                    .buttonStyle(.bordered)
+                    #else
+                    .buttonStyle(.plain)
+                    #endif
+                }
+            }
+        }
+    }
+
+    private var discovery: some View {
+        section("Découverte") {
+            FlowLayout(spacing: 8 * Metrics.scale) {
+                ForEach(MixRequest.Familiarity.allCases, id: \.self) { f in
+                    pill(f.label, selected: wish.request.familiarity == f) { wish.request.familiarity = f }
+                }
+            }
+            Text(wish.request.familiarity.caption)
+                .font(MonoFont.secondary)
+                .foregroundStyle(Mono.mutedForeground)
+                .contentTransition(.opacity)
+        }
+    }
+
+    private var duration: some View {
+        section("Durée") {
+            FlowLayout(spacing: 8 * Metrics.scale) {
+                ForEach(Self.durations, id: \.self) { minutes in
+                    pill(minutes < 60 ? "\(minutes) min" : "\(minutes / 60) h",
+                         selected: wish.request.minutes == minutes) { wish.request.minutes = minutes }
+                }
+            }
+        }
+    }
+
+    // MARK: More options
+
+    /// The listener's top artists; one chosen earlier stays, so it can be
+    /// unchosen.
+    private var artistChoices: [ArtistRef] {
+        var list = taste.profile.topArtists(6)
+        if let chosen = wish.request.artist, !list.contains(where: { $0.id == chosen.id }) {
+            list.insert(chosen, at: 0)
+        }
+        return list
+    }
+
+    private var options: some View {
+        VStack(alignment: .leading, spacing: 20 * Metrics.scale) {
+            Button {
+                withAnimation(.easeInOut(duration: 0.2)) { showsOptions.toggle() }
+            } label: {
+                HStack(spacing: 6 * Metrics.scale) {
+                    Text("Plus d'options")
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 12 * Metrics.scale, weight: .bold))
+                        .rotationEffect(.degrees(showsOptions ? 180 : 0))
+                }
+                .font(MonoFont.body.weight(.semibold))
+                .foregroundStyle(Mono.foreground)
+                .contentShape(Rectangle())
+            }
+            #if os(tvOS)
+            .buttonStyle(.bordered)
+            #else
+            .buttonStyle(.plain)
+            #endif
+            .accessibilityValue(showsOptions ? "Développé" : "Replié")
+            if showsOptions {
+                let artists = artistChoices
+                if !artists.isEmpty {
+                    section("Autour d'un artiste") {
+                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 96 * Metrics.scale), spacing: 12 * Metrics.scale,
+                                                     alignment: .top)],
+                                  spacing: 16 * Metrics.scale) {
+                            ArtistBubble(artist: ArtistSummary(id: "", name: "Aucun"), picked: wish.request.artist == nil,
+                                         placeholderSymbol: "circle.slash") {
+                                withAnimation(.spring(response: 0.3, dampingFraction: 0.7)) { wish.request.artist = nil }
+                            }
+                            ForEach(artists) { artist in
+                                let picked = wish.request.artist?.id == artist.id
+                                ArtistBubble(artist: ArtistSummary(id: artist.id, name: artist.name, avatarURL: pictures[artist.id]),
+                                             picked: picked) {
+                                    withAnimation(.spring(response: 0.3, dampingFraction: 0.7)) {
+                                        wish.request.artist = picked ? nil : artist
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                Toggle("Sans titres explicites", isOn: $wish.request.noExplicit)
+                    .font(MonoFont.body)
+                    .foregroundStyle(Mono.foreground)
+            }
+        }
+    }
+
+    // MARK: Footer
+
+    private var footer: some View {
+        VStack(spacing: 12 * Metrics.scale) {
+            if wish.creating {
+                HStack(spacing: 8 * Metrics.scale) {
+                    ProgressView().controlSize(.small)
+                    Text("Je cherche des titres…")
+                }
+                .font(MonoFont.secondary)
+                .foregroundStyle(Mono.mutedForeground)
+                .transition(.opacity)
+            } else if let failure = wish.failure {
+                VStack(spacing: 8 * Metrics.scale) {
+                    Label(failure.message, systemImage: failure.symbol)
+                        .font(MonoFont.secondary)
+                        .foregroundStyle(Mono.mutedForeground)
+                        .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if failure == .network {
+                        Button("Réessayer") { wish.create() }
+                            .monoSecondaryButtonStyle()
+                    }
+                }
+                .transition(.opacity)
+            }
+            HStack(spacing: 10 * Metrics.scale) {
+                Button("Réinitialiser") {
+                    withAnimation(.easeOut(duration: 0.15)) { wish.reset() }
+                }
+                .monoSecondaryButtonStyle()
+                .disabled(wish.request == MixRequest())
+                // Always enabled: a new tap starts again from the choices as they are.
+                Button { wish.create() } label: {
+                    Label("Créer le mix", systemImage: "wand.and.stars")
+                        .labelStyle(.titleAndIcon)
+                        .lineLimit(1)
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(MonoPrimaryButtonStyle())
+            }
+        }
+        .animation(.easeInOut(duration: 0.2), value: wish.creating)
+        .animation(.easeInOut(duration: 0.2), value: wish.failure)
+    }
+
+    // MARK: Loading
+
+    /// The pictures Home already has, then the catalog's, one artist at a time.
+    private func loadPictures() async {
+        let followed = Dictionary(library.library.followedArtists.compactMap { f in f.item.avatarURL.map { (f.item.id, $0) } }) { a, _ in a }
+        for artist in artistChoices where pictures[artist.id] == nil {
+            if let url = home.avatars[artist.id] ?? followed[artist.id] {
+                pictures[artist.id] = url
+            } else if let url = try? await Catalog.shared.artistSummary(id: artist.id)?.avatarURL {
+                pictures[artist.id] = url
+            }
+            if Task.isCancelled { return }
+        }
+    }
+}

@@ -15,6 +15,10 @@ struct EchoApp: App {
         #endif
         DownloadManager.shared.resume()
         ScrobbleCenter.shared.flush()
+        StatsStore.shared.seedIfNeeded()
+        #if os(iOS)
+        WidgetBridge.refreshControls()
+        #endif
         _player = State(initialValue: PlayerController.shared)
     }
 
@@ -26,7 +30,12 @@ struct EchoApp: App {
                 .frame(minWidth: 820, minHeight: 560)
                 #endif
                 .onChange(of: scenePhase) { _, phase in
-                    if phase != .active { LibraryStore.shared.flush() }
+                    if phase != .active {
+                        LibraryStore.shared.flush()
+                        TasteStore.shared.flush()
+                        StatsStore.shared.flush()
+                        MixStore.shared.flush()
+                    }
                 }
         }
         #if os(macOS)

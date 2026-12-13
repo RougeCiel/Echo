@@ -33,7 +33,7 @@ struct DiscographyView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 8 * Metrics.scale) {
                 controls
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: Metrics.cardWidth + 24 * Metrics.scale), spacing: 16 * Metrics.scale, alignment: .top)],
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: Metrics.cardWidth), spacing: 16 * Metrics.scale, alignment: .top)],
                           alignment: .leading, spacing: 20 * Metrics.scale, pinnedViews: pinned) {
                     ForEach(sections) { section in
                         Section {

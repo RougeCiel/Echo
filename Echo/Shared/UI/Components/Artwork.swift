@@ -17,11 +17,25 @@ struct ArtworkView: View {
                 GeometryReader { geo in
                     // Not before its size is known: no request at the wrong size.
                     if geo.size.width > 0 {
-                        CachedImage(url: url, size: ArtworkSizing.bucket(for: geo.size.width * displayScale)) {
-                            Image(systemName: placeholderSymbol)
-                                .font(.system(size: max(10, geo.size.width * 0.3)))
-                                .foregroundStyle(Mono.mutedForeground.opacity(0.6))
-                                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        let size = ArtworkSizing.bucket(for: geo.size.width * displayScale)
+                        // Not loaded yet at this size but at a smaller one:
+                        // that one, scaled up, rather than the placeholder.
+                        let lower = url.flatMap { url in
+                            ImagePipeline.shared.cached(url, size: size) == nil
+                                ? ImagePipeline.shared.cached(url, below: size) : nil
+                        }
+                        ZStack {
+                            if let lower {
+                                Image(decorative: lower, scale: 1).resizable().scaledToFill()
+                            }
+                            CachedImage(url: url, size: size) {
+                                if lower == nil {
+                                    Image(systemName: placeholderSymbol)
+                                        .font(.system(size: max(10, geo.size.width * 0.3)))
+                                        .foregroundStyle(Mono.mutedForeground.opacity(0.6))
+                                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                }
+                            }
                         }
                         .frame(width: geo.size.width, height: geo.size.height)
                         .clipped()

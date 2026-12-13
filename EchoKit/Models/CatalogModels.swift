@@ -126,18 +126,21 @@ public struct Release: Codable, Hashable, Sendable, Identifiable {
     public let discCount: Int?
     /// Empty in search results; filled by `CatalogClient.release(id:)`.
     public var tracks: [Track]
+    /// The catalog genre, when the listing gave it (an album page, an
+    /// artist's releases): the mixes learn it without asking again.
+    public let genreId: String?
 
     public var artistLine: String { artists.map(\.name).joined(separator: ", ") }
     public var year: Int? { releaseDate.map { Calendar(identifier: .gregorian).component(.year, from: $0) } }
 
     enum CodingKeys: String, CodingKey {
         case id, releaseId, title, artists, artistIds, artistNames, releaseType, kind, releaseDate
-        case label, artwork, artworkURL, trackCount, discCount, tracks
+        case label, artwork, artworkURL, trackCount, discCount, tracks, genreId
     }
 
     public init(id: String, title: String, artists: [ArtistRef], kind: Kind = .album, releaseDate: Date? = nil,
                 label: String? = nil, artworkURL: URL? = nil, trackCount: Int? = nil, discCount: Int? = nil,
-                tracks: [Track] = []) {
+                tracks: [Track] = [], genreId: String? = nil) {
         self.id = id
         self.title = title
         self.artists = artists
@@ -148,6 +151,7 @@ public struct Release: Codable, Hashable, Sendable, Identifiable {
         self.trackCount = trackCount
         self.discCount = discCount
         self.tracks = tracks
+        self.genreId = genreId
     }
 
     public init(from decoder: Decoder) throws {
@@ -174,6 +178,7 @@ public struct Release: Codable, Hashable, Sendable, Identifiable {
         let decoded = (try? c.decodeIfPresent([Track].self, forKey: .tracks)) ?? []
         let releaseTitle = title
         tracks = decoded.map { var t = $0; t.releaseTitle = t.releaseTitle ?? releaseTitle; return t }
+        genreId = try c.decodeLossyString(.genreId)
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -188,6 +193,7 @@ public struct Release: Codable, Hashable, Sendable, Identifiable {
         try c.encodeIfPresent(trackCount, forKey: .trackCount)
         try c.encodeIfPresent(discCount, forKey: .discCount)
         try c.encode(tracks, forKey: .tracks)
+        try c.encodeIfPresent(genreId, forKey: .genreId)
     }
 }
 

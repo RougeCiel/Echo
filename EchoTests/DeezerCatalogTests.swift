@@ -10,6 +10,18 @@ private struct DeezerFixtures: HTTPTransport {
     }
 }
 
+/// Remembers the headers of each call; answers an empty page.
+private final class HeaderRecorder: HTTPTransport, @unchecked Sendable {
+    private let lock = NSLock()
+    private var seen: [[String: String]] = []
+    var headers: [[String: String]] { lock.withLock { seen } }
+
+    func get(_ url: URL, headers: [String: String]) async throws -> (Data, Int) {
+        lock.withLock { seen.append(headers) }
+        return (Data(#"{"data":[]}"#.utf8), 200)
+    }
+}
+
 /// Deezer answering field searches with nothing, plain ones with results.
 private struct FieldSearchBroken: HTTPTransport {
     func get(_ url: URL, headers: [String: String]) async throws -> (Data, Int) {
@@ -19,7 +31,47 @@ private struct FieldSearchBroken: HTTPTransport {
     }
 }
 
+/// Answers generated track pages and remembers the URLs asked.
+private final class PagedTracks: HTTPTransport, @unchecked Sendable {
+    private let lock = NSLock()
+    private var asked: [URL] = []
+    /// Tracks in all (nil: endless), and whether pages name the next one.
+    let total: Int?
+    let rank: (Int) -> Int
+
+    init(total: Int?, rank: @escaping (Int) -> Int = { $0 }) {
+        self.total = total
+        self.rank = rank
+    }
+
+    var urls: [URL] { lock.withLock { asked } }
+
+    func get(_ url: URL, headers: [String: String]) async throws -> (Data, Int) {
+        lock.withLock { asked.append(url) }
+        let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        let limit = items.first { $0.name == "limit" }?.value.flatMap { Int($0) } ?? 25
+        let index = items.first { $0.name == "index" }?.value.flatMap { Int($0) } ?? 0
+        let end = total.map { min($0, index + limit) } ?? index + limit
+        let data = (index..<max(index, end)).map { i in
+            #"{"id":\#(i + 1),"title":"T\#(i)","duration":200,"rank":\#(rank(i)),"artist":{"id":7,"name":"A"},"album":{"id":9,"title":"Al"}}"#
+        }
+        var body = #"{"data":[\#(data.joined(separator: ","))]"#
+        if total.map({ end < $0 }) ?? true {
+            body += #","next":"https://api.deezer.com\#(url.path)?limit=\#(limit)&index=\#(end)""#
+        }
+        return (Data((body + "}").utf8), 200)
+    }
+}
+
 final class DeezerCatalogTests: XCTestCase {
+
+    func testAsksForFrenchNames() async throws {
+        let recorder = HeaderRecorder()
+        let catalog = DeezerCatalog(transport: recorder)
+        _ = try await catalog.genres()
+        XCTAssertEqual(recorder.headers.first?["Accept-Language"]?.hasPrefix("fr"), true,
+                       "genre and radio names in French, whatever the device's language")
+    }
     private func catalog() -> DeezerCatalog {
         DeezerCatalog(transport: DeezerFixtures(routes: [
             "/search/track": "deezer-search-track-pusher.json",
@@ -32,8 +84,34 @@ final class DeezerCatalogTests: XCTestCase {
             "/artist/27/albums": "deezer-artist-daft-punk-albums.json",
             "/artist/27/radio": "deezer-artist-daft-punk-radio.json",
             "/chart/0": "deezer-chart.json",
+            "/chart/106": "deezer-chart.json",
             "/editorial/0/selection": "deezer-editorial-selection.json",
         ]))
+    }
+
+    /// Deezer's artist chart is the country's whatever the genre: a genre's
+    /// artists are those of its tracks and albums, in turn.
+    func testGenreArtistsComeFromItsTracksAndAlbums() async throws {
+        let feed = try await catalog().genreFeed(id: "106")
+        XCTAssertEqual(feed.artists.prefix(4).map(\.name), ["Shakira", "Jul", "Tame Impala", "Bouss"])
+        XCTAssertEqual(Set(feed.artists.map(\.id)).count, feed.artists.count)
+        XCTAssertNotNil(feed.artists.first?.avatarURL)
+        // The whole catalog's chart keeps Deezer's artist chart.
+        let all = try await catalog().genreFeed(id: "0")
+        XCTAssertEqual(all.artists.prefix(2).map(\.name), ["Jul", "Ninho"])
+    }
+
+    func testGenreOfAReleaseAndOfAnArtist() async throws {
+        let release = try await catalog().genreId(ofRelease: "302127")
+        XCTAssertEqual(release, "106")
+        // The artist's: the first album of their top tracks that answers
+        // (here the first fails, the second is Discovery's fixture).
+        let c = DeezerCatalog(transport: DeezerFixtures(routes: [
+            "/artist/27/top": "deezer-artist-daft-punk-top.json",
+            "/album/6516139": "deezer-album-discovery.json",
+        ]))
+        let artist = try await c.genreId(ofArtist: "27")
+        XCTAssertEqual(artist, "106")
     }
 
     /// The catalog this replaced had no trace of it a month after release.
@@ -183,5 +261,97 @@ final class DeezerCatalogTests: XCTestCase {
         } catch {
             XCTAssertTrue("\(error)".contains("4"))
         }
+    }
+
+    // MARK: Genres, pages, radios, charts
+
+    func testReleaseGenreIdDecodesOldFilesAndRoundTrips() throws {
+        let old = try JSONDecoder().decode(Release.self, from: Data(#"{"id":"1","title":"Old","artists":[]}"#.utf8))
+        XCTAssertNil(old.genreId)
+        let numeric = try JSONDecoder().decode(Release.self, from: Data(#"{"id":"1","title":"N","genreId":106}"#.utf8))
+        XCTAssertEqual(numeric.genreId, "106")
+        let release = Release(id: "2", title: "New", artists: [], genreId: "113")
+        let again = try JSONDecoder().decode(Release.self, from: JSONEncoder().encode(release))
+        XCTAssertEqual(again, release)
+        XCTAssertEqual(again.genreId, "113")
+        let bare = String(decoding: try JSONEncoder().encode(Release(id: "3", title: "Bare", artists: [])), as: UTF8.self)
+        XCTAssertFalse(bare.contains("genreId"))
+    }
+
+    func testAlbumReleaseCarriesGenreId() async throws {
+        let c = catalog()
+        let discovery = try await c.release(id: "302127")
+        XCTAssertEqual(discovery.genreId, "106")
+        // An artist's releases carry theirs too: the mixes learn them for free.
+        let releases = try await c.latestReleases(of: ArtistRef(id: "27", name: "Daft Punk"))
+        XCTAssertTrue(releases.contains { $0.genreId == "113" })
+        XCTAssertTrue(releases.allSatisfy { $0.genreId != nil })
+    }
+
+    func testPlaylistTracksFollowsNextUpTo1000() async throws {
+        let three = PagedTracks(total: 450)
+        let tracks = try await DeezerCatalog(transport: three).playlistTracks(id: "5")
+        XCTAssertEqual(tracks.count, 450)
+        XCTAssertEqual(tracks.map(\.id), (1...450).map(String.init), "in the playlist's order")
+        XCTAssertEqual(three.urls.count, 3)
+        XCTAssertTrue(three.urls.allSatisfy { $0.path == "/playlist/5/tracks" })
+        XCTAssertEqual(three.urls.map { URLComponents(url: $0, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "index" }?.value },
+                       [nil, "200", "400"])
+
+        let endless = PagedTracks(total: nil)
+        let capped = try await DeezerCatalog(transport: endless).playlistTracks(id: "6")
+        XCTAssertEqual(capped.count, 1000)
+        XCTAssertEqual(endless.urls.count, 5)
+    }
+
+    func testRadioTracksSortedByRankTop60() async throws {
+        // 95 tracks, popularity in no order.
+        let radio = PagedTracks(total: 95, rank: { ($0 * 37) % 95 })
+        let tracks = try await DeezerCatalog(transport: radio).radioTracks(id: "37121")
+        XCTAssertEqual(tracks.count, 60)
+        let ranks = tracks.compactMap { Int($0.id) }.map { ($0 - 1) * 37 % 95 }
+        XCTAssertEqual(ranks, Array((35..<95).reversed()))
+        let url = try XCTUnwrap(radio.urls.first)
+        XCTAssertEqual(url.path, "/radio/37121/tracks")
+        XCTAssertTrue(url.query?.contains("limit=100") ?? false)
+        XCTAssertEqual(radio.urls.count, 1)
+    }
+
+    func testChartTracksAsksLimit100() async throws {
+        let chart = PagedTracks(total: 300)
+        let tracks = try await DeezerCatalog(transport: chart).chartTracks(genreId: "132")
+        XCTAssertEqual(tracks.count, 100)
+        XCTAssertEqual(tracks.first?.id, "1", "the chart's order")
+        let url = try XCTUnwrap(chart.urls.first)
+        XCTAssertEqual(url.path, "/chart/132/tracks")
+        XCTAssertTrue(url.query?.contains("limit=100") ?? false)
+        // Cached: asking again sends nothing.
+        let c = DeezerCatalog(transport: chart)
+        _ = try await c.chartTracks(genreId: "116")
+        _ = try await c.chartTracks(genreId: "116")
+        XCTAssertEqual(chart.urls.count, 2)
+    }
+
+    /// An error answer is not kept: the next call asks again.
+    func testErrorAnswersAreNotCached() async throws {
+        final class FailsOnce: HTTPTransport, @unchecked Sendable {
+            private let lock = NSLock()
+            private var calls = 0
+            func get(_ url: URL, headers: [String: String]) async throws -> (Data, Int) {
+                let first = lock.withLock { () -> Bool in
+                    calls += 1
+                    return calls == 1
+                }
+                if first { return (Data(#"{"error":{"type":"DataException","message":"no data","code":800}}"#.utf8), 200) }
+                return (Data(#"{"data":[{"id":1,"title":"T","duration":200,"artist":{"id":7,"name":"A"},"album":{"id":9,"title":"Al"}}]}"#.utf8), 200)
+            }
+        }
+        let c = DeezerCatalog(transport: FailsOnce())
+        do {
+            _ = try await c.chartTracks(genreId: "129")
+            XCTFail("expected an error")
+        } catch {}
+        let tracks = try await c.chartTracks(genreId: "129")
+        XCTAssertEqual(tracks.map(\.id), ["1"])
     }
 }

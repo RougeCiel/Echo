@@ -171,39 +171,11 @@ struct MonoRowButtonStyle: ButtonStyle {
 
 // MARK: - Cards (.card)
 
-/// Release / artist cards. Mac and iPad pointer: the web's hover (card turns
-/// --secondary, lifts 6 pt, gains a shadow). tvOS: lifts, rings the artwork
-/// in white and casts a shadow when focused.
+/// Release / artist / set cards: bare, like Apple Music's (see
+/// `MonoTileButtonStyle`). The web's grey plate is gone: covers carry the page.
 struct MonoCardButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
-        CardBody(configuration: configuration)
-    }
-
-    private struct CardBody: View {
-        let configuration: ButtonStyleConfiguration
-        @Environment(\.isFocused) private var isFocused
-        @Environment(\.accessibilityReduceMotion) private var reduceMotion
-        @State private var hovering = false
-
-        var body: some View {
-            let shape = RoundedRectangle(cornerRadius: Mono.radius, style: .continuous)
-            let lifted = hovering || isFocused
-            configuration.label
-                .environment(\.monoFocused, isFocused)
-                .padding(12 * Metrics.scale)
-                .background(shape.fill(lifted ? Mono.secondary : Mono.card))
-                .overlay(shape.stroke(isFocused ? Mono.foreground : (hovering ? Mono.border : .clear),
-                                      lineWidth: isFocused ? 4 : 1))
-                .contentShape(shape)
-                .scaleEffect(configuration.isPressed ? 0.97 : (isFocused ? 1.08 : 1))
-                .offset(y: hovering && !reduceMotion ? -6 : 0)
-                .shadow(color: .black.opacity(lifted ? 0.45 : 0), radius: isFocused ? 28 : 14, y: isFocused ? 16 : 8)
-                .animation(reduceMotion ? nil : .easeInOut(duration: 0.25), value: lifted)
-                .animation(.easeOut(duration: 0.1), value: configuration.isPressed)
-                #if !os(tvOS)
-                .onHover { hovering = $0 }
-                #endif
-        }
+        MonoTileButtonStyle().makeBody(configuration: configuration)
     }
 }
 
@@ -286,6 +258,7 @@ struct MonoPillButtonStyle: ButtonStyle {
         let configuration: ButtonStyleConfiguration
         let selected: Bool
         @Environment(\.isFocused) private var isFocused
+        @Environment(\.isEnabled) private var isEnabled
 
         var body: some View {
             let filled = selected || isFocused
@@ -303,6 +276,8 @@ struct MonoPillButtonStyle: ButtonStyle {
                     }
                 }
                 .contentShape(Capsule())
+                // A choice out of reach (« Style » once 3 are picked) says so.
+                .opacity(isEnabled ? 1 : 0.4)
                 .scaleEffect(configuration.isPressed ? 0.96 : (isFocused ? 1.08 : 1))
                 .animation(.easeOut(duration: 0.15), value: filled)
         }
@@ -355,5 +330,50 @@ extension View {
     /// `color` at rest, dark on a focused white plate (tvOS).
     func monoLinkForeground(_ color: Color) -> some View {
         modifier(LinkForeground(color: color))
+    }
+}
+
+// MARK: - Switches
+
+#if !os(tvOS)
+/// Switches in the system green. The app's tint is white: a switch turned on
+/// was a white track under a white knob, and its state could barely be told
+/// at a glance.
+struct MonoSwitchToggleStyle: ToggleStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        Toggle(configuration)
+            .toggleStyle(.switch)
+            .tint(.green)
+    }
+}
+#endif
+
+// MARK: - Title revealed on scroll
+
+/// The page's name in the navigation bar only once its header, which shows
+/// it in large type, has scrolled away (Apple Music's album and artist pages).
+/// iOS 18 and later; the title stays in the bar before, and on Mac and TV.
+struct ScrollRevealedTitle: ViewModifier {
+    let title: String
+    /// How far the page scrolls before the title shows: the header's height.
+    var after: CGFloat = 280
+    @State private var revealed = false
+
+    func body(content: Content) -> some View {
+        #if os(iOS)
+        if #available(iOS 18.0, *) {
+            content
+                .onScrollGeometryChange(for: Bool.self) { geo in
+                    geo.contentOffset.y + geo.contentInsets.top > after
+                } action: { _, isPast in
+                    withAnimation(.easeInOut(duration: 0.2)) { revealed = isPast }
+                }
+                .navigationTitle(revealed ? title : "")
+        } else {
+            content.navigationTitle(title)
+        }
+        #else
+        content.navigationTitle(title)
+        #endif
     }
 }

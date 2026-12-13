@@ -1,9 +1,10 @@
 import EchoKit
 import SwiftUI
 
-/// The artist page (#page-artist): banner (or the blurred avatar) behind the
-/// header, round avatar with a dark ring, huge name, bio, Play / Shuffle,
-/// popular tracks, then the discography shelves.
+/// The artist page, as in Music: the artist's photo full width at the top,
+/// the name and Play over its foot, then Shuffle / Radio / Follow, the bio,
+/// popular tracks and the discography shelves. The photo fades into its own
+/// blurred wash, and grows when the page is pulled down.
 struct ArtistView: View {
     @Environment(PlayerController.self) private var player
     @State private var library = LibraryStore.shared
@@ -14,6 +15,9 @@ struct ArtistView: View {
     @State private var bioExpanded = false
     @State private var related: [ArtistSummary] = []
     @State private var sets: [DJSet] = []
+    /// The page's size: the photo's height follows it.
+    @State private var pageSize: CGSize = .zero
+    @Environment(\.displayScale) private var displayScale
     #if os(iOS)
     @Environment(\.horizontalSizeClass) private var sizeClass
     private var compact: Bool { sizeClass == .compact }
@@ -25,8 +29,10 @@ struct ArtistView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: Metrics.sectionSpacing) {
                 if let a = artist {
-                    header(a)
-                        .padding(.horizontal, Metrics.pagePadding)
+                    VStack(alignment: .leading, spacing: 16 * Metrics.scale) {
+                        hero(a)
+                        info(a).padding(.horizontal, Metrics.pagePadding)
+                    }
                     popular(a)
                     releasesShelf("Albums", a.albums, artist: a, filter: .albums)
                     releasesShelf("Singles et EP", a.singles, artist: a, filter: .singles)
@@ -40,21 +46,24 @@ struct ArtistView: View {
                     }
                 } else if let error {
                     MonoMessage(symbol: "exclamationmark.triangle", title: "Artiste indisponible", message: error)
+                        .padding(.top, 120)
                 } else {
-                    ProgressView().controlSize(.large).frame(maxWidth: .infinity).padding(.top, 120)
+                    ProgressView().controlSize(.large).frame(maxWidth: .infinity).padding(.top, 220)
                 }
             }
-            .padding(.top, 16 * Metrics.scale)
             .padding(.bottom, 32 * Metrics.scale)
         }
         .scrollIndicators(.hidden)
-        .background { PageBackdrop(url: artist?.bannerURL ?? artist?.avatarURL) }
-        .navigationTitle(artist?.name ?? "")
+        // The photo runs up under the navigation bar.
+        .ignoresSafeArea(edges: .top)
+        .onGeometryChange(for: CGSize.self) { $0.size } action: { pageSize = $0 }
+        .background { Mono.background.ignoresSafeArea() }
+        .modifier(ScrollRevealedTitle(title: artist?.name ?? "", after: heroHeight - 90))
         #if !os(tvOS)
         .toolbar {
-            if let url = DeepLink.artist(artistId).webURL {
+            if let artist, let url = DeepLink.artist(artistId).webURL {
                 ToolbarItem(placement: .primaryAction) {
-                    ShareLink(item: url, subject: Text(artist?.name ?? "")) {
+                    ShareLink(item: url, subject: Text(artist.name), preview: .titled(artist.name, artwork: artist.avatarURL)) {
                         Image(systemName: "square.and.arrow.up")
                     }
                     .accessibilityLabel("Partager")
@@ -77,39 +86,98 @@ struct ArtistView: View {
 
     // MARK: Header
 
-    @ViewBuilder
-    private func header(_ a: Artist) -> some View {
-        let avatar = ArtworkView(url: a.avatarURL, circle: true, placeholderSymbol: "person.fill")
-            .frame(width: Metrics.headerArtwork * (compact ? 0.75 : 1), height: Metrics.headerArtwork * (compact ? 0.75 : 1))
-            .overlay(Circle().stroke(Mono.background, lineWidth: 4 * Metrics.scale))
-            .shadow(color: .black.opacity(0.6), radius: 32, y: 12)
-        if compact {
-            VStack(alignment: .leading, spacing: 20) {
-                avatar.frame(maxWidth: .infinity)
-                info(a)
-            }
-        } else {
-            HStack(alignment: .bottom, spacing: 32 * Metrics.scale) {
-                avatar
-                info(a)
-                Spacer(minLength: 0)
-            }
-        }
+    /// Square on a phone, as tall as the photo allows; a wide band elsewhere.
+    private var heroHeight: CGFloat {
+        let width = pageSize.width, height = pageSize.height
+        guard width > 0, height > 0 else { return 400 * Metrics.scale }
+        if compact { return min(width, height * 0.58) }
+        return min(max(width * 0.4, 340 * Metrics.scale), height * 0.62)
     }
 
-    private func info(_ a: Artist) -> some View {
-        VStack(alignment: .leading, spacing: 10 * Metrics.scale) {
-            Text("ARTISTE")
-                .font(MonoFont.eyebrow)
-                .tracking(1)
-                .foregroundStyle(Mono.foreground.opacity(0.85))
+    private func hero(_ a: Artist) -> some View {
+        let height = heroHeight
+        let width = max(pageSize.width, 1)
+        return GeometryReader { geo in
+            // Pulled down past the top: the photo grows into the gap.
+            let pull = max(0, geo.frame(in: .scrollView).minY)
+            let shown = height + pull
+            let side = max(width, shown)
+            let url = a.bannerURL ?? a.avatarURL
+            // The photo blurred, behind it and below: the sharp photo fades
+            // into it, and it into the page. Scrolls away with the photo.
+            CachedImage(url: url, size: 250, fade: 0.5) { Color.clear }
+                .frame(width: width, height: shown + 240 * Metrics.scale)
+                .clipped()
+                .blur(radius: 60, opaque: true)
+                .brightness(-0.35)
+                .saturation(1.2)
+                .mask {
+                    LinearGradient(stops: [.init(color: .black, location: 0),
+                                           .init(color: .black.opacity(0.75), location: 0.55),
+                                           .init(color: .clear, location: 1)],
+                                   startPoint: .top, endPoint: .bottom)
+                }
+                .offset(y: -pull)
+                .accessibilityHidden(true)
+            CachedImage(url: url,
+                        size: ArtworkSizing.bucket(for: side * displayScale), fade: 0.4) {
+                Rectangle().fill(Mono.secondary)
+                    .overlay {
+                        Image(systemName: "person.fill")
+                            .font(.system(size: min(width, shown) * 0.3))
+                            .foregroundStyle(Mono.mutedForeground.opacity(0.5))
+                    }
+            }
+            // Square photos in a wide band: keep the upper part, where faces are.
+            .frame(width: side, height: side)
+            .offset(y: -(side - shown) * 0.3)
+            .frame(width: width, height: shown, alignment: .top)
+            .clipped()
+            .mask {
+                LinearGradient(stops: [.init(color: .black, location: 0),
+                                       .init(color: .black, location: 0.5),
+                                       .init(color: .black.opacity(0.55), location: 0.78),
+                                       .init(color: .clear, location: 1)],
+                               startPoint: .top, endPoint: .bottom)
+            }
+            .offset(y: -pull)
+            .accessibilityHidden(true)
+        }
+        .frame(height: height)
+        .overlay(alignment: .bottomLeading) { heroTitle(a) }
+    }
+
+    /// The name, large over the photo's foot, and the Play disc.
+    private func heroTitle(_ a: Artist) -> some View {
+        HStack(alignment: .bottom, spacing: 16 * Metrics.scale) {
             Text(a.name)
                 .font(Format.heroFont(for: a.name))
                 .tracking(-0.5)
-                .foregroundStyle(Mono.foreground)
+                .foregroundStyle(.white)
                 .lineLimit(2)
                 .minimumScaleFactor(0.5)
-                .shadow(color: .black.opacity(0.5), radius: 12, y: 2)
+                .shadow(color: .black.opacity(0.5), radius: 14, y: 2)
+                .accessibilityAddTraits(.isHeader)
+            Spacer(minLength: 0)
+            Button { player.play(a.topTracks) } label: {
+                Image(systemName: "play.fill")
+                    .font(.system(size: 22 * Metrics.scale, weight: .semibold))
+                    .offset(x: 1.5)
+            }
+            .buttonStyle(MonoPlayDiscButtonStyle(diameter: 54 * Metrics.scale))
+            .shadow(color: .black.opacity(0.35), radius: 12, y: 4)
+            .disabled(a.topTracks.isEmpty)
+            .accessibilityLabel("Lire")
+        }
+        .padding(.horizontal, Metrics.pagePadding)
+    }
+
+    private func info(_ a: Artist) -> some View {
+        VStack(alignment: .leading, spacing: 12 * Metrics.scale) {
+            ViewThatFits(in: .horizontal) {
+                actions(a, iconOnly: false)
+                actions(a, iconOnly: true)
+            }
             let count = a.albums.count + a.singles.count + a.compilations.count
             if count > 0 {
                 Text(count > 1 ? "\(count) sorties" : "1 sortie")
@@ -119,32 +187,32 @@ struct ArtistView: View {
             if let bio = Self.cleanBio(a.bio) {
                 bioView(bio)
             }
-            HStack(spacing: 10 * Metrics.scale) {
-                Button { player.play(a.topTracks) } label: { Label("Lire", systemImage: "play.fill").lineLimit(1).fixedSize() }
-                    .buttonStyle(MonoPrimaryButtonStyle())
-                    .disabled(a.topTracks.isEmpty)
-                Button { player.playShuffled(a.topTracks) } label: {
-                    Label("Aléatoire", systemImage: "shuffle").labelStyle(CompactLabelStyle(iconOnly: compact))
-                }
-                    .monoSecondaryButtonStyle()
-                    .accessibilityLabel("Aléatoire")
-                    .disabled(a.topTracks.count < 2)
-                Button { player.startRadio(artist: ArtistRef(id: a.id, name: a.name)) } label: {
-                    Label("Radio", systemImage: "dot.radiowaves.left.and.right").labelStyle(CompactLabelStyle(iconOnly: compact))
-                }
-                .monoSecondaryButtonStyle()
-                .accessibilityLabel("Radio")
-                .disabled(player.isStartingRadio)
-                let following = library.library.isFollowing(a.id)
-                Button {
-                    library.update { $0.toggleFollow(FollowedArtist(id: a.id, name: a.name, avatarURL: a.avatarURL)) }
-                } label: {
-                    Label(following ? "Suivi" : "Suivre", systemImage: following ? "checkmark" : "plus").lineLimit(1).fixedSize()
-                }
-                .monoSecondaryButtonStyle()
-            }
-            .padding(.top, 8 * Metrics.scale)
         }
+    }
+
+    private func actions(_ a: Artist, iconOnly: Bool) -> some View {
+        HStack(spacing: 10 * Metrics.scale) {
+            Button { player.playShuffled(a.topTracks) } label: {
+                Label("Aléatoire", systemImage: "shuffle").labelStyle(CompactLabelStyle(iconOnly: iconOnly))
+            }
+            .monoSecondaryButtonStyle()
+            .accessibilityLabel("Aléatoire")
+            .disabled(a.topTracks.count < 2)
+            Button { player.startRadio(artist: ArtistRef(id: a.id, name: a.name)) } label: {
+                Label("Radio", systemImage: "dot.radiowaves.left.and.right").labelStyle(CompactLabelStyle(iconOnly: iconOnly))
+            }
+            .monoSecondaryButtonStyle()
+            .accessibilityLabel("Radio")
+            .disabled(player.isStartingRadio)
+            let following = library.library.isFollowing(a.id)
+            Button {
+                library.update { $0.toggleFollow(FollowedArtist(id: a.id, name: a.name, avatarURL: a.avatarURL)) }
+            } label: {
+                Label(following ? "Suivi" : "Suivre", systemImage: following ? "checkmark" : "plus").lineLimit(1).fixedSize()
+            }
+            .monoSecondaryButtonStyle()
+        }
+        .fixedSize(horizontal: true, vertical: false)
     }
 
     @ViewBuilder

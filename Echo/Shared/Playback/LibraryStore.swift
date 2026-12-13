@@ -15,6 +15,8 @@ final class LibraryStore {
     private(set) var library: UserLibrary
     /// Tracks waiting for a playlist to be picked (the sheet at the root).
     var pendingPlaylistTracks: [Track]?
+    /// The name « Nouvelle playlist » suggests for them (an album's title).
+    var pendingPlaylistName: String?
 
     @ObservationIgnored private let url: URL
     @ObservationIgnored private var saveTask: Task<Void, Never>?
@@ -39,7 +41,11 @@ final class LibraryStore {
     func isLiked(_ track: Track) -> Bool { library.isLiked(track.id) }
     func toggleLike(_ track: Track) { update { $0.toggleLike(track) } }
 
-    func addToPlaylist(_ tracks: [Track]) { pendingPlaylistTracks = tracks }
+    /// Opens the playlist picker; `name` is suggested for a new playlist.
+    func addToPlaylist(_ tracks: [Track], name: String? = nil) {
+        pendingPlaylistName = name
+        pendingPlaylistTracks = tracks
+    }
 
     private func scheduleSave() {
         saveTask?.cancel()

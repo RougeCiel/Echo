@@ -37,8 +37,19 @@ enum WidgetBridge {
         }
     }
 
+    /// At launch: controls the system failed to draw (after an update) get
+    /// another chance.
+    static func refreshControls() {
+        if #available(iOS 18.0, *) {
+            ControlCenter.shared.reloadAllControls()
+        }
+    }
+
     private static func reload() {
         WidgetCenter.shared.reloadTimelines(ofKind: NowPlayingSnapshot.widgetKind)
+        if #available(iOS 18.0, *) {
+            ControlCenter.shared.reloadControls(ofKind: ControlKinds.playPause)
+        }
     }
 }
 #endif

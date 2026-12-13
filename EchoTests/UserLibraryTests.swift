@@ -8,6 +8,22 @@ final class UserLibraryTests: XCTestCase {
         Track(id: "t\(n)", title: "Track \(n)", artists: [artist], duration: 100)
     }
 
+    func testUnreadableFileIsKeptAside() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let url = dir.appendingPathComponent("user-library.json")
+        let damaged = Data("{\"likedTracks\": [{\"item\": 42}]".utf8)
+        try damaged.write(to: url)
+
+        let lib = UserLibrary.load(from: url)
+
+        XCTAssertTrue(lib.likedTracks.isEmpty)
+        let names = try FileManager.default.contentsOfDirectory(atPath: dir.path)
+        let aside = try XCTUnwrap(names.first { $0.hasPrefix("user-library.unreadable-") && $0.hasSuffix(".json") })
+        XCTAssertEqual(try Data(contentsOf: dir.appendingPathComponent(aside)), damaged)
+    }
+
     func testLikeTogglesAndKeepsNewestFirst() {
         var lib = UserLibrary()
         XCTAssertTrue(lib.toggleLike(track(1)))
@@ -171,5 +187,127 @@ final class UserLibraryTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: url) }
         try lib.save(to: url)
         XCTAssertEqual(UserLibrary.load(from: url), lib)
+    }
+
+    // MARK: Playlist sources
+
+    private func temporaryURL() -> URL {
+        FileManager.default.temporaryDirectory.appendingPathComponent("library-\(UUID().uuidString).json")
+    }
+
+    private let catalogPlaylist = CatalogPlaylist(id: "908622995", title: "  Daft Punk Essentials ", curator: "Deezer Electro",
+                                                  trackCount: 3, pictureURL: URL(string: "https://e.com/p.jpg"))
+
+    func testPlaylistFromOldFileHasNoSource() throws {
+        let url = temporaryURL()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let old = """
+        {"playlists": [{"id": "6F2A1C3E-8B0B-4C55-9E3B-3B6E3C1F0A11", "name": "Route", "createdAt": 1700000000,
+          "updatedAt": 1700000000, "tracks": [{"id": "t1", "title": "Track 1", "artists": [], "duration": 100000}]}]}
+        """
+        try Data(old.utf8).write(to: url)
+        let lib = UserLibrary.load(from: url)
+        let playlist = try XCTUnwrap(lib.playlists.first)
+        XCTAssertEqual(playlist.name, "Route")
+        XCTAssertNil(playlist.source)
+        XCTAssertTrue(playlist.isHandMade)
+        XCTAssertNil(playlist.coverURL)
+    }
+
+    func testPlaylistWithoutSourceEncodesNoSourceKey() throws {
+        var lib = UserLibrary()
+        lib.createPlaylist(named: "Route", tracks: [track(1)])
+        let json = String(decoding: try JSONEncoder().encode(lib), as: UTF8.self)
+        XCTAssertTrue(json.contains("Route"))
+        XCTAssertFalse(json.contains("source"))
+    }
+
+    func testSourceIgnoresUnknownKeys() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let url = dir.appendingPathComponent("user-library.json")
+        // Written by a later build: more in the source than this one knows.
+        let later = """
+        {"playlists": [{"id": "6F2A1C3E-8B0B-4C55-9E3B-3B6E3C1F0A11", "name": "Mix", "createdAt": 1700000000,
+          "updatedAt": 1700000000, "tracks": [],
+          "source": {"catalogId": "42", "mix": "energy", "syncedAt": 1700000500, "owner": {"id": 1}}}]}
+        """
+        try Data(later.utf8).write(to: url)
+        let lib = UserLibrary.load(from: url)
+        XCTAssertEqual(lib.playlists.first?.source, PlaylistSource(catalogId: "42", mix: "energy"))
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: dir.path), ["user-library.json"],
+                       "the library was not set aside")
+    }
+
+    func testSourceRoundTripsThroughDisk() throws {
+        var lib = UserLibrary()
+        // Whole seconds: the file keeps dates to the second.
+        let date = Date(timeIntervalSince1970: 1_700_000_000)
+        let saved = lib.save(catalogPlaylist, tracks: [track(1), track(2), track(1)], at: date)
+        lib.createPlaylist(named: "Énergie · 13 déc.", tracks: [track(3)], source: PlaylistSource(mix: "energy"), at: date)
+        let url = temporaryURL()
+        defer { try? FileManager.default.removeItem(at: url) }
+        try lib.save(to: url)
+        let loaded = UserLibrary.load(from: url)
+        XCTAssertEqual(loaded, lib)
+        XCTAssertEqual(loaded.playlist(id: saved.id)?.source?.curator, "Deezer Electro")
+        XCTAssertEqual(loaded.playlists.first?.source?.mix, "energy")
+    }
+
+    func testSavingCatalogPlaylistTwiceKeepsOneCopy() {
+        var lib = UserLibrary()
+        let first = lib.save(catalogPlaylist, tracks: [track(1), track(2)])
+        let second = lib.save(catalogPlaylist, tracks: [track(3)])
+        XCTAssertEqual(first.id, second.id)
+        XCTAssertEqual(lib.playlists.count, 1)
+        XCTAssertEqual(lib.playlist(catalogId: "908622995")?.tracks.map(\.id), ["t1", "t2"])
+        XCTAssertNil(lib.playlist(catalogId: "other"))
+    }
+
+    func testSavedCatalogPlaylistTakesTitleCoverCurator() {
+        var lib = UserLibrary()
+        // Kept in the catalog's order, duplicates included.
+        let p = lib.save(catalogPlaylist, tracks: [track(2), track(1), track(2)])
+        XCTAssertEqual(p.name, "Daft Punk Essentials")
+        XCTAssertEqual(p.tracks.map(\.id), ["t2", "t1", "t2"])
+        XCTAssertEqual(p.source?.catalogId, "908622995")
+        XCTAssertEqual(p.source?.curator, "Deezer Electro")
+        XCTAssertEqual(p.coverURL?.absoluteString, "https://e.com/p.jpg")
+        XCTAssertFalse(p.isHandMade)
+        let untitled = lib.save(CatalogPlaylist(id: "1", title: "  ", curator: nil, trackCount: nil, pictureURL: nil), tracks: [])
+        XCTAssertEqual(untitled.name, "Playlist 1")
+        XCTAssertNil(untitled.coverURL)
+    }
+
+    func testReplaceTracksKeepsIdNameFolderPinSource() throws {
+        var lib = UserLibrary()
+        let created = Date(timeIntervalSince1970: 1_700_000_000)
+        let p = lib.save(catalogPlaylist, tracks: [track(1)], at: created)
+        lib.renamePlaylist(p.id, to: "Ma copie", at: created)
+        let other = lib.createPlaylist(named: "Autre", at: created)
+        let folder = lib.createFolder(named: "Électro")
+        lib.move(playlist: p.id, to: folder.id)
+        lib.togglePin(p.id)
+        let later = Date(timeIntervalSince1970: 1_800_000_000)
+        lib.replaceTracks(of: p.id, with: [track(5), track(6)], at: later)
+        let updated = try XCTUnwrap(lib.playlist(id: p.id))
+        XCTAssertEqual(updated.tracks.map(\.id), ["t5", "t6"])
+        XCTAssertEqual(updated.name, "Ma copie")
+        XCTAssertEqual(updated.source, p.source)
+        XCTAssertEqual(updated.createdAt, created)
+        XCTAssertEqual(updated.updatedAt, later)
+        XCTAssertEqual(lib.folder(containing: p.id)?.id, folder.id)
+        XCTAssertTrue(lib.isPinned(p.id))
+        XCTAssertEqual(lib.playlists.map(\.id), [other.id, p.id], "it stays where it is")
+    }
+
+    func testCreatePlaylistWithSource() {
+        var lib = UserLibrary()
+        let p = lib.createPlaylist(named: " Détente · 13 déc. ", tracks: [track(1)], source: PlaylistSource(mix: "chill"))
+        XCTAssertEqual(p.name, "Détente · 13 déc.")
+        XCTAssertEqual(lib.playlists.first?.source?.mix, "chill")
+        XCTAssertFalse(p.isHandMade)
+        XCTAssertNil(lib.playlist(catalogId: "chill"))
     }
 }

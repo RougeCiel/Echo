@@ -50,12 +50,14 @@ struct ReleaseView: View {
         }
         .scrollIndicators(.hidden)
         .background { PageBackdrop(url: shown?.artworkURL) }
-        .navigationTitle(shown?.title ?? "")
+        .modifier(ScrollRevealedTitle(title: shown?.title ?? "", after: 380))
         #if !os(tvOS)
         .toolbar {
-            if let url = DeepLink.album(releaseId).webURL {
+            if let shown, let url = DeepLink.album(releaseId).webURL {
+                let line = "\(shown.title) — \(shown.artistLine)"
                 ToolbarItem(placement: .primaryAction) {
-                    ShareLink(item: url, subject: Text(shown?.title ?? ""), message: Text([shown?.title, shown?.artistLine].compactMap { $0 }.joined(separator: " — "))) {
+                    ShareLink(item: url, subject: Text(shown.title), message: Text(line),
+                              preview: .titled(line, artwork: shown.artworkURL)) {
                         Image(systemName: "square.and.arrow.up")
                     }
                     .accessibilityLabel("Partager")
@@ -156,7 +158,8 @@ struct ReleaseView: View {
             if let release {
                 DownloadButton(release: release, iconOnly: compact)
                 Menu {
-                    Button { library.addToPlaylist(release.tracks) } label: {
+                    QueueMenuItems(tracks: release.tracks)
+                    Button { library.addToPlaylist(release.tracks, name: release.title) } label: {
                         Label("Ajouter à une playlist", systemImage: "text.badge.plus")
                     }
                 } label: { Image(systemName: "ellipsis").frame(minWidth: 20 * Metrics.scale, minHeight: 22 * Metrics.scale) }

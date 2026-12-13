@@ -102,6 +102,9 @@ final class PlayerController {
     }
     /// The artist a radio was started from; nil for an album or a list.
     private(set) var radioName: String?
+    /// Tracks autoplay appended (by id): "add to queue" goes before them, and
+    /// the queue shows them apart.
+    private(set) var autoplayIds: Set<String> = []
     /// A radio is being put together (`startRadio`).
     private(set) var isStartingRadio = false
     /// The queue is in shuffled order; `originalQueue` keeps the order to go back to.
@@ -222,6 +225,7 @@ final class PlayerController {
         extendTask?.cancel()
         extendTask = nil
         radioName = nil
+        autoplayIds = []
         if isShuffled {
             originalQueue = tracks
             var generator = SystemRandomNumberGenerator()
@@ -231,6 +235,18 @@ final class PlayerController {
             queue = tracks
             load(start)
         }
+    }
+
+    /// Plays `tracks` in the order given (a mix's energy curve): shuffle,
+    /// when on, is turned off first instead of scrambling them.
+    func playInOrder(_ tracks: [Track], startAt start: Int = 0) {
+        guard tracks.indices.contains(start) else { return }
+        if isShuffled {
+            isShuffled = false
+            originalQueue = []
+            updateRemoteModes()
+        }
+        play(tracks, startAt: start)
     }
 
     /// Plays `tracks` in shuffled order, and leaves shuffle on.
@@ -288,6 +304,11 @@ final class PlayerController {
 
     func next() {
         guard let i = index else { return }
+        // Left within its first 30 s while it played: a sign of taste. Not
+        // while it was still loading (the listener may just be impatient).
+        if let track = current, phase == .playing || phase == .paused, elapsed >= 1, elapsed < 30, duration > 60 {
+            TasteStore.shared.recordSkip(track)
+        }
         if let n = QueueOrder.skip(after: i, count: queue.count, repeat: repeatMode) { load(n) } else { continueAfterEnd(of: i) }
     }
 
@@ -338,6 +359,7 @@ final class PlayerController {
                 self.extendTask = nil
                 self.queue = [self.queue[i]] + picked
                 self.index = 0
+                self.autoplayIds = []
                 self.refreshUpcoming()
             } else {
                 self.play(lead + picked)
@@ -382,6 +404,7 @@ final class PlayerController {
         guard !tracks.isEmpty, let i = index else { return }
         let hadNext = QueueOrder.next(after: i, count: queue.count, repeat: repeatMode) != nil
         queue += tracks
+        autoplayIds.formUnion(tracks.map(\.id))
         if isShuffled { originalQueue += tracks }
         // The current track had nothing to prepare: it has now.
         if !hadNext { refreshUpcoming() }
@@ -409,6 +432,69 @@ final class PlayerController {
     func playAt(_ i: Int) {
         guard queue.indices.contains(i) else { return }
         load(i)
+    }
+
+    // MARK: Editing the queue
+
+    /// Plays `tracks` right after the current one, or now when nothing plays.
+    func playNext(_ tracks: [Track]) {
+        guard !tracks.isEmpty else { return }
+        guard current != nil else { play(tracks); return }
+        insert(tracks, at: QueueEdit.nextSlot(current: index))
+    }
+
+    /// Queues `tracks` after those to come (before what autoplay added), or
+    /// plays them when nothing plays.
+    func addToQueue(_ tracks: [Track]) {
+        guard !tracks.isEmpty else { return }
+        guard current != nil else { play(tracks); return }
+        insert(tracks, at: QueueEdit.laterSlot(in: queue, current: index) { autoplayIds.contains($0.id) })
+    }
+
+    /// Reorders the tracks to come (List's onMove offsets in `queue`).
+    func moveInQueue(from source: IndexSet, to destination: Int) {
+        guard let moved = QueueEdit.move(queue, from: source, to: destination, current: index) else { return }
+        editQueue { queue = moved }
+    }
+
+    /// Removes tracks to come; the current one and those before stay.
+    func removeFromQueue(at offsets: IndexSet) {
+        editQueue {
+            queue = QueueEdit.remove(queue, at: offsets, current: index)
+            if isShuffled { originalQueue = QueueEdit.trimmed(originalQueue, toMatch: queue) { $0.id } }
+        }
+    }
+
+    /// Removes every track to come; the current one plays on.
+    func clearUpcoming() {
+        guard let i = index, i + 1 < queue.count else { return }
+        removeFromQueue(at: IndexSet(integersIn: (i + 1)..<queue.count))
+    }
+
+    private func insert(_ tracks: [Track], at slot: Int) {
+        editQueue {
+            if isShuffled {
+                let o = QueueEdit.originalSlot(for: slot, in: queue, original: originalQueue) { $0.id }
+                originalQueue.insert(contentsOf: tracks, at: o)
+            }
+            queue.insert(contentsOf: tracks, at: slot)
+            // Queued by the listener: theirs now, even if autoplay had it too.
+            autoplayIds.subtract(tracks.map(\.id))
+        }
+    }
+
+    /// The track that follows when this one ends.
+    private var nextTrackId: String? {
+        index.flatMap { QueueOrder.next(after: $0, count: queue.count, repeat: repeatMode) }.map { queue[$0].id }
+    }
+
+    /// Applies a change to the queue; the next track is prepared again when
+    /// it is no longer the same (the one queued for a gapless start goes).
+    private func editQueue(_ change: () -> Void) {
+        let next = nextTrackId
+        change()
+        if nextTrackId != next { refreshUpcoming() }
+        extendIfNeeded()
     }
 
     func seek(to seconds: TimeInterval) {
@@ -514,6 +600,7 @@ final class PlayerController {
         if let known = PlayedSourcesStore.shared.entry(for: track.id), StreamCache.isCached(known.candidate.infoHash),
            !tooHeavy(known.candidate, of: known.release) {
             chosenTorrent[known.release.id] = known.candidate
+            learnGenre(of: known.release)
             do {
                 try await play(track, at: i, from: known.release, listed: known.listed)
                 return
@@ -526,6 +613,7 @@ final class PlayerController {
         do {
             let (release, listed) = try await resolver.playableRelease(for: track)
             try Task.checkCancellation()
+            learnGenre(of: release)
             var lastError: Error
             do {
                 try await play(track, at: i, from: release, listed: listed)
@@ -650,6 +738,14 @@ final class PlayerController {
         try Task.checkCancellation()
         guard !candidates.isEmpty else { throw SourceError.noTorrent(release.title) }
         return Array(candidates.prefix(6))
+    }
+
+    /// The release's genre comes with it: kept for the taste profile and the
+    /// mixes, without asking the catalog again.
+    private func learnGenre(of release: Release) {
+        guard let genre = release.genreId, !release.id.contains(":"),
+              TasteStore.shared.settings.releaseGenres[release.id]?.isEmpty ?? true else { return }
+        TasteStore.shared.learn(releaseGenres: [release.id: genre])
     }
 
     /// A track kept without a cover (saved before the catalog gave one): its
@@ -791,6 +887,7 @@ final class PlayerController {
         unavailable.remove(track.id)
         LibraryStore.shared.update { $0.recordPlay(self.current ?? track) }
         ScrobbleCenter.shared.trackStarted(self.current ?? track)
+        StatsStore.shared.trackStarted(self.current ?? track)
         phase = startPaused ? .paused : .playing
         startPaused = false
         var offset: TimeInterval = 0
@@ -1110,6 +1207,7 @@ final class PlayerController {
         if let url = (item.asset as? AVURLAsset)?.url { playing = (url, upcoming.track) }
         LibraryStore.shared.update { $0.recordPlay(self.current ?? upcoming.track) }
         ScrobbleCenter.shared.trackStarted(self.current ?? upcoming.track)
+        StatsStore.shared.trackStarted(self.current ?? upcoming.track)
         stall.reset()
         fallback.reset()
         observe(item)
@@ -1236,7 +1334,10 @@ final class PlayerController {
         let position = max(0, time.seconds - clipStart)
         // Heard time for scrobbling: small steps forward only, not seeks.
         let step = position - elapsed
-        if phase == .playing, step > 0, step < 1.5 { ScrobbleCenter.shared.heard(step) }
+        if phase == .playing, step > 0, step < 1.5 {
+            ScrobbleCenter.shared.heard(step)
+            StatsStore.shared.heard(step)
+        }
         elapsed = position
     }
 
