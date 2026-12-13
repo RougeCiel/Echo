@@ -17,44 +17,19 @@ struct LibraryView: View {
     @State private var naming: PlaylistNaming?
     @State private var importer = LibraryImporter.shared
     @State private var choosingFile = false
+    @State private var query = ""
+    @State private var scope: LibraryScope = .all
 
     private var library: UserLibrary { store.library }
+    private var isSearching: Bool { !query.trimmingCharacters(in: .whitespaces).isEmpty }
 
     var body: some View {
         NavigationStack(path: $path) {
             List {
-                Section {
-                    link(.liked, "Titres aimés", symbol: "heart.fill", count: library.likedTracks.count)
-                    link(.releases, "Albums", symbol: "square.stack", count: library.savedReleases.count)
-                    link(.artists, "Artistes", symbol: "music.mic", count: library.followedArtists.count)
-                    link(.history, "Historique", symbol: "clock.arrow.circlepath", count: nil)
-                    link(.downloads, "Téléchargements", symbol: "arrow.down.circle", count: downloads.library.releases.count,
-                         detail: downloads.jobs.isEmpty ? nil : "\(downloads.jobs.count) en cours")
-                }
-                Section {
-                    actionRow("Nouvelle playlist", symbol: "plus") { naming = .new(tracks: []) }
-                    actionRow("Nouveau dossier", symbol: "folder.badge.plus") { naming = .newFolder }
-                    ForEach(library.pinned, id: \.self) { id in
-                        if let folder = library.folder(id: id) {
-                            folderLink(folder, pinned: true)
-                        } else if let playlist = library.playlist(id: id) {
-                            playlistLink(playlist, pinned: true)
-                        }
-                    }
-                    ForEach(library.folders.filter { !library.isPinned($0.id) }) { folderLink($0, pinned: false) }
-                    ForEach(library.loosePlaylists.filter { !library.isPinned($0.id) }) { playlistLink($0, pinned: false) }
-                } header: {
-                    LibraryHeader("Playlists")
-                }
-                if !library.history.isEmpty {
-                    Section {
-                        ForEach(library.recentTracks(limit: 5)) { track in
-                            TrackButton(track: track, queue: library.recentTracks(limit: 50))
-                                .monoRow()
-                        }
-                    } header: {
-                        LibraryHeader("Écoutés récemment")
-                    }
+                if isSearching {
+                    LibrarySearchResults(results: LibrarySearch.search(query, in: library), scope: $scope)
+                } else {
+                    collection
                 }
             }
             #if !os(tvOS)
@@ -62,6 +37,10 @@ struct LibraryView: View {
             #endif
             .background(Mono.background.ignoresSafeArea())
             .navigationTitle("Bibliothèque")
+            .searchable(text: $query, prompt: "Dans la bibliothèque")
+            .searchScopes($scope, activation: .onSearchPresentation) {
+                ForEach(LibraryScope.allCases) { Text($0.rawValue).tag($0) }
+            }
             .navigationDestination(for: LibraryRoute.self) { route in
                 switch route {
                 case .liked: LikedTracksView()
@@ -99,6 +78,44 @@ struct LibraryView: View {
                 ImportSheet()
             }
             #endif
+        }
+    }
+
+    /// The library when not searching.
+    @ViewBuilder
+    private var collection: some View {
+        Section {
+            link(.liked, "Titres aimés", symbol: "heart.fill", count: library.likedTracks.count)
+            link(.releases, "Albums", symbol: "square.stack", count: library.savedReleases.count)
+            link(.artists, "Artistes", symbol: "music.mic", count: library.followedArtists.count)
+            link(.history, "Historique", symbol: "clock.arrow.circlepath", count: nil)
+            link(.downloads, "Téléchargements", symbol: "arrow.down.circle", count: downloads.library.releases.count,
+                 detail: downloads.jobs.isEmpty ? nil : "\(downloads.jobs.count) en cours")
+        }
+        Section {
+            actionRow("Nouvelle playlist", symbol: "plus") { naming = .new(tracks: []) }
+            actionRow("Nouveau dossier", symbol: "folder.badge.plus") { naming = .newFolder }
+            ForEach(library.pinned, id: \.self) { id in
+                if let folder = library.folder(id: id) {
+                    folderLink(folder, pinned: true)
+                } else if let playlist = library.playlist(id: id) {
+                    playlistLink(playlist, pinned: true)
+                }
+            }
+            ForEach(library.folders.filter { !library.isPinned($0.id) }) { folderLink($0, pinned: false) }
+            ForEach(library.loosePlaylists.filter { !library.isPinned($0.id) }) { playlistLink($0, pinned: false) }
+        } header: {
+            LibraryHeader("Playlists")
+        }
+        if !library.history.isEmpty {
+            Section {
+                ForEach(library.recentTracks(limit: 5)) { track in
+                    TrackButton(track: track, queue: library.recentTracks(limit: 50))
+                        .monoRow()
+                }
+            } header: {
+                LibraryHeader("Écoutés récemment")
+            }
         }
     }
 
@@ -147,6 +164,130 @@ struct LibraryView: View {
         .monoRow()
     }
 
+}
+
+/// What the library search looks in.
+enum LibraryScope: String, CaseIterable, Identifiable {
+    case all = "Tout", tracks = "Titres", albums = "Albums", artists = "Artistes", playlists = "Playlists"
+    var id: Self { self }
+}
+
+/// The library's matches for the search, by kind.
+private struct LibrarySearchResults: View {
+    let results: LibrarySearch.Results
+    @Binding var scope: LibraryScope
+
+    var body: some View {
+        let all = scope == .all
+        if results.isEmpty {
+            MonoMessage(symbol: "magnifyingglass", title: "Aucun résultat",
+                        message: "Rien de tel dans tes titres aimés, playlists, albums, artistes ou ton historique.")
+                .frame(maxWidth: .infinity)
+                .padding(.top, 40)
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
+        }
+        if (all || scope == .tracks) && !results.tracks.isEmpty {
+            Section {
+                ForEach(all ? Array(results.tracks.prefix(5)) : results.tracks) { track in
+                    TrackButton(track: track, queue: results.tracks).monoRow()
+                }
+                if all && results.tracks.count > 5 {
+                    Button("Afficher les \(results.tracks.count) titres") { withAnimation { scope = .tracks } }
+                        .foregroundStyle(Mono.mutedForeground)
+                        .monoRow()
+                }
+            } header: { LibraryHeader("Titres") }
+        }
+        if (all || scope == .albums) && !results.releases.isEmpty {
+            Section {
+                ForEach(results.releases) { release in
+                    NavigationLink(value: release) {
+                        ResultRow(title: release.title, detail: release.artistLine, artwork: release.artworkURL)
+                    }
+                    .monoRow()
+                }
+            } header: { LibraryHeader("Albums") }
+        }
+        if (all || scope == .artists) && !results.artists.isEmpty {
+            Section {
+                ForEach(results.artists) { artist in
+                    NavigationLink(value: ArtistLink(id: artist.id)) {
+                        ResultRow(title: artist.name, detail: nil, artwork: artist.avatarURL, round: true)
+                    }
+                    .monoRow()
+                }
+            } header: { LibraryHeader("Artistes") }
+        }
+        if (all || scope == .playlists) && !results.playlists.isEmpty {
+            Section {
+                ForEach(results.playlists) { playlist in
+                    NavigationLink(value: LibraryRoute.playlist(playlist.id)) { PlaylistRow(playlist: playlist) }
+                        .monoRow()
+                }
+            } header: { LibraryHeader("Playlists") }
+        }
+    }
+}
+
+/// A cover (or a round photo), a name and a detail line.
+private struct ResultRow: View {
+    let title: String
+    let detail: String?
+    let artwork: URL?
+    var round = false
+
+    var body: some View {
+        HStack(spacing: 12 * Metrics.scale) {
+            ArtworkView(url: artwork, cornerRadius: 6, circle: round, placeholderSymbol: round ? "person.fill" : "music.note")
+                .frame(width: 48 * Metrics.scale, height: 48 * Metrics.scale)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).foregroundStyle(Mono.foreground).lineLimit(1)
+                if let detail {
+                    Text(detail).font(MonoFont.secondary).foregroundStyle(Mono.mutedForeground).lineLimit(1)
+                }
+            }
+        }
+    }
+}
+
+/// The search field and the order menu of a library page.
+private struct LibraryPageControls: ViewModifier {
+    @Binding var query: String
+    var order: Binding<LibrarySearch.Order>?
+    var orders: [LibrarySearch.Order] = LibrarySearch.Order.allCases
+    var prompt = "Rechercher"
+    /// What "title" means on the page ("Nom" for artists).
+    var titleLabel = "Titre"
+
+    func body(content: Content) -> some View {
+        content
+            .searchable(text: $query, prompt: prompt)
+            #if !os(tvOS)
+            .toolbar {
+                if let order {
+                    ToolbarItem(placement: .primaryAction) {
+                        Menu {
+                            Picker("Trier par", selection: order) {
+                                ForEach(orders, id: \.self) { Text(label($0)).tag($0) }
+                            }
+                        } label: {
+                            Image(systemName: "arrow.up.arrow.down")
+                        }
+                        .accessibilityLabel("Trier")
+                    }
+                }
+            }
+            #endif
+    }
+
+    private func label(_ order: LibrarySearch.Order) -> String {
+        switch order {
+        case .recent: return "Ajout récent"
+        case .title: return titleLabel
+        case .artist: return "Artiste"
+        }
+    }
 }
 
 /// A playlist's actions: pin, file in a folder, rename, delete.
@@ -610,13 +751,27 @@ private struct TrackListPage<Empty: View>: View {
     let tracks: [Track]
     @ViewBuilder var empty: Empty
     var trailing: AnyView?
+    /// The order chosen, when the page offers one.
+    var order: Binding<LibrarySearch.Order>?
     @Environment(PlayerController.self) private var player
+    @State private var query = ""
+
+    /// The tracks matching the search, in the order chosen.
+    private var shown: [Track] {
+        let found = LibrarySearch.filter(tracks, query: query) { [$0.title, $0.artistLine, $0.releaseTitle ?? ""] }
+        guard let order else { return found }
+        return LibrarySearch.sorted(found, by: order.wrappedValue, title: \.title, artist: \.primaryArtist)
+    }
 
     var body: some View {
+        let tracks = shown
         ScrollView {
             VStack(alignment: .leading, spacing: 16 * Metrics.scale) {
-                if tracks.isEmpty {
+                if self.tracks.isEmpty {
                     empty.padding(.top, 60)
+                } else if tracks.isEmpty {
+                    MonoMessage(symbol: "magnifyingglass", title: "Aucun résultat", message: "Rien ne correspond à « \(query) ».")
+                        .padding(.top, 60)
                 } else {
                     HStack(spacing: 10 * Metrics.scale) {
                         Button { player.play(tracks) } label: { Label("Lire", systemImage: "play.fill") }
@@ -637,18 +792,21 @@ private struct TrackListPage<Empty: View>: View {
         .scrollIndicators(.hidden)
         .background(Mono.background.ignoresSafeArea())
         .navigationTitle(title)
+        .modifier(LibraryPageControls(query: $query, order: self.tracks.isEmpty ? nil : order,
+                                      prompt: "Titre, artiste ou album"))
     }
 }
 
 private struct LikedTracksView: View {
     @State private var store = LibraryStore.shared
+    @AppStorage("library.liked.order") private var order: LibrarySearch.Order = .recent
 
     var body: some View {
         let tracks = store.library.likedTracks.map(\.item)
         TrackListPage(title: "Titres aimés", tracks: tracks, empty: {
             MonoMessage(symbol: "heart", title: "Aucun titre aimé",
                         message: "Touche le cœur sur l'écran de lecture, ou touche longuement un titre.")
-        }, trailing: AnyView(TracksDownloadButton(tracks: tracks)))
+        }, trailing: AnyView(TracksDownloadButton(tracks: tracks)), order: $order)
     }
 }
 
@@ -671,41 +829,56 @@ private struct HistoryView: View {
 
 private struct SavedReleasesView: View {
     @State private var store = LibraryStore.shared
+    @State private var query = ""
+    @AppStorage("library.albums.order") private var order: LibrarySearch.Order = .recent
 
     var body: some View {
-        CardGridPage(title: "Albums", isEmpty: store.library.savedReleases.isEmpty) {
+        let all = store.library.savedReleases.map(\.item)
+        let found = LibrarySearch.filter(all, query: query) { [$0.title, $0.artistLine] }
+        let releases = LibrarySearch.sorted(found, by: order, title: \.title, artist: { $0.artists.first?.name ?? "" })
+        CardGridPage(title: "Albums", isEmpty: all.isEmpty, noMatch: releases.isEmpty ? query : nil) {
             MonoMessage(symbol: "square.stack", title: "Aucun album",
                         message: "Touche le cœur sur la page d'un album pour l'ajouter ici.")
         } cards: {
-            ForEach(store.library.savedReleases, id: \.item.id) { saved in
-                NavigationLink(value: saved.item) { ReleaseCard(release: saved.item) }
+            ForEach(releases) { release in
+                NavigationLink(value: release) { ReleaseCard(release: release) }
                     .buttonStyle(MonoCardButtonStyle())
             }
         }
+        .modifier(LibraryPageControls(query: $query, order: all.isEmpty ? nil : $order, prompt: "Album ou artiste"))
     }
 }
 
 private struct FollowedArtistsView: View {
     @State private var store = LibraryStore.shared
+    @State private var query = ""
+    @AppStorage("library.artists.order") private var order: LibrarySearch.Order = .recent
 
     var body: some View {
-        CardGridPage(title: "Artistes", isEmpty: store.library.followedArtists.isEmpty, minimum: Metrics.artistCardWidth) {
+        let all = store.library.followedArtists
+        let found = LibrarySearch.filter(all, query: query) { [$0.item.name] }
+        let artists = LibrarySearch.sorted(found, by: order, title: \.item.name, artist: \.item.name)
+        CardGridPage(title: "Artistes", isEmpty: all.isEmpty, noMatch: artists.isEmpty ? query : nil, minimum: Metrics.artistCardWidth) {
             MonoMessage(symbol: "music.mic", title: "Aucun artiste suivi",
                         message: "Touche Suivre sur la page d'un artiste.")
         } cards: {
-            ForEach(store.library.followedArtists, id: \.item.id) { saved in
+            ForEach(artists, id: \.item.id) { saved in
                 NavigationLink(value: ArtistLink(id: saved.item.id)) {
                     ArtistCard(name: saved.item.name, avatarURL: saved.item.avatarURL)
                 }
                 .buttonStyle(MonoCardButtonStyle())
             }
         }
+        .modifier(LibraryPageControls(query: $query, order: all.isEmpty ? nil : $order,
+                                      orders: [.recent, .title], prompt: "Artiste", titleLabel: "Nom"))
     }
 }
 
 private struct CardGridPage<Empty: View, Cards: View>: View {
     let title: String
     let isEmpty: Bool
+    /// The search, when nothing matches it.
+    var noMatch: String?
     var minimum: CGFloat = Metrics.cardWidth
     @ViewBuilder var empty: Empty
     @ViewBuilder var cards: Cards
@@ -714,6 +887,9 @@ private struct CardGridPage<Empty: View, Cards: View>: View {
         ScrollView {
             if isEmpty {
                 empty.padding(.top, 60)
+            } else if let noMatch {
+                MonoMessage(symbol: "magnifyingglass", title: "Aucun résultat", message: "Rien ne correspond à « \(noMatch) ».")
+                    .padding(.top, 60)
             } else {
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: minimum), spacing: 16 * Metrics.scale, alignment: .top)],
                           alignment: .leading, spacing: 20 * Metrics.scale) { cards }
