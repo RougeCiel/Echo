@@ -136,4 +136,53 @@ final class OfflineLibraryTests: XCTestCase {
         XCTAssertNil(library.track(id: "t3"))
         XCTAssertEqual(OfflineLibrary.load(from: url.appendingPathExtension("missing")), OfflineLibrary())
     }
+
+    func testYouTubeFileNames() {
+        let t = Track(id: "t3", title: "AC/DC: Live?", artists: [artist], duration: 1, trackNumber: 3)
+        XCTAssertEqual(OfflineFileNames.youtubeFolder(releaseId: "42"), "youtube-42")
+        XCTAssertEqual(OfflineFileNames.youtubeFile(t), "03 AC-DC- Live-.m4a")
+        XCTAssertEqual(OfflineFileNames.youtubeFile(t, distinct: true), "03 AC-DC- Live- (t3).m4a")
+        XCTAssertEqual(OfflineFileNames.youtubeFile(Track(id: "a/b", title: "", artists: [], duration: 1), distinct: true), "a-b (a-b).m4a")
+        // Unchanged by the shared helper.
+        XCTAssertEqual(OfflineFileNames.bandcampFile(t), "03 AC-DC- Live-.mp3")
+    }
+
+    /// A torrent lacking a track, the track from YouTube: one release, two folders; the
+    /// album whole once every track is kept; a later whole torrent replaces YouTube's file.
+    func testTorrentAndYouTubeTracksMakeOneRelease() {
+        let hash = String(repeating: "A", count: 40), yt = OfflineFileNames.youtubeFolder(releaseId: "r1")
+        var library = OfflineLibrary()
+        library.upsert(OfflineRelease(release: release, infoHash: hash, torrentName: "x",
+                                      tracks: [OfflineTrack(track: track(1, "One More Time"), path: "\(hash)/01.flac")], bytes: 30, isPartial: true))
+        XCTAssertFalse(library.markWholeIfComplete(id: "r1"), "two tracks missing")
+        for n in [2, 3] {
+            let extra = OfflineRelease(release: release, infoHash: yt, torrentName: "YouTube · AAC 128 kbit/s",
+                                       tracks: [OfflineTrack(track: track(n, "T\(n)"), path: "\(yt)/0\(n) T\(n).m4a")], bytes: 5, isPartial: true)
+            library.upsert(library.release(id: "r1").map { $0.merging(extra) } ?? extra)
+        }
+        let mixed = library.release(id: "r1")
+        XCTAssertEqual(mixed?.folders, [hash, yt])
+        XCTAssertEqual(mixed?.bytes, 40)
+        XCTAssertEqual(mixed?.playableTracks.map(\.id), ["t1", "t2", "t3"])
+        XCTAssertEqual(mixed?.isPartial, true)
+        XCTAssertEqual(library.track(id: "t2")?.path, "\(yt)/02 T2.m4a")
+
+        XCTAssertTrue(library.markWholeIfComplete(id: "r1"))
+        XCTAssertEqual(library.release(id: "r1")?.isPartial, false)
+        XCTAssertFalse(library.markWholeIfComplete(id: "r1"), "already whole")
+        XCTAssertFalse(library.markWholeIfComplete(id: "nope"))
+
+        let whole = OfflineRelease(release: release, infoHash: hash, torrentName: "x",
+                                   tracks: (1...3).map { OfflineTrack(track: track($0, "T\($0)"), path: "\(hash)/0\($0).flac") }, bytes: 75)
+        XCTAssertEqual(library.release(id: "r1")?.orphans(mergingIn: whole), ["\(yt)/02 T2.m4a", "\(yt)/03 T3.m4a"])
+    }
+
+    /// A release whose catalog lists no tracks is never whole by default.
+    func testReleaseWithoutTrackListIsNotMarkedWhole() {
+        var library = OfflineLibrary()
+        let bare = Release(id: "r2", title: "?", artists: [artist])
+        library.upsert(OfflineRelease(release: bare, infoHash: "youtube-r2", torrentName: "YouTube",
+                                      tracks: [OfflineTrack(track: track(1, "One"), path: "youtube-r2/01 One.m4a")], bytes: 1, isPartial: true))
+        XCTAssertFalse(library.markWholeIfComplete(id: "r2"))
+    }
 }

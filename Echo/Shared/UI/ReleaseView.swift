@@ -190,6 +190,10 @@ struct ReleaseView: View {
                         Text("Recherche sur Bandcamp et Audiomack…")
                     }
                     .foregroundStyle(Mono.mutedForeground)
+                } else if SourceSettings.shared.youtubeFallback {
+                    // No torrent nor direct source: YouTube stands in, playback and downloads.
+                    Label("YouTube · AAC 128 kbit/s", systemImage: "play.rectangle.fill")
+                        .foregroundStyle(Mono.mutedForeground)
                 } else {
                     Label("Aucune source", systemImage: "antenna.radiowaves.left.and.right.slash")
                         .foregroundStyle(Mono.warning)

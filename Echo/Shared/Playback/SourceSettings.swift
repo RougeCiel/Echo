@@ -2,7 +2,7 @@ import Foundation
 import EchoKit
 import Observation
 
-/// The user's Audiomack key, in the Keychain.
+/// The user's Audiomack key, in the Keychain, and the YouTube fallback.
 @MainActor @Observable
 final class SourceSettings {
     static let shared = SourceSettings()
@@ -11,6 +11,12 @@ final class SourceSettings {
         case running
         case ok(Int)
         case failed(String)
+    }
+
+    /// A track no torrent nor direct source plays comes from YouTube (looked up
+    /// alongside the torrents). On by default.
+    var youtubeFallback: Bool = UserDefaults.standard.object(forKey: "sources.youtubeFallback") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(youtubeFallback, forKey: "sources.youtubeFallback") }
     }
 
     /// The user's Audiomack API key (requested from Audiomack), both in the Keychain.

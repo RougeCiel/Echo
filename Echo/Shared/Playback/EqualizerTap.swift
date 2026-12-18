@@ -72,13 +72,20 @@ final class ItemTags: @unchecked Sendable {
     }
 
     /// The tags in the first megabyte of `url` (local file or the engine's
-    /// HTTP stream, whose first pieces are fetched first anyway).
+    /// HTTP stream, whose first pieces are fetched first anyway). A local MP4
+    /// (M4A, YouTube files) whose `moov` comes after its audio: its `moov` too.
     static func read(_ url: URL) async -> ReplayGainTags? {
         let length = 1 << 20
         if url.isFileURL {
             guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
             defer { try? handle.close() }
-            return (try? handle.read(upToCount: length)).flatMap(ReplayGainTags.read)
+            guard let head = try? handle.read(upToCount: length) else { return nil }
+            if let tags = ReplayGainTags.read(head) { return tags }
+            guard ReplayGainTags.isMP4(head), let size = try? handle.seekToEnd() else { return nil }
+            return ReplayGainTags.readMP4(length: Int64(size)) { offset, count in
+                guard (try? handle.seek(toOffset: UInt64(offset))) != nil else { return nil }
+                return try? handle.read(upToCount: count)
+            }
         }
         var request = URLRequest(url: url, timeoutInterval: 30)
         request.setValue("bytes=0-\(length - 1)", forHTTPHeaderField: "Range")

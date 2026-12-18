@@ -10,6 +10,7 @@ struct SettingsView: View {
     @State private var quality = ReleaseMatching.Preferences.stored()
     @State private var audio = EqualizerStore.shared
     @State private var address = PublicAddress.shared
+    @State private var sources = SourceSettings.shared
     @Environment(PlayerController.self) private var player
 
     var body: some View {
@@ -17,7 +18,7 @@ struct SettingsView: View {
             Form {
                 Section {
                     LabeledContent("Utilisé") {
-                        Text("\(Format.bytes(cache.totalBytes)) · \(cache.torrentCount) torrent\(cache.torrentCount > 1 ? "s" : "")")
+                        Text(cacheUsage)
                             .monospacedDigit()
                             .foregroundStyle(Mono.mutedForeground)
                     }
@@ -31,9 +32,9 @@ struct SettingsView: View {
                     Button("Vider le cache", role: .destructive) { confirmClear = true }
                         .monoRow()
                 } header: {
-                    sectionTitle("Cache des torrents")
+                    sectionTitle("Cache d'écoute")
                 } footer: {
-                    Text("Les albums écoutés restent sur l'appareil et redémarrent sans réseau. Au-delà de la taille maximale, les moins récemment écoutés sont supprimés. Rien n'est partagé en dehors de la lecture.")
+                    Text("Les albums écoutés restent sur l'appareil et redémarrent sans réseau. Les titres lus depuis YouTube y sont gardés aussi (au plus un dixième de la taille maximale) : réécoutés, ils repartent sans nouveau téléchargement. Au-delà, les moins récemment écoutés sont supprimés. Rien n'est partagé en dehors de la lecture.")
                         .foregroundStyle(Mono.mutedForeground)
                 }
                 Section {
@@ -49,7 +50,7 @@ struct SettingsView: View {
                         SourcesView()
                     } label: {
                         LabeledContent("Sources") {
-                            Text("4 intégrées").foregroundStyle(Mono.mutedForeground)
+                            Text(sources.youtubeFallback ? "4 intégrées · YouTube" : "4 intégrées").foregroundStyle(Mono.mutedForeground)
                         }
                     }
                     .monoRow()
@@ -140,7 +141,7 @@ struct SettingsView: View {
                 } header: {
                     sectionTitle("Sortie audio")
                 } footer: {
-                    Text("La normalisation lit les valeurs ReplayGain des fichiers (FLAC, MP3) pour lisser le volume d'un titre à l'autre, sans jamais saturer ; un fichier sans ces valeurs est lu tel quel. Le crossfeed mélange un peu chaque canal dans l'autre oreille pour une écoute au casque moins fatigante.")
+                    Text("La normalisation lit les valeurs ReplayGain des fichiers (FLAC, MP3, M4A ; pour un titre lu depuis YouTube, d'après le volume mesuré par YouTube) pour lisser le volume d'un titre à l'autre, sans jamais saturer ; un fichier sans ces valeurs est lu tel quel. Le crossfeed mélange un peu chaque canal dans l'autre oreille pour une écoute au casque moins fatigante.")
                         .foregroundStyle(Mono.mutedForeground)
                 }
                 Section {
@@ -206,12 +207,19 @@ struct SettingsView: View {
             .background(Mono.background.ignoresSafeArea())
             .navigationTitle("Réglages")
             .onAppear { cache.refresh() }
-            .confirmationDialog("Supprimer les albums gardés sur l'appareil ?", isPresented: $confirmClear) {
+            .confirmationDialog("Supprimer les albums et les titres YouTube gardés sur l'appareil ?", isPresented: $confirmClear) {
                 Button("Vider le cache", role: .destructive) { cache.clear() }
             } message: {
                 Text("Le titre en cours de lecture est conservé.")
             }
         }
+    }
+
+    /// "1,2 Go · 5 torrents · 3 titres YouTube": what the cache holds.
+    private var cacheUsage: String {
+        var text = "\(Format.bytes(cache.totalBytes)) · \(cache.torrentCount) torrent\(cache.torrentCount > 1 ? "s" : "")"
+        if cache.youtubeCount > 0 { text += " · \(cache.youtubeCount) titre\(cache.youtubeCount > 1 ? "s" : "") YouTube" }
+        return text
     }
 
     /// "Rap, Électro" (the favourite genres), or nothing yet.

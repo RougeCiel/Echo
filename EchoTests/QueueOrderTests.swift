@@ -165,6 +165,18 @@ final class OfflineFileNamesTests: XCTestCase {
         XCTAssertEqual(OfflineFileNames.bandcampFile(Track(id: "9", title: "...", artists: [], duration: 1)), "9.mp3")
         XCTAssertEqual(OfflineFileNames.bandcampFolder(releaseId: "42"), "bandcamp-42")
     }
+
+    /// File names are limited in bytes: a long Japanese title (3 bytes a character) is cut to fit, between characters.
+    func testLongNamesFitInBytes() {
+        let title = String(repeating: "東京", count: 100)
+        let t = Track(id: String(repeating: "x", count: 60), title: title, artists: [], duration: 1, trackNumber: 3)
+        let name = OfflineFileNames.youtubeFile(t, distinct: true)
+        XCTAssertLessThanOrEqual(name.utf8.count, 255)
+        XCTAssertTrue(name.hasPrefix("03 東京東京"))
+        XCTAssertEqual(OfflineFileNames.safe(title, fallback: "-").utf8.count, 108, "36 characters of 3 bytes")
+        XCTAssertEqual(OfflineFileNames.safe("é" + String(repeating: "a", count: 200), fallback: "-", limit: 5), "éaaa")
+        XCTAssertEqual(OfflineFileNames.safe(String(repeating: "a", count: 200), fallback: "-").count, 110)
+    }
 }
 
 final class DeezerCoverTests: XCTestCase {

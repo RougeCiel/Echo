@@ -118,12 +118,15 @@ public struct ReplayGainTags: Equatable, Sendable {
 
     var isEmpty: Bool { trackGain == nil && albumGain == nil }
 
-    /// From the first bytes of a file: FLAC Vorbis comments or ID3v2 TXXX
-    /// frames (MP3). Nil when the file has none.
+    /// From the first bytes of a file: FLAC Vorbis comments, ID3v2 TXXX
+    /// frames (MP3), or iTunes freeform atoms (MP4/M4A, when its `moov` is in
+    /// `data`; else see `readMP4(length:read:)`). Nil when the file has none.
     public static func read(_ data: Data) -> ReplayGainTags? {
         let bytes = [UInt8](data)
         var tags = ReplayGainTags()
-        if bytes.starts(with: Array("fLaC".utf8)) {
+        if isMP4(data) {
+            readMP4(bytes, in: 0..<bytes.count) { tags.set($0, $1) }
+        } else if bytes.starts(with: Array("fLaC".utf8)) {
             readFLAC(bytes) { tags.set($0, $1) }
         } else if bytes.starts(with: Array("ID3".utf8)) {
             readID3(bytes) { tags.set($0, $1) }

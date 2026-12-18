@@ -18,6 +18,10 @@ import UIKit
 ///
 /// A torrent the player holds is not joined (a second streamer would be a
 /// guest, which cannot prefetch): its download waits for playback to leave it.
+///
+/// Tracks no torrent has come from Bandcamp, then (the YouTube fallback on)
+/// from YouTube, track by track: the .m4a `YouTubeAudioFiles` builds, linked
+/// into Downloads/youtube-<release id>/. A release may mix the three.
 @MainActor
 @Observable
 final class DownloadManager {
@@ -94,6 +98,8 @@ final class DownloadManager {
 
     @ObservationIgnored private var active: ActiveDownload?
     @ObservationIgnored private var runTask: Task<Void, Never>?
+    /// The release `runTask` downloads, whatever its step (torrent, Bandcamp, YouTube).
+    @ObservationIgnored private var runningId: String?
     @ObservationIgnored private let resolver: SourceResolver
     @ObservationIgnored private let catalog: any MusicCatalog
 
@@ -211,11 +217,12 @@ final class DownloadManager {
     }
 
     func cancel(_ releaseId: String) {
-        if active?.releaseId == releaseId {
+        if runningId == releaseId {
             active?.stop()
             active = nil
             runTask?.cancel()
             runTask = nil
+            runningId = nil
             StreamCache.shared.downloading = []
         }
         jobs.removeAll { $0.id == releaseId }
@@ -225,6 +232,8 @@ final class DownloadManager {
     /// Deletes a downloaded release's files (a torrent folder another release
     /// still uses keeps its files).
     func remove(_ releaseId: String) {
+        // Its download stops first: it would store its tracks again.
+        if jobs.contains(where: { $0.id == releaseId }) { cancel(releaseId) }
         guard let removed = library.remove(id: releaseId) else { return }
         save()
         // Per torrent folder: its files only when another release uses it too.
@@ -256,10 +265,13 @@ final class DownloadManager {
         #endif
         guard runTask == nil, let job = jobs.first(where: { $0.state == .queued || $0.state == .waitingForPlayback }) else { return }
         let id = job.id
+        runningId = id
         runTask = Task { [weak self] in
             await self?.run(id)
-            guard let self else { return }
+            // Cancelled: `cancel` already moved on to the next job.
+            guard let self, !Task.isCancelled else { return }
             self.runTask = nil
+            self.runningId = nil
             self.pump()
         }
     }
@@ -277,8 +289,12 @@ final class DownloadManager {
         do {
             if release.tracks.isEmpty { release = try await catalog.release(id: release.id) }
             let wanted = release.tracks.filter { only?.contains($0.id) ?? true }
+            // Tracks this run kept, from any source.
+            var got = Set<String>()
             let candidates = await resolver.candidates(for: release).map(\.candidate)
             var lastError: Error = SourceError.noTorrent(release.title)
+            // A torrent that has the release but did not come (no peers, stalled): it may later.
+            var torrentMayComeLater = false
             for candidate in candidates.prefix(4) {
                 try Task.checkCancellation()
                 // The player holds this torrent: wait for it to move on.
@@ -301,16 +317,10 @@ final class DownloadManager {
                     active = nil
                     StreamCache.shared.downloading = []
                     store(offline)
-                    // Tracks the torrent lacks: from Bandcamp, if it has them.
-                    let got = Set(offline.tracks.map(\.track.id))
-                    let missing = wanted.filter { !got.contains($0.id) }
-                    if !missing.isEmpty, var extra = try await downloadFromBandcamp(release, tracks: missing, job: id) {
-                        extra.isPartial = true // adds to the torrent's tracks
-                        store(extra)
-                    }
-                    jobs.removeAll { $0.id == id }
+                    torrentMayComeLater = false
+                    got.formUnion(offline.tracks.map(\.track.id))
                     log.info("Downloaded \(release.title, privacy: .public): \(offline.tracks.count) tracks")
-                    return
+                    break
                 } catch is CancellationError {
                     active = nil
                     StreamCache.shared.downloading = []
@@ -319,21 +329,71 @@ final class DownloadManager {
                     active = nil
                     StreamCache.shared.downloading = []
                     lastError = error
+                    if case ActiveDownload.Failure.notInTorrent = error {} else { torrentMayComeLater = true }
                     log.error("Download of \(release.title, privacy: .public) from \(candidate.name, privacy: .public) failed: \(error.localizedDescription, privacy: .public)")
                 }
             }
-            // No torrent: Bandcamp, if it streams the tracks.
-            if let offline = try await downloadFromBandcamp(release, tracks: wanted, job: id) {
-                store(offline)
-                jobs.removeAll { $0.id == id }
-                log.info("Downloaded \(release.title, privacy: .public) from Bandcamp: \(offline.tracks.count) tracks")
-                return
+            // Tracks no torrent has: from Bandcamp, if it has them.
+            let missing = wanted.filter { !got.contains($0.id) }
+            if !missing.isEmpty, var extra = try await downloadFromBandcamp(release, tracks: missing, job: id) {
+                if !got.isEmpty { extra.isPartial = true } // adds to the torrent's tracks
+                store(extra)
+                got.formUnion(extra.tracks.map(\.track.id))
+                log.info("Downloaded \(release.title, privacy: .public) from Bandcamp: \(extra.tracks.count) tracks")
             }
-            throw lastError
+            // The rest, last: from YouTube, track by track (each one kept as soon as it is on disk).
+            var youtubeError: Error?
+            var fromYouTube = Set<String>()
+            let left = wanted.filter { !got.contains($0.id) && !isDownloaded($0.id) && Self.youtubeMayStandIn(for: $0) }
+            if !left.isEmpty, SourceSettings.shared.youtubeFallback {
+                let result = try await downloadFromYouTube(release, tracks: left, job: id)
+                fromYouTube = result.kept
+                got.formUnion(result.kept)
+                youtubeError = result.error
+                log.info("Downloaded \(release.title, privacy: .public) from YouTube: \(result.kept.count)/\(left.count) tracks")
+            }
+            try Task.checkCancellation()
+            // Whole once every track is kept; not when YouTube stood in for a torrent that may come
+            // later: its album page offers the download again, the torrent's files then replace YouTube's.
+            if torrentMayComeLater && !fromYouTube.isEmpty {
+                log.info("\(release.title, privacy: .public): kept from YouTube while its torrent failed, left partial")
+            } else if library.markWholeIfComplete(id: release.id) {
+                save()
+            }
+            // Tracks YouTube failed to get (the network, a refusal): the job fails, its retry asks for those.
+            let stillMissing = Set(wanted.map(\.id).filter { !isDownloaded($0) })
+            if let youtubeError, !stillMissing.isEmpty {
+                update(id) { $0.only = stillMissing }
+                throw youtubeError
+            }
+            // Done when a source gave tracks (the others are not found anywhere), or every one asked for was kept before.
+            guard !got.isEmpty || (!wanted.isEmpty && stillMissing.isEmpty) else {
+                if !left.isEmpty, SourceSettings.shared.youtubeFallback, case SourceError.noTorrent = lastError {
+                    throw DownloadFailure.nowhere(release.title)
+                }
+                throw lastError
+            }
+            jobs.removeAll { $0.id == id }
         } catch is CancellationError {
             return
         } catch {
+            // Cancelled (a request failing with it): the job is gone, maybe queued again.
+            guard !Task.isCancelled else { return }
             update(id) { $0.state = .failed(error.localizedDescription) }
+        }
+    }
+
+    enum DownloadFailure: Error, LocalizedError {
+        /// No torrent, no direct source, no YouTube video.
+        case nowhere(String)
+        /// YouTube's search or player failed (the network, a bot check): not "no video".
+        case youtubeUnreachable
+
+        var errorDescription: String? {
+            switch self {
+            case .nowhere(let title): return "Aucune source pour « \(title) » : ni torrent, ni YouTube."
+            case .youtubeUnreachable: return "YouTube ne répond pas pour l'instant, réessayez plus tard."
+            }
         }
     }
 
@@ -389,10 +449,117 @@ final class DownloadManager {
                               bytes: bytes, isPartial: kept.count < release.tracks.count)
     }
 
+    // MARK: YouTube
+
+    /// A catalog track YouTube may stand in for: not a DJ set nor an Audiomack song (as for playback).
+    nonisolated static func youtubeMayStandIn(for track: Track) -> Bool {
+        DJSet.path(of: track) == nil && AudiomackSong.id(of: track) == nil
+    }
+
+    /// `tracks` of `release` from YouTube: one .m4a each (AAC, ReplayGain tags, see
+    /// `YouTubeAudioFiles`), hard-linked from the YouTube cache into the release's
+    /// `youtube-<id>` folder and kept in the library at once, so a relaunch goes on after
+    /// it. Throws only when cancelled; `error`: the last failure of a track (not "no video").
+    private func downloadFromYouTube(_ release: Release, tracks: [Track], job id: String) async throws
+        -> (kept: Set<String>, error: Error?) {
+        update(id) { $0.state = .searching; $0.torrentName = YouTubeSource.sourceName; $0.progress = 0; $0.speed = 0 }
+        let folder = OfflineFileNames.youtubeFolder(releaseId: release.id)
+        var kept = Set<String>()
+        var lastError: Error?
+        for (n, listed) in tracks.enumerated() {
+            try Task.checkCancellation()
+            update(id) { $0.state = .searching; $0.progress = Double(n) / Double(tracks.count) }
+            // The album in the file's tags.
+            var track = listed
+            if track.releaseTitle?.isEmpty ?? true { track.releaseTitle = release.title }
+            do {
+                guard let (path, codec) = try await keepFromYouTube(track, in: folder, building: {
+                    self.update(id) { $0.state = .downloading }
+                }) else {
+                    log.info("No YouTube video for \(track.title, privacy: .public)")
+                    continue
+                }
+                let url = Self.directory.appendingPathComponent(path)
+                let bytes = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int64) ?? 0
+                let source = [YouTubeSource.sourceName, codec].compactMap { $0 }.joined(separator: " · ")
+                store(OfflineRelease(release: release, infoHash: folder, torrentName: source,
+                                     tracks: [OfflineTrack(track: track, path: path)], bytes: bytes, isPartial: true))
+                kept.insert(track.id)
+                update(id) { $0.state = .downloading; $0.progress = Double(n + 1) / Double(tracks.count) }
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                lastError = error
+                log.error("YouTube download of \(track.title, privacy: .public) failed: \(error.localizedDescription, privacy: .public)")
+                // Not answering for this track: not for the next ones either (each would wait for its timeouts).
+                if case DownloadFailure.youtubeUnreachable = error { break }
+            }
+        }
+        return (kept, lastError)
+    }
+
+    /// One track's YouTube file linked to `folder`/"03 Title.m4a": the cache's file when
+    /// YouTube's match of it was built before (played), else built now (`building` called
+    /// first). nil when YouTube has no video of it; `codec` nil for a reused file.
+    private func keepFromYouTube(_ track: Track, in folder: String, building: () -> Void) async throws
+        -> (path: String, codec: String?)? {
+        var path = folder + "/" + OfflineFileNames.youtubeFile(track)
+        // Two tracks of the release with the same name.
+        if library.usesFile(path) { path = folder + "/" + OfflineFileNames.youtubeFile(track, distinct: true) }
+        let destination = Self.directory.appendingPathComponent(path)
+        let files = YouTubeAudioFiles.shared
+        for attempt in 0..<2 {
+            let file: URL
+            let codec: String?
+            if attempt == 0, let match = await YouTubeSource.shared.match(for: track), let cached = files.cachedFile(videoId: match.videoId) {
+                file = cached
+                codec = nil
+            } else {
+                try Task.checkCancellation()
+                let stream = await YouTubeSource.shared.stream(for: track)
+                try Task.checkCancellation()
+                guard let stream else {
+                    // No video, or YouTube not answering (then the job fails, to be retried).
+                    if await YouTubeSource.shared.knowsNoVideo(of: track) { return nil }
+                    throw DownloadFailure.youtubeUnreachable
+                }
+                building()
+                file = try await files.file(for: stream, track: track)
+                codec = stream.codecLabel
+            }
+            try Task.checkCancellation()
+            // Built for the player (without the album) or by another caller: this track's tags.
+            await files.retag(file, for: track)
+            do {
+                // A hard link: the cache's copy may play meanwhile, or be pruned (the download keeps its file).
+                try await Task.detached(priority: .utility) {
+                    try? FileManager.default.removeItem(at: destination) // a leftover no release uses
+                    try ActiveDownload.link(file, to: destination)
+                }.value
+                // Cancelled meanwhile (the release deleted, the job cancelled): not kept.
+                if Task.isCancelled {
+                    try? FileManager.default.removeItem(at: destination)
+                    throw CancellationError()
+                }
+                return (path, codec)
+            } catch {
+                // Pruned from the cache meanwhile: built again.
+                guard attempt == 0, !FileManager.default.fileExists(atPath: file.path) else {
+                    throw ActiveDownload.Failure.disk(error.localizedDescription)
+                }
+            }
+        }
+        return nil
+    }
+
+    /// Writes the library off the main thread, in order: a serial queue, so that an
+    /// older snapshot never lands after a newer one.
     private func save() {
         let library = self.library
-        DispatchQueue.global(qos: .utility).async { try? library.save(to: Self.libraryURL) }
+        Self.saveQueue.async { try? library.save(to: Self.libraryURL) }
     }
+
+    private nonisolated static let saveQueue = DispatchQueue(label: "com.monochrome.downloads.save", qos: .utility)
 }
 
 private let log = Logger(subsystem: "com.monochrome", category: "downloads")

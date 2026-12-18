@@ -257,6 +257,33 @@ final class SourceResolverTests: XCTestCase {
         let r = makeRelease("Discovery", ["Daft Punk"])
         let first = await resolver.candidates(for: r)
         XCTAssertTrue(first.isEmpty)
+        // Nothing heard from it: not a "no torrent".
+        let nothing = await resolver.foundNothing(for: r.id)
+        XCTAssertFalse(nothing)
+    }
+
+    /// "No torrent" is believed only when most providers answered it.
+    func testFoundNothingOnlyWhenMostProvidersAnswered() async {
+        let r = makeRelease("Discovery", ["Daft Punk"])
+        let empty = StubProvider(name: "empty", results: [])
+        let slow = StubProvider(name: "slow", results: [], delay: 2)
+        let answered = SourceResolver(providers: [empty, empty, slow], catalog: DeezerCatalog(transport: RoutedTransport([])), providerDeadline: 0.2)
+        _ = await answered.candidates(for: r)
+        let conclusive = await answered.foundNothing(for: r.id)
+        XCTAssertTrue(conclusive)
+        let timedOut = SourceResolver(providers: [empty, slow, slow], catalog: DeezerCatalog(transport: RoutedTransport([])), providerDeadline: 0.2)
+        _ = await timedOut.candidates(for: r)
+        let inconclusive = await timedOut.foundNothing(for: r.id)
+        XCTAssertFalse(inconclusive)
+        // A torrent found: not "nothing".
+        let found = SourceResolver(providers: [StubProvider(name: "p", results: [candidate("Daft Punk - Discovery [FLAC]")])],
+                                   catalog: DeezerCatalog(transport: RoutedTransport([])))
+        _ = await found.candidates(for: r)
+        let some = await found.foundNothing(for: r.id)
+        XCTAssertFalse(some)
+        XCTAssertFalse(SourceResolver.isConclusive(answered: 0, of: 0))
+        XCTAssertTrue(SourceResolver.isConclusive(answered: 3, of: 5))
+        XCTAssertFalse(SourceResolver.isConclusive(answered: 2, of: 4))
     }
 }
 
