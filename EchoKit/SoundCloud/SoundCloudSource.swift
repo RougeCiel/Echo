@@ -57,7 +57,8 @@ public enum SoundCloudStream: Sendable, Equatable {
 ///
 /// Playable: a transcoding that is neither encrypted (DRM: then nothing of
 /// the track plays, its plain entries answer 404) nor a 30 s preview
-/// (`snipped`, label tracks for subscribers). AAC HLS first, else the MP3.
+/// (`snipped`, label tracks for subscribers). AAC HLS first, else the MP3;
+/// a format that answers 404 gives way to the next one.
 public actor SoundCloudSource {
     public static let shared = SoundCloudSource()
     public static let sourceName = "SoundCloud"
@@ -73,6 +74,7 @@ public actor SoundCloudSource {
     private let defaults: UserDefaults
     private var clientId: String?
     private var lastRefresh: Date?
+    private var lastRefreshWorked = false
     private var refreshing: Task<String?, Never>?
     /// Off in Réglages › Sources: no search, no match.
     public private(set) var isEnabled = true
@@ -116,23 +118,33 @@ public actor SoundCloudSource {
         guard let data = try? await get(Self.api.appendingPathComponent("tracks/\(id)")),
               let item = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let track = Self.parseTrack(item) else { return nil }
-        guard let choice = track.transcoding else {
+        guard !track.transcodings.isEmpty else {
             log.notice("\(id, privacy: .public): nothing playable")
             return nil
         }
-        var components = URLComponents(url: choice.url, resolvingAgainstBaseURL: false)!
-        components.queryItems = (components.queryItems ?? []) + [URLQueryItem(name: "track_authorization", value: track.authorization)]
-        guard let url = components.url, let answer = try? await get(url),
-              let object = try? JSONSerialization.jsonObject(with: answer) as? [String: Any],
-              let location = (object["url"] as? String).flatMap(URL.init(string:)) else {
-            log.error("\(id, privacy: .public): stream URL not resolved")
-            return nil
+        // One format can answer 404 while the next one plays: try them in order.
+        for choice in track.transcodings {
+            var components = URLComponents(url: choice.url, resolvingAgainstBaseURL: false)!
+            components.queryItems = (components.queryItems ?? []) + [URLQueryItem(name: "track_authorization", value: track.authorization)]
+            let answer: Data
+            do {
+                answer = try await get(components.url!)
+            } catch CatalogError.http(404) {
+                log.notice("\(id, privacy: .public): \(choice.preset, privacy: .public) gone, trying the next format")
+                continue
+            } catch {
+                break
+            }
+            guard let object = try? JSONSerialization.jsonObject(with: answer) as? [String: Any],
+                  let location = (object["url"] as? String).flatMap(URL.init(string:)) else { break }
+            log.notice("\(id, privacy: .public): \(choice.preset, privacy: .public) \(choice.isHLS ? "HLS" : "progressive", privacy: .public)")
+            guard choice.isHLS else { return .progressive(location) }
+            return .hls(YouTubeStream(videoId: "soundcloud-\(id)", url: location, headers: ["User-Agent": Self.userAgent],
+                                      title: track.track.title, channel: track.track.uploader, duration: track.track.duration,
+                                      kind: .upload, expires: Self.expiry(of: location), codecLabel: choice.label))
         }
-        log.notice("\(id, privacy: .public): \(choice.preset, privacy: .public) \(choice.isHLS ? "HLS" : "progressive", privacy: .public)")
-        guard choice.isHLS else { return .progressive(location) }
-        return .hls(YouTubeStream(videoId: "soundcloud-\(id)", url: location, headers: ["User-Agent": Self.userAgent],
-                                  title: track.track.title, channel: track.track.uploader, duration: track.track.duration,
-                                  kind: .upload, expires: Self.expiry(of: location), codecLabel: choice.label))
+        log.error("\(id, privacy: .public): stream URL not resolved")
+        return nil
     }
 
     /// A placeholder URL for a matched track (`soundcloud:<id>`): the player
@@ -174,17 +186,21 @@ public actor SoundCloudSource {
         let data = try await get(components.url!)
         guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let items = root["collection"] as? [[String: Any]] else { return [] }
-        return items.compactMap(Self.parseTrack).filter { $0.transcoding != nil }
+        return items.compactMap(Self.parseTrack).filter { !$0.transcodings.isEmpty }
     }
 
-    /// GET with the client_id; a 401/403 fetches a new one, once.
+    /// GET with the client_id, as the website asks; a 401/403 fetches a new
+    /// id and asks again, once, when it is another one.
     private func get(_ url: URL) async throws -> Data {
         var retried = false
         while true {
             guard let id = await currentClientId() else { throw CatalogError.http(401) }
             var components = URLComponents(url: url, resolvingAgainstBaseURL: false)!
             components.queryItems = (components.queryItems ?? []) + [URLQueryItem(name: "client_id", value: id)]
-            let (data, status) = try await transport.get(components.url!, headers: ["User-Agent": Self.userAgent, "Accept": "application/json"])
+            let (data, status) = try await transport.get(components.url!, headers: [
+                "User-Agent": Self.userAgent, "Accept": "application/json, text/javascript, */*; q=0.1",
+                "Origin": "https://soundcloud.com", "Referer": "https://soundcloud.com/",
+            ])
             if (200..<300).contains(status) { return data }
             guard status == 401 || status == 403, !retried else {
                 log.error("HTTP \(status, privacy: .public) for \(url.path, privacy: .public)")
@@ -192,25 +208,28 @@ public actor SoundCloudSource {
             }
             retried = true
             log.notice("client_id refused (\(status, privacy: .public)): fetching a new one")
-            clientId = nil
-            guard await refreshClientId(force: true) != nil else { throw CatalogError.http(status) }
+            guard let fresh = await refreshClientId(), fresh != id else { throw CatalogError.http(status) }
         }
     }
 
     private func currentClientId() async -> String? {
         if let clientId { return clientId }
-        return await refreshClientId(force: false)
+        return await refreshClientId()
     }
 
-    /// Reads soundcloud.com and its scripts, last first (the client_id is in one of the last).
-    private func refreshClientId(force: Bool) async -> String? {
+    /// Reads the client_id soundcloud.com gives its own page; else looks
+    /// for it in the page's scripts, last first.
+    private func refreshClientId() async -> String? {
         if let refreshing { return await refreshing.value }
-        // Not again right after a try (a rejected id, or offline).
-        if let last = lastRefresh, Date().timeIntervalSince(last) < (force ? Self.refreshInterval : 30) { return clientId }
+        // Not again right after a try: 5 min after one that worked (the id
+        // is current), 30 s after a failure (offline).
+        if let last = lastRefresh, Date().timeIntervalSince(last) < (lastRefreshWorked ? Self.refreshInterval : 30) { return clientId }
         let task = Task { () -> String? in
-            let headers = ["User-Agent": Self.userAgent]
+            let headers = ["User-Agent": Self.userAgent, "Cache-Control": "no-cache"]
             guard let (page, status) = try? await transport.get(Self.site, headers: headers), (200..<300).contains(status) else { return nil }
-            for script in Self.scriptURLs(in: String(decoding: page, as: UTF8.self)).reversed() {
+            let html = String(decoding: page, as: UTF8.self)
+            if let id = Self.clientId(inPage: html) { return id }
+            for script in Self.scriptURLs(in: html).reversed() {
                 guard let (js, status) = try? await transport.get(script, headers: headers), (200..<300).contains(status) else { continue }
                 if let id = Self.clientId(inScript: String(decoding: js, as: UTF8.self)) { return id }
             }
@@ -220,34 +239,45 @@ public actor SoundCloudSource {
         let id = await task.value
         refreshing = nil
         lastRefresh = Date()
+        lastRefreshWorked = id != nil
         if let id {
             clientId = id
             defaults.set(id, forKey: Self.clientIdKey)
             log.notice("client_id found")
         } else {
-            log.error("no client_id in soundcloud.com's scripts")
+            log.error("no client_id on soundcloud.com")
         }
-        return id
+        return id ?? clientId
     }
 
     // MARK: Parsing
 
-    /// The page's script bundles (a-v2.sndcdn.com/assets/….js), in page order.
-    static func scriptURLs(in html: String) -> [URL] {
-        let pattern = #"<script[^>]+src="(https://[^"]+\.js)""#
-        guard let regex = try? NSRegularExpression(pattern: pattern) else { return [] }
-        let range = NSRange(html.startIndex..., in: html)
-        return regex.matches(in: html, range: range).compactMap { match in
-            Range(match.range(at: 1), in: html).flatMap { URL(string: String(html[$0])) }
-        }
+    /// The id in the page's own data (`"hydratable":"apiClient","data":{"id":"…"`).
+    static func clientId(inPage html: String) -> String? {
+        firstMatch(#""hydratable"\s*:\s*"apiClient"\s*,\s*"data"\s*:\s*\{\s*"id"\s*:\s*"([A-Za-z0-9]{32})""#, in: html)
     }
 
-    /// `client_id:"…"` (32 letters and digits) in a script.
+    /// The page's script bundles (a-v2.sndcdn.com/assets/….js), in page order.
+    static func scriptURLs(in html: String) -> [URL] {
+        let pattern = #"<script[^>]+src="(https://a-v2\.sndcdn\.com/assets/[^"?]+\.js)(?:\?[^"]*)?""#
+        guard let regex = try? NSRegularExpression(pattern: pattern) else { return [] }
+        let range = NSRange(html.startIndex..., in: html)
+        var seen = Set<URL>()
+        return regex.matches(in: html, range: range).compactMap { match in
+            Range(match.range(at: 1), in: html).flatMap { URL(string: String(html[$0])) }
+        }.filter { seen.insert($0).inserted }
+    }
+
+    /// `client_id:"…"` (32 letters and digits, either quotes) in a script.
     static func clientId(inScript js: String) -> String? {
-        guard let regex = try? NSRegularExpression(pattern: #"client_id\s*[:=]\s*"([A-Za-z0-9]{32})""#),
-              let match = regex.firstMatch(in: js, range: NSRange(js.startIndex..., in: js)),
-              let range = Range(match.range(at: 1), in: js) else { return nil }
-        return String(js[range])
+        firstMatch(#"["']?client_id["']?\s*[:=]\s*["']([A-Za-z0-9]{32})["']"#, in: js)
+    }
+
+    private static func firstMatch(_ pattern: String, in text: String) -> String? {
+        guard let regex = try? NSRegularExpression(pattern: pattern),
+              let match = regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
+              let range = Range(match.range(at: 1), in: text) else { return nil }
+        return String(text[range])
     }
 
     /// A transcoding the player can use.
@@ -266,8 +296,8 @@ public actor SoundCloudSource {
     struct Parsed: Equatable {
         let track: SoundCloudTrack
         let authorization: String
-        /// nil: not playable here.
-        let transcoding: Transcoding?
+        /// What plays, best first (empty: not playable here).
+        let transcodings: [Transcoding]
     }
 
     static func parseTrack(_ item: [String: Any]) -> Parsed? {
@@ -293,29 +323,28 @@ public actor SoundCloudSource {
         let policy = string(item["policy"])?.uppercased()
         let playable = item["streamable"] as? Bool != false && policy != "BLOCK" && policy != "SNIP"
         return Parsed(track: track, authorization: string(item["track_authorization"]) ?? "",
-                      transcoding: playable ? bestTranscoding(media) : nil)
+                      transcodings: playable ? rankedTranscodings(media) : [])
     }
 
-    /// AAC HLS (best quality first), else the MP3; nil when any is encrypted
-    /// (their plain neighbours answer 404) or all are previews.
-    static func bestTranscoding(_ list: [[String: Any]]) -> Transcoding? {
+    /// AAC HLS (best quality first), then the MP3; none when any is
+    /// encrypted (their plain neighbours answer 404) or all are previews.
+    static func rankedTranscodings(_ list: [[String: Any]]) -> [Transcoding] {
         struct Entry { let url: URL; let proto: String; let mime: String; let preset: String }
         var entries: [Entry] = []
         for item in list {
             let format = item["format"] as? [String: Any]
             let proto = (format?["protocol"] as? String ?? "").lowercased()
-            if proto.contains("encrypted") { return nil }
+            if proto.contains("encrypted") { return [] }
             guard item["snipped"] as? Bool != true, let url = (item["url"] as? String).flatMap(URL.init(string:)) else { continue }
             entries.append(Entry(url: url, proto: proto, mime: (format?["mime_type"] as? String ?? "").lowercased(),
                                  preset: item["preset"] as? String ?? ""))
         }
         let aac = entries.filter { $0.proto == "hls" && $0.mime.hasPrefix("audio/mp4") }
             .sorted { rate($0.preset) > rate($1.preset) }
-        if let best = aac.first { return Transcoding(url: best.url, isHLS: true, preset: best.preset) }
-        if let mp3 = entries.first(where: { $0.proto == "progressive" && $0.mime.hasPrefix("audio/mpeg") }) {
-            return Transcoding(url: mp3.url, isHLS: false, preset: mp3.preset)
-        }
-        return nil
+            .map { Transcoding(url: $0.url, isHLS: true, preset: $0.preset) }
+        let mp3 = entries.filter { $0.proto == "progressive" && $0.mime.hasPrefix("audio/mpeg") }
+            .map { Transcoding(url: $0.url, isHLS: false, preset: $0.preset) }
+        return aac + mp3
     }
 
     private static func rate(_ preset: String) -> Int {

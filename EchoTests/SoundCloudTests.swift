@@ -7,6 +7,10 @@ private final class SoundCloudTransport: HTTPTransport, @unchecked Sendable {
     let lock = NSLock()
     private(set) var requests: [URL] = []
     let newId = String(repeating: "b", count: 32)
+    /// The page gives its id in its data (else only a script has it).
+    var hydrated = false
+    /// The AAC 160 playlist answers 404.
+    var aac160Gone = false
 
     func get(_ url: URL, headers: [String: String]) async throws -> (Data, Int) {
         lock.withLock { requests.append(url) }
@@ -14,7 +18,8 @@ private final class SoundCloudTransport: HTTPTransport, @unchecked Sendable {
         let clientId = query.first { $0.name == "client_id" }?.value
         switch (url.host ?? "", url.path) {
         case ("soundcloud.com", _):
-            return (Data(#"<script crossorigin src="https://a-v2.sndcdn.com/assets/0-aaa.js"></script><script crossorigin src="https://a-v2.sndcdn.com/assets/55-bbb.js"></script>"#.utf8), 200)
+            let data = hydrated ? #"<script>window.__sc_hydration = [{"hydratable":"apiClient","data":{"id":"\#(newId)","isExpiring":true}}];</script>"# : ""
+            return (Data((data + #"<script crossorigin src="https://a-v2.sndcdn.com/assets/0-aaa.js"></script><script crossorigin src="https://a-v2.sndcdn.com/assets/55-bbb.js"></script>"#).utf8), 200)
         case (_, "/assets/55-bbb.js"):
             return (Data(#"…,{client_id:"\#(newId)",env:"production"}"#.utf8), 200)
         case (_, "/assets/0-aaa.js"):
@@ -29,7 +34,9 @@ private final class SoundCloudTransport: HTTPTransport, @unchecked Sendable {
             return (try JSONSerialization.data(withJSONObject: item), 200)
         case ("api-v2.soundcloud.com", let path) where path.hasPrefix("/media/"):
             XCTAssertEqual(query.first { $0.name == "track_authorization" }?.value, "AUTH2459364408")
-            return (Data(#"{"url":"https://playback.media-streaming.soundcloud.cloud/x/aac_160k/y/playlist.m3u8?expires=1797616077&Policy=p"}"#.utf8), 200)
+            let preset = path.contains("7fe09320") ? "aac_160k" : "aac_96k"
+            if preset == "aac_160k" && aac160Gone { return (Data("{}".utf8), 404) }
+            return (Data(#"{"url":"https://playback.media-streaming.soundcloud.cloud/x/\#(preset)/y/playlist.m3u8?expires=1797616077&Policy=p"}"#.utf8), 200)
         default:
             return (Data(), 404)
         }
@@ -44,11 +51,26 @@ final class SoundCloudTests: XCTestCase {
     }
 
     func testFindsTheClientIdInTheSiteScripts() {
-        let html = #"<script crossorigin src="https://a-v2.sndcdn.com/assets/57-13e95d26.js"></script>"#
+        // Only SoundCloud's own bundles, each once (not tags.js nor the cookie banner's).
+        let html = #"<script src="https://soundcloud.com/tags.js"></script><script crossorigin src="https://a-v2.sndcdn.com/assets/57-13e95d26.js"></script><script src="https://cdn.cookielaw.org/consent/x/otSDKStub.js"></script><script src="https://a-v2.sndcdn.com/assets/57-13e95d26.js?v=2"></script>"#
         XCTAssertEqual(SoundCloudSource.scriptURLs(in: html).map(\.lastPathComponent), ["57-13e95d26.js"])
         XCTAssertEqual(SoundCloudSource.clientId(inScript: #"o={client_id:"wWpjnJprPZHR7iMxKjkXiVEcOEGPrC6t",x:1}"#),
                        "wWpjnJprPZHR7iMxKjkXiVEcOEGPrC6t")
+        XCTAssertEqual(SoundCloudSource.clientId(inScript: #"{"client_id": 'wWpjnJprPZHR7iMxKjkXiVEcOEGPrC6t'}"#),
+                       "wWpjnJprPZHR7iMxKjkXiVEcOEGPrC6t")
         XCTAssertNil(SoundCloudSource.clientId(inScript: #"client_id:"short""#))
+        // The page's own data, as soundcloud.com serves it.
+        let page = #"window.__sc_hydration = [{"hydratable":"anonymousId","data":"1-2"},{"hydratable":"apiClient","data":{"id":"QhVEWrrJKvW4uSU5u5EoI0FTXYUGzy5k","isExpiring":true}}];"#
+        XCTAssertEqual(SoundCloudSource.clientId(inPage: page), "QhVEWrrJKvW4uSU5u5EoI0FTXYUGzy5k")
+        XCTAssertNil(SoundCloudSource.clientId(inPage: html))
+    }
+
+    func testTakesTheClientIdFromThePageWithoutItsScripts() async {
+        let transport = SoundCloudTransport()
+        transport.hydrated = true
+        let found = await source(transport).search(tracks: "daft punk one more time")
+        XCTAssertEqual(found.count, 3)
+        XCTAssertFalse(transport.requests.contains { $0.path.hasPrefix("/assets/") })
     }
 
     func testSearchKeepsOnlyWhatPlays() async {
@@ -78,16 +100,18 @@ final class SoundCloudTests: XCTestCase {
         }
         let aac96 = entry("hls", "audio/mp4; codecs=\"mp4a.40.2\"", "aac_96k")
         let aac160 = entry("hls", "audio/mp4; codecs=\"mp4a.40.2\"", "aac_160k")
-        let best = SoundCloudSource.bestTranscoding([aac96, aac160, entry("hls", "audio/mpegurl", "abr_sq")])
-        XCTAssertEqual(best?.preset, "aac_160k")
-        XCTAssertEqual(best?.isHLS, true)
-        XCTAssertEqual(best?.label, "AAC 160 kbit/s")
-        let mp3 = SoundCloudSource.bestTranscoding([entry("hls", "audio/mpeg", "mp3_0_0"), entry("progressive", "audio/mpeg", "mp3_0_0")])
-        XCTAssertEqual(mp3?.isHLS, false)
-        XCTAssertEqual(mp3?.label, "MP3 128 kbit/s")
+        let mp3 = entry("progressive", "audio/mpeg", "mp3_0_0")
+        // Best AAC first, then the MP3; the adaptive playlist (abr_sq, 404) is left out.
+        let ranked = SoundCloudSource.rankedTranscodings([aac96, mp3, aac160, entry("hls", "audio/mpegurl", "abr_sq")])
+        XCTAssertEqual(ranked.map(\.preset), ["aac_160k", "aac_96k", "mp3_0_0"])
+        XCTAssertEqual(ranked.first?.isHLS, true)
+        XCTAssertEqual(ranked.first?.label, "AAC 160 kbit/s")
+        let onlyMP3 = SoundCloudSource.rankedTranscodings([entry("hls", "audio/mpeg", "mp3_0_0"), mp3])
+        XCTAssertEqual(onlyMP3.map(\.isHLS), [false])
+        XCTAssertEqual(onlyMP3.first?.label, "MP3 128 kbit/s")
         // Previews only, or DRM next to plain entries: nothing plays.
-        XCTAssertNil(SoundCloudSource.bestTranscoding([entry("progressive", "audio/mpeg", "mp3_1_0", snipped: true)]))
-        XCTAssertNil(SoundCloudSource.bestTranscoding([aac160, entry("ctr-encrypted-hls", "audio/mp4", "aac_160k")]))
+        XCTAssertTrue(SoundCloudSource.rankedTranscodings([entry("progressive", "audio/mpeg", "mp3_1_0", snipped: true)]).isEmpty)
+        XCTAssertTrue(SoundCloudSource.rankedTranscodings([aac160, entry("ctr-encrypted-hls", "audio/mp4", "aac_160k")]).isEmpty)
     }
 
     func testStreamResolvesTheAACPlaylist() async {
@@ -102,6 +126,16 @@ final class SoundCloudTests: XCTestCase {
         XCTAssertTrue(resolve?.path.hasSuffix("/stream/hls") == true)
         let missing = await sc.stream(id: "404")
         XCTAssertNil(missing)
+    }
+
+    func testStreamFallsBackWhenAFormatIsGone() async {
+        let transport = SoundCloudTransport()
+        transport.aac160Gone = true
+        guard case .hls(let stream)? = await source(transport, savedId: transport.newId).stream(id: "2459364408") else {
+            return XCTFail("no HLS stream")
+        }
+        XCTAssertEqual(stream.codecLabel, "AAC 96 kbit/s")
+        XCTAssertEqual(transport.requests.filter { $0.path.hasPrefix("/media/") }.count, 2)
     }
 
     func testMatchesOnlyTheArtistsOwnUpload() {
