@@ -9,6 +9,10 @@ import Observation
 ///
 /// No seeding outside playback: a torrent is in the session only while it plays
 /// (or is prepared).
+///
+/// The quota also covers the YouTube files (`YouTubeAudioFiles`, next to this
+/// folder): they may take a tenth of it (`YouTubeFilePolicy.cacheLimit`), the
+/// torrents what they leave, and "Vider le cache" empties both.
 @MainActor
 @Observable
 final class StreamCache {
@@ -26,9 +30,11 @@ final class StreamCache {
     private static let quotaKey = "streamCache.quotaBytes"
     private static let lastUsedKey = "streamCache.lastUsed"
 
-    /// Bytes on disk, as of the last `refresh()`.
+    /// Bytes on disk, as of the last `refresh()`: torrents and YouTube files.
     private(set) var totalBytes: Int64 = 0
     private(set) var torrentCount = 0
+    /// YouTube files on disk (their bytes are in `totalBytes`).
+    private(set) var youtubeCount = 0
 
     var quota: Int64 {
         didSet {
@@ -102,6 +108,11 @@ final class StreamCache {
     /// At launch: removes what is not a torrent folder (older layouts, half
     /// purges), then fits the cache in its quota.
     func launchCleanup() {
+        let quota = self.quota
+        Task {
+            await YouTubeAudioFiles.shared.setLimit(YouTubeFilePolicy.cacheLimit(quota: quota))
+            await YouTubeAudioFiles.shared.launchCleanup()
+        }
         let dir = Self.directory
         DispatchQueue.global(qos: .utility).async {
             let fm = FileManager.default
@@ -116,35 +127,47 @@ final class StreamCache {
         }
     }
 
-    /// Deletes least recently played torrents until the cache fits its quota.
+    /// Fits the YouTube files in their share of the quota, then deletes least
+    /// recently played torrents until the cache fits the rest.
     func prune(inUse: Set<String>) {
         let quota = self.quota
         let dates = UserDefaults.standard.dictionary(forKey: Self.lastUsedKey) as? [String: Double] ?? [:]
         let busy = Set(inUse.union(downloading).map(Self.folderName(for:)))
-        DispatchQueue.global(qos: .utility).async {
-            let entries = Self.scan(dates: dates)
-            let doomed = StreamCachePolicy.evictions(entries: entries, quota: quota, inUse: busy)
-            for hash in doomed { Self.delete(folder: hash) }
-            let kept = entries.filter { !doomed.contains($0.infoHash) }
-            Task { @MainActor in
-                self.totalBytes = kept.reduce(0) { $0 + $1.bytes }
-                self.torrentCount = kept.count
-                if !doomed.isEmpty {
-                    var d = UserDefaults.standard.dictionary(forKey: Self.lastUsedKey) as? [String: Double] ?? [:]
-                    doomed.forEach { d[$0] = nil }
-                    UserDefaults.standard.set(d, forKey: Self.lastUsedKey)
-                }
+        Task {
+            await YouTubeAudioFiles.shared.setLimit(YouTubeFilePolicy.cacheLimit(quota: quota))
+            DispatchQueue.global(qos: .utility).async {
+                let youtube = Self.youtubeUsage()
+                let entries = Self.scan(dates: dates)
+                let torrentQuota = YouTubeFilePolicy.torrentQuota(quota: quota, youtubeBytes: youtube.bytes)
+                let doomed = StreamCachePolicy.evictions(entries: entries, quota: torrentQuota, inUse: busy)
+                for hash in doomed { Self.delete(folder: hash) }
+                let kept = entries.filter { !doomed.contains($0.infoHash) }
+                Task { @MainActor in self.pruned(kept: kept, doomed: doomed, youtube: youtube) }
             }
         }
     }
 
-    /// Empties the cache, except the torrents in use.
+    private func pruned(kept: [StreamCachePolicy.Entry], doomed: [String], youtube: (bytes: Int64, count: Int)) {
+        totalBytes = kept.reduce(0) { $0 + $1.bytes } + youtube.bytes
+        torrentCount = kept.count
+        youtubeCount = youtube.count
+        guard !doomed.isEmpty else { return }
+        var d = UserDefaults.standard.dictionary(forKey: Self.lastUsedKey) as? [String: Double] ?? [:]
+        doomed.forEach { d[$0] = nil }
+        UserDefaults.standard.set(d, forKey: Self.lastUsedKey)
+    }
+
+    /// Empties the cache, except the torrents in use and the YouTube files
+    /// playing, prepared or being built.
     func clear() {
         let busy = Set(inUse.union(downloading).map(Self.folderName(for:)))
-        DispatchQueue.global(qos: .utility).async {
-            let entries = Self.scan(dates: [:])
-            for e in entries where !busy.contains(e.infoHash) { Self.delete(folder: e.infoHash) }
-            Task { @MainActor in self.prune(inUse: busy) }
+        Task {
+            await YouTubeAudioFiles.shared.clear()
+            DispatchQueue.global(qos: .utility).async {
+                let entries = Self.scan(dates: [:])
+                for e in entries where !busy.contains(e.infoHash) { Self.delete(folder: e.infoHash) }
+                Task { @MainActor in self.prune(inUse: busy) }
+            }
         }
     }
 
@@ -164,6 +187,23 @@ final class StreamCache {
                 ?? ((try? fm.attributesOfItem(atPath: folder.path))?[.modificationDate] as? Date) ?? .distantPast
             return StreamCachePolicy.Entry(infoHash: name, bytes: allocatedSize(of: folder), lastUsed: lastUsed)
         }
+    }
+
+    /// The YouTube files' bytes and count; a file also linked into the downloads
+    /// counts there (as in `allocatedSize(of:)`).
+    nonisolated static func youtubeUsage() -> (bytes: Int64, count: Int) {
+        let keys: [URLResourceKey] = [.totalFileAllocatedSizeKey, .isRegularFileKey]
+        let urls = (try? FileManager.default.contentsOfDirectory(at: YouTubeAudioFiles.directory, includingPropertiesForKeys: keys,
+                                                                 options: .skipsHiddenFiles)) ?? []
+        var usage: (bytes: Int64, count: Int) = (0, 0)
+        for url in urls where url.pathExtension == "m4a" {
+            guard let values = try? url.resourceValues(forKeys: Set(keys)), values.isRegularFile == true else { continue }
+            var info = stat()
+            if stat(url.path, &info) == 0, info.st_nlink > 1 { continue }
+            usage.bytes += Int64(values.totalFileAllocatedSize ?? 0)
+            usage.count += 1
+        }
+        return usage
     }
 
     nonisolated static func allocatedSize(of folder: URL) -> Int64 {

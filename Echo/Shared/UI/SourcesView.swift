@@ -25,7 +25,7 @@ struct SourcesView: View {
             } header: {
                 Text("YouTube").font(MonoFont.eyebrow).textCase(.uppercase).foregroundStyle(Mono.mutedForeground)
             } footer: {
-                Text("Quand aucun torrent ni aucune source directe ne lit un titre, il est lu depuis YouTube (AAC, environ 128 kbit/s). La recherche se fait en parallèle des torrents ; YouTube prend aussi le relais quand ils ne démarrent pas ou se bloquent en cours de lecture. Écoute seulement, jamais de téléchargement.")
+                Text("Quand aucun torrent ni aucune source directe ne lit un titre, il est lu depuis YouTube (AAC, environ 128 kbit/s). La recherche se fait en parallèle des torrents ; YouTube prend aussi le relais quand ils ne démarrent pas ou se bloquent en cours de lecture. Le titre est enregistré en fichier M4A sur l'appareil, sans réencodage : égaliseur, normalisation, fondu enchaîné et AutoMix s'y appliquent, et il se télécharge quand aucun torrent ne l'a.")
                     .foregroundStyle(Mono.mutedForeground)
             }
             Section {

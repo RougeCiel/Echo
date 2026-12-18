@@ -72,6 +72,9 @@ final class PlayerController {
     private(set) var isTorrent = false
     /// The YouTube video the track plays from (fallback): its title and codec.
     private(set) var youtubeDetail: (title: String, codec: String)?
+    /// The YouTube track streams its HLS (its file could not be built in
+    /// time): no equalizer, no ReplayGain, no AutoMix from it.
+    private(set) var youtubeStreamed = false
     private(set) var streamStatus = TorrentStreamSession.Status()
     /// Tracks no torrent could provide in this session.
     private(set) var unavailable: Set<String> = []
@@ -142,7 +145,9 @@ final class PlayerController {
     @ObservationIgnored private var pendingMix: (player: AVQueuePlayer, work: DispatchWorkItem)?
     /// The next track, as prepared (`prefetchNext`): gapless or crossfaded in
     /// from its file once it is complete on disk.
-    @ObservationIgnored private var upcoming: Upcoming?
+    @ObservationIgnored private var upcoming: Upcoming? {
+        didSet { syncYouTubeFilesInUse() }
+    }
     /// The next track's item, queued after the current one (gapless).
     @ObservationIgnored private var queuedItem: AVPlayerItem?
     @ObservationIgnored private let session = TorrentStreamSession()
@@ -187,13 +192,30 @@ final class PlayerController {
     /// The track's torrents are still being tried: past them (direct sources,
     /// YouTube, playback), the arbitration has nothing to decide.
     @ObservationIgnored private var arbitrating = false
-    /// The YouTube stream playing: its headers go with every item opened on it.
-    @ObservationIgnored private var youtubeStream: YouTubeStream?
+    /// The YouTube stream playing as HLS (the fallback when its file cannot be
+    /// built): its headers go with every item opened on it, and its URLs expire.
+    /// nil when YouTube plays from its local file, like any file.
+    @ObservationIgnored private var youtubeHLS: YouTubeStream?
+    /// The loading track's YouTube file being built (`YouTubeAudioFiles`).
+    @ObservationIgnored private var youtubeFileBuild: YouTubeFileBuild?
+    /// When the track started loading (system uptime): its YouTube file is
+    /// built ahead once it has loaded `YouTubeFilePolicy.prepareAfter`.
+    @ObservationIgnored private var loadStartedAt: TimeInterval = 0
+    /// A torrent of the loading track was raced: its search found one.
+    @ObservationIgnored private var torrentRaced = false
+    /// The YouTube files told to `YouTubeAudioFiles` as in use, and the last update sent.
+    @ObservationIgnored private var youtubeFilesInUse: Set<String> = []
+    @ObservationIgnored private var youtubeInUseUpdate: Task<Void, Never>?
+    /// Videos whose file could not be built, and when: streamed as HLS straight
+    /// away if they play again soon, built again later (`YouTubeFilePolicy.mayRetryFile`).
+    @ObservationIgnored private var youtubeFileFailed: [String: Date] = [:]
     /// Fresh YouTube URLs on the way: the stall watch waits for them. Cancelled
     /// with the track (a reload, a skip, the next track adopted).
     @ObservationIgnored private var youtubeRefresh: Task<Void, Never>?
     @ObservationIgnored private var stallTimer: Timer?
-    @ObservationIgnored private var playing: (url: URL, track: Track)?
+    @ObservationIgnored private var playing: (url: URL, track: Track)? {
+        didSet { syncYouTubeFilesInUse() }
+    }
     @ObservationIgnored private var itemFailed = false
     @ObservationIgnored private var itemFailure: String?
     /// Paused by an audio interruption (a call): resumed when it ends, if the system says so.
@@ -219,6 +241,13 @@ final class PlayerController {
         var found: YouTubeStream?
     }
 
+    /// A YouTube file being built for the track at `index`.
+    private struct YouTubeFileBuild {
+        let trackId: String
+        let index: Int
+        let task: Task<URL?, Never>
+    }
+
     struct Upcoming {
         let index: Int
         let track: Track
@@ -226,6 +255,13 @@ final class PlayerController {
         var torrent: (release: Release, candidate: TorrentCandidate, matcher: TrackFileMatcher, listed: Track)?
         /// Downloaded: its file (never a range of an image, which loads as usual).
         var offlineURL: URL?
+        /// From YouTube (no torrent): its built file and video. `stream`: found by
+        /// a fresh search without a torrent, remembered once it plays
+        /// (`YouTubeOnlyStore`); nil when it already was.
+        var youtube: (file: URL, videoId: String, title: String, codec: String, stream: YouTubeStream?)?
+
+        /// The file it starts from, when it is on disk.
+        var localFile: URL? { offlineURL ?? youtube?.file }
     }
 
     init(resolver: SourceResolver = .shared, catalog: any MusicCatalog = Catalog.shared) {
@@ -323,8 +359,8 @@ final class PlayerController {
         case .playing: player.pause(); phase = .paused
         case .paused:
             phase = .playing
-            // Paused past its URLs' expiry: fresh ones first.
-            if isYouTube, let i = index, let stream = youtubeStream, stream.expires <= Date() { reopenYouTube(at: i) } else { player.play() }
+            // YouTube's HLS paused past its URLs' expiry: fresh ones first (a file does not expire).
+            if isYouTube, let i = index, let stream = youtubeHLS, stream.expires <= Date() { reopenYouTube(at: i) } else { player.play() }
         default: break
         }
         updateNowPlaying()
@@ -537,6 +573,7 @@ final class PlayerController {
         lookaheadTask?.cancel()
         cancelYouTubeLookup()
         cancelYouTubeRefresh()
+        cancelYouTubeFileBuild()
         arbitrating = false
         clearTransition()
         player.removeAllItems()
@@ -567,8 +604,11 @@ final class PlayerController {
         stall.reset()
         fallback.reset()
         cancelYouTubeLookup()
-        arbitration.reset(now: ProcessInfo.processInfo.systemUptime)
+        cancelYouTubeFileBuild()
+        loadStartedAt = ProcessInfo.processInfo.systemUptime
+        arbitration.reset(now: loadStartedAt)
         arbitrating = true
+        torrentRaced = false
         cancelYouTubeRefresh()
         duration = queue[i].duration
         sourceName = nil
@@ -632,6 +672,14 @@ final class PlayerController {
             prefetchNext(after: i, release: nil)
             return
         }
+        // No torrent nor direct source last time, and its YouTube file still cached: from it,
+        // without the search (done again once that answer is a week old).
+        if youtubeMayPlay(track), let known = YouTubeOnlyStore.shared.entry(for: track.id),
+           let file = YouTubeAudioFiles.shared.cachedFile(videoId: known.videoId) {
+            log.info("YouTube file \(known.videoId, privacy: .public) for \(track.title, privacy: .public): no torrent last time")
+            playYouTubeFile(file, title: known.title, codec: known.codec, track: track, at: i)
+            return
+        }
         // YouTube is looked up alongside the torrents: it stands in when they fail or do not come.
         lookUpYouTube(track, at: i)
         // Played before from a torrent still in the stream cache: straight from it,
@@ -649,8 +697,11 @@ final class PlayerController {
                 // Searched afresh below.
             }
         }
+        // The release whose torrents were searched: whether that search found none for sure.
+        var searched: Release?
         do {
             let (release, listed) = try await resolver.playableRelease(for: track)
+            searched = release
             try Task.checkCancellation()
             learnGenre(of: release)
             var lastError: Error
@@ -681,10 +732,15 @@ final class PlayerController {
         } catch {
             guard index == i else { return }
             arbitrating = false
+            var conclusive = false
+            if let searched { conclusive = await resolver.foundNothing(for: searched.id) }
+            let noTorrent = YouTubeFilePolicy.foundNoTorrent(raced: torrentRaced, error: error, conclusive: conclusive)
             // No torrent plays it: a direct source (Bandcamp, Audiomack, hearthis), if one streams it,
-            // else YouTube. In that order, even when YouTube answered first.
+            // else YouTube. In that order, even when YouTube answered first. YouTube's file is
+            // built meanwhile, ready if it comes to that.
+            prepareYouTubeFile(for: track, at: i)
             if await playFromDirectSource(track, at: i) { return }
-            if await playFromYouTube(track, at: i) { return }
+            if await playFromYouTube(track, at: i, remember: noTorrent) { return }
             guard index == i, !Task.isCancelled else { return }
             unavailable.insert(track.id)
             phase = .failed(error.localizedDescription)
@@ -727,6 +783,7 @@ final class PlayerController {
             phase = .connecting(peers: 0)
             sourceName = batch[0].name
             isTorrent = true
+            torrentRaced = true
             do {
                 var links: [(magnet: String, infoHash: String)] = []
                 for c in batch { links.append((await StreamCache.startLink(for: c), c.infoHash)) }
@@ -744,6 +801,7 @@ final class PlayerController {
                 chosenTorrent[release.id] = candidate
                 currentSource = (release, candidate)
                 PlayedSourcesStore.shared.record(trackId: track.id, release: release, listed: listed, candidate: candidate)
+                YouTubeOnlyStore.shared.forget(trackId: track.id)
                 let range = await clipRange(for: track, matcher: matcher, release: release)
                 try Task.checkCancellation()
                 // A file already complete on disk (the cache, a prefetch) plays from it:
@@ -816,6 +874,7 @@ final class PlayerController {
         sourceName = hit.source
         currentSource = nil
         streamStatus = .init()
+        YouTubeOnlyStore.shared.forget(trackId: track.id)
         startPlayback(url, track: track)
         prefetchNext(after: i, release: nil)
         return true
@@ -863,55 +922,184 @@ final class PlayerController {
     }
 
     /// Plays `track` from YouTube once its lookup ends; false when YouTube has no stream of it.
-    private func playFromYouTube(_ track: Track, at i: Int) async -> Bool {
+    /// `remember`: its search found no torrent at all (`YouTubeOnlyStore`).
+    private func playFromYouTube(_ track: Track, at i: Int, remember: Bool = false) async -> Bool {
         guard !Task.isCancelled, index == i, let stream = await lookedUpYouTube(track),
               !Task.isCancelled, index == i else { return false }
-        playFromYouTube(stream, track: track, at: i)
+        await playFromYouTube(stream, track: track, at: i, remember: remember)
         return true
     }
 
-    /// Plays `track` from a YouTube stream (HLS audio, AAC), like a direct source.
-    private func playFromYouTube(_ stream: YouTubeStream, track: Track, at i: Int) {
+    /// Plays `track` from YouTube: from its local file, like a torrent's (equalizer,
+    /// ReplayGain, transitions), built now or joined if it is being built, waited for
+    /// `YouTubeFilePolicy.fileWait` at most; else from its HLS stream.
+    private func playFromYouTube(_ stream: YouTubeStream, track: Track, at i: Int, remember: Bool = false) async {
         guard index == i else { return }
         arbitrating = false
-        // A new source: the reopens spent on the one that failed do not count against it.
-        stall.reset()
-        fallback.reset()
+        // The torrents stop: the file downloads alone.
+        session.cancel(deleteData: false)
+        currentSource = nil
+        streamStatus = .init()
+        if phase.isLoading { phase = .buffering(0) }
+        // Shown as the source while its file is awaited (not the torrent that was loading).
+        if sourceName != YouTubeSource.sourceName {
+            sourceName = YouTubeSource.sourceName
+            setYouTube((stream.title, stream.codecLabel))
+        }
+        let file = mayBuildFile(of: stream.videoId)
+            ? await firstResult(of: buildYouTubeFile(stream, track: track, at: i), within: YouTubeFilePolicy.fileWait) : nil
+        guard !Task.isCancelled, index == i else { return }
+        if remember { YouTubeOnlyStore.shared.record(trackId: track.id, stream: stream) }
         // An official video of another length (an intro): the failed source's position
         // means nothing in it, the track starts over.
         if let resume = resumeAt, resume.trackId == track.id, stream.kind == .officialVideo, let length = stream.duration,
            abs(length - track.duration) > max(4, 0.03 * track.duration) {
             resumeAt = (track.id, 0)
         }
-        session.cancel(deleteData: false)
-        sourceName = YouTubeSource.sourceName
-        currentSource = nil
-        streamStatus = .init()
-        setYouTube(stream)
         log.info("YouTube: \(stream.videoId, privacy: .public) (\(stream.kind.rawValue, privacy: .public)) for \(track.title, privacy: .public)")
+        if let file {
+            playYouTubeFile(file, title: stream.title, codec: stream.codecLabel, track: track, at: i)
+            return
+        }
+        // Its file could not be built in time: streamed, without equalizer nor
+        // normalization. The build goes on, for the next time.
+        log.error("YouTube file of \(stream.videoId, privacy: .public) not ready: HLS stream instead")
+        stall.reset()
+        fallback.reset()
+        sourceName = YouTubeSource.sourceName
+        setYouTube((stream.title, stream.codecLabel), hls: stream)
         startPlayback(stream.url, track: track)
         prefetchNext(after: i, release: nil)
     }
 
-    private func setYouTube(_ stream: YouTubeStream?) {
-        youtubeStream = stream
-        youtubeDetail = stream.map { ($0.title, $0.codecLabel) }
+    /// Plays `track` from its YouTube file, like any local file.
+    private func playYouTubeFile(_ file: URL, title: String, codec: String, track: Track, at i: Int) {
+        guard index == i else { return }
+        arbitrating = false
+        // A new source: the reopens spent on the one that failed do not count against it.
+        stall.reset()
+        fallback.reset()
+        session.cancel(deleteData: false)
+        sourceName = YouTubeSource.sourceName
+        currentSource = nil
+        streamStatus = .init()
+        setYouTube((title, codec))
+        startPlayback(file, track: track)
+        prefetchNext(after: i, release: nil)
+    }
+
+    /// The YouTube video shown as the source (nil: not YouTube); `hls`: the stream
+    /// played as HLS, nil when YouTube plays from its file.
+    private func setYouTube(_ detail: (title: String, codec: String)?, hls: YouTubeStream? = nil) {
+        youtubeHLS = hls
+        youtubeDetail = detail
+        youtubeStreamed = hls != nil
+    }
+
+    /// Builds the YouTube file of the track at `i` from `stream`, or joins its build.
+    /// Ends with nil when it fails (logged). Cancelled when the track is left or
+    /// another source plays it; it goes on while its HLS stands in.
+    @discardableResult
+    private func buildYouTubeFile(_ stream: YouTubeStream, track: Track, at i: Int) -> Task<URL?, Never> {
+        if let build = youtubeFileBuild, build.trackId == track.id, build.index == i { return build.task }
+        youtubeFileBuild?.task.cancel()
+        let task = Task<URL?, Never> { [weak self] in
+            do {
+                return try await YouTubeAudioFiles.shared.file(for: stream, track: track)
+            } catch is CancellationError {
+                return nil
+            } catch {
+                log.error("YouTube file of \(stream.videoId, privacy: .public): \(error.localizedDescription, privacy: .public)")
+                self?.youtubeFileFailed[stream.videoId] = Date()
+                return nil
+            }
+        }
+        youtubeFileBuild = YouTubeFileBuild(trackId: track.id, index: i, task: task)
+        return task
+    }
+
+    /// YouTube is likely to play the loading track (no torrent found): its file is
+    /// built from now on, once its stream is known.
+    private func prepareYouTubeFile(for track: Track, at i: Int) {
+        guard youtubeMayPlay(track) else { return }
+        if let build = youtubeFileBuild, build.trackId == track.id, build.index == i { return }
+        Task { [weak self] in
+            guard let self, let stream = await self.lookedUpYouTube(track),
+                  self.index == i, self.playing == nil, self.queue.indices.contains(i), self.queue[i].id == track.id else { return }
+            self.buildYouTubeFile(stream, track: track, at: i)
+        }
+    }
+
+    private func cancelYouTubeFileBuild() {
+        youtubeFileBuild?.task.cancel()
+        youtubeFileBuild = nil
+    }
+
+    /// Whether to build the video's file: not again soon after its build failed.
+    private func mayBuildFile(of videoId: String) -> Bool {
+        YouTubeFilePolicy.mayRetryFile(failedAt: youtubeFileFailed[videoId])
+    }
+
+    /// The build's file, or nil once `seconds` have passed (the build goes on) or
+    /// when the caller is cancelled.
+    private func firstResult(of build: Task<URL?, Never>, within seconds: TimeInterval) async -> URL? {
+        let gate = FirstResult<URL?>()
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { (continuation: CheckedContinuation<URL?, Never>) in
+                gate.wait(continuation)
+                let timer = Task { @MainActor in
+                    try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+                    gate.resume(nil)
+                }
+                Task { @MainActor in
+                    gate.resume(await build.value)
+                    timer.cancel()
+                }
+            }
+        } onCancel: {
+            Task { @MainActor in gate.resume(nil) }
+        }
+    }
+
+    /// The YouTube files playing, fading out or prepared: never pruned nor cleared
+    /// (`YouTubeAudioFiles.setInUse`); those being built are kept by the builder.
+    private func syncYouTubeFilesInUse() {
+        let folder = YouTubeAudioFiles.directory.standardizedFileURL.path
+        var urls = [playing?.url, upcoming?.youtube?.file]
+        if let fading = fadingOut?.currentItem?.asset as? AVURLAsset { urls.append(fading.url) }
+        let ids = Set(urls.compactMap { $0 }.filter { $0.isFileURL && $0.deletingLastPathComponent().standardizedFileURL.path == folder }
+            .map { $0.deletingPathExtension().lastPathComponent })
+        guard ids != youtubeFilesInUse else { return }
+        youtubeFilesInUse = ids
+        // In order: each update waits for the one before.
+        let previous = youtubeInUseUpdate
+        youtubeInUseUpdate = Task {
+            await previous?.value
+            await YouTubeAudioFiles.shared.setInUse(ids)
+        }
     }
 
     /// Torrents still loading while YouTube has the track ready (`SourceArbitration`):
-    /// past their grace, the load goes to YouTube.
+    /// past their grace, the load goes to YouTube. Loading for a while already, its
+    /// file is built ahead (`YouTubeFilePolicy.prepareAfter`), ready by then.
     private func watchArbitration() {
         guard arbitrating, playing == nil, phase.isLoading, let i = index, queue.indices.contains(i),
-              let lookup = youtubeLookup, lookup.index == i, lookup.trackId == queue[i].id else { return }
+              let lookup = youtubeLookup, lookup.index == i, lookup.trackId == queue[i].id,
+              SourceSettings.shared.youtubeFallback else { return }
         let s = streamStatus
-        let decision = arbitration.tick(now: ProcessInfo.processInfo.systemUptime, hasMetadata: s.hasMetadata,
+        let now = ProcessInfo.processInfo.systemUptime
+        if YouTubeFilePolicy.shouldPrepare(loadingFor: now - loadStartedAt, streamFound: lookup.found != nil), let stream = lookup.found {
+            buildYouTubeFile(stream, track: queue[i], at: i)
+        }
+        let decision = arbitration.tick(now: now, hasMetadata: s.hasMetadata,
                                         downloadSpeed: s.downloadSpeed, bufferingProgress: Double(s.bufferingProgress))
-        guard decision == .useYouTube, let stream = lookup.found, SourceSettings.shared.youtubeFallback else { return }
+        guard decision == .useYouTube, let stream = lookup.found else { return }
         let track = queue[i]
         log.info("Torrents not coming for \(track.title, privacy: .public): YouTube instead")
+        arbitrating = false
         // The torrent race stops with its task.
         loadTask?.cancel()
-        playFromYouTube(stream, track: track, at: i)
+        loadTask = Task { [weak self] in await self?.playFromYouTube(stream, track: track, at: i) }
     }
 
     /// The source stopped for good mid-track (`StallPolicy.fail`): the rest of
@@ -939,22 +1127,30 @@ final class PlayerController {
         return true
     }
 
-    /// The YouTube stream stalled or failed (a 403 once its URLs expired, the
-    /// network): fresh URLs, then the same position. The old ones if none come.
+    /// YouTube's HLS stream stalled or failed (a 403 once its URLs expired, the
+    /// network): its file if built since, else fresh URLs, then the same position.
+    /// The old ones if none come. Not for a YouTube file, reopened like any file.
     private func reopenYouTube(at i: Int) {
-        guard let track = playing?.track else { return }
+        guard let track = playing?.track, let stream = youtubeHLS else { return }
         let offset = elapsed
         itemFailed = false
+        if let file = YouTubeAudioFiles.shared.cachedFile(videoId: stream.videoId) {
+            log.info("YouTube: file of \(stream.videoId, privacy: .public) ready, playing on from it")
+            setYouTube((stream.title, stream.codecLabel))
+            playing = (file, track)
+            openItem(at: offset)
+            return
+        }
         youtubeRefresh?.cancel()
         youtubeRefresh = Task { [weak self] in
             let fresh = await YouTubeSource.shared.refreshedStream(for: track)
             // Cancelled (main actor, like this): the track was reloaded or left meanwhile.
             guard let self, !Task.isCancelled else { return }
             self.youtubeRefresh = nil
-            guard self.index == i, self.isYouTube, self.playing?.track.id == track.id else { return }
+            guard self.index == i, self.isYouTube, self.youtubeHLS != nil, self.playing?.track.id == track.id else { return }
             if let fresh {
                 log.info("YouTube: fresh URLs for \(fresh.videoId, privacy: .public)")
-                self.setYouTube(fresh)
+                self.setYouTube((fresh.title, fresh.codecLabel), hls: fresh)
                 self.playing = (fresh.url, track)
             }
             self.openItem(at: offset)
@@ -986,8 +1182,19 @@ final class PlayerController {
             if offline.range == nil { upcoming = Upcoming(index: n, track: next, offlineURL: offline.url) }
             return
         }
+        // No torrent last time: from its YouTube file, gapless or crossfaded in like a download's.
+        let youtubeOnly = youtubeMayPlay(next) ? YouTubeOnlyStore.shared.entry(for: next.id) : nil
+        if let known = youtubeOnly, let file = YouTubeAudioFiles.shared.cachedFile(videoId: known.videoId) {
+            upcoming = Upcoming(index: n, track: next, youtube: (file, known.videoId, known.title, known.codec, nil))
+            return
+        }
         prepareTask = Task { [weak self] in
             guard let self else { return }
+            // Its file no longer cached: built again.
+            if youtubeOnly != nil {
+                await self.prepareYouTube(next, at: n, after: i, remember: false)
+                return
+            }
             do {
                 let nextRelease: Release, listed: Track
                 let known = PlayedSourcesStore.shared.entry(for: next.id).flatMap { StreamCache.isCached($0.candidate.infoHash) ? $0 : nil }
@@ -1005,6 +1212,12 @@ final class PlayerController {
                 } else if let best = await self.resolver.candidates(for: nextRelease).first?.candidate {
                     candidate = best
                 } else {
+                    // No torrent: YouTube's file, unless a direct source plays it (it comes first).
+                    // Remembered only when the providers answered "none" (not when they timed out).
+                    guard !Task.isCancelled, self.index == i,
+                          await DirectSources.stream(for: listed, in: nextRelease) == nil else { return }
+                    let none = await self.resolver.foundNothing(for: nextRelease.id)
+                    await self.prepareYouTube(next, at: n, after: i, remember: none)
                     return
                 }
                 guard !Task.isCancelled, self.index == i else { return }
@@ -1016,6 +1229,25 @@ final class PlayerController {
                 self.session.prepare(magnet: link, infoHash: candidate.infoHash, matcher: matcher)
             } catch {
                 // Nothing prepared: the track starts from scratch when it comes up.
+            }
+        }
+    }
+
+    /// Prepares the next track's YouTube file (no torrent has it): built while this
+    /// one plays, then queued or crossfaded in from it. `remember`: found by a fresh
+    /// search, recorded once it plays.
+    private func prepareYouTube(_ next: Track, at n: Int, after i: Int, remember: Bool) async {
+        guard youtubeMayPlay(next), let stream = await YouTubeSource.shared.stream(for: next),
+              !Task.isCancelled, index == i, mayBuildFile(of: stream.videoId) else { return }
+        do {
+            let file = try await YouTubeAudioFiles.shared.file(for: stream, track: next)
+            guard !Task.isCancelled, index == i, queue.indices.contains(n), queue[n].id == next.id else { return }
+            log.info("YouTube file of \(stream.videoId, privacy: .public) ready for the next track")
+            upcoming = Upcoming(index: n, track: next, youtube: (file, stream.videoId, stream.title, stream.codecLabel, remember ? stream : nil))
+        } catch {
+            if !(error is CancellationError) {
+                log.error("YouTube file of \(stream.videoId, privacy: .public) for the next track: \(error.localizedDescription, privacy: .public)")
+                youtubeFileFailed[stream.videoId] = Date()
             }
         }
     }
@@ -1069,6 +1301,8 @@ final class PlayerController {
         if let end = clipEnd { duration = end - clipStart }
         playing = (url, track)
         arbitrating = false
+        // Another source plays it: YouTube's file is not needed.
+        if sourceName != YouTubeSource.sourceName { cancelYouTubeFileBuild() }
         unavailable.remove(track.id)
         // Resumed from another source (lighter, YouTube): the same play, already counted.
         if resumeAt?.trackId != track.id {
@@ -1178,7 +1412,7 @@ final class PlayerController {
               upcoming.index != i, queue.indices.contains(upcoming.index),
               queue[upcoming.index].id == upcoming.track.id else { return }
         let alreadyHandled = queuedItem != nil
-        let url = alreadyHandled ? nil : upcoming.offlineURL
+        let url = alreadyHandled ? nil : upcoming.localFile
             ?? upcoming.torrent.flatMap { session.localFileURL(for: $0.matcher, infoHash: $0.candidate.infoHash) }
         if automix, let url, !alreadyHandled, let current = playing, current.url.isFileURL, url.isFileURL,
            watchAutoMix(from: current, to: upcoming, url: url) { return }
@@ -1400,10 +1634,22 @@ final class PlayerController {
         fallback.reset()
         cancelYouTubeLookup()
         cancelYouTubeRefresh()
+        cancelYouTubeFileBuild()
         setYouTube(nil)
         observe(item)
         phase = .playing
         loadTask?.cancel()
+        if let video = upcoming.youtube {
+            // From its YouTube file: nothing to stream.
+            sourceName = YouTubeSource.sourceName
+            setYouTube((video.title, video.codec))
+            currentSource = nil
+            streamStatus = .init()
+            if let stream = video.stream { YouTubeOnlyStore.shared.record(trackId: upcoming.track.id, stream: stream) }
+            updateNowPlaying()
+            prefetchNext(after: i, release: nil)
+            return
+        }
         guard let torrent = upcoming.torrent else {
             // Downloaded: nothing to stream.
             sourceName = Self.offlineSourceName
@@ -1419,6 +1665,7 @@ final class PlayerController {
         PlayedSourcesStore.shared.record(trackId: upcoming.track.id, release: torrent.release,
                                          listed: torrent.listed,
                                          candidate: torrent.candidate)
+        YouTubeOnlyStore.shared.forget(trackId: upcoming.track.id)
         currentSource = (torrent.release, torrent.candidate)
         updateNowPlaying()
         loadTask = Task { [weak self] in
@@ -1466,10 +1713,16 @@ final class PlayerController {
         case .none:
             break
         case .reopen:
-            // YouTube's URLs expire: fresh ones, at the same position.
-            if isYouTube { reopenYouTube(at: i) } else { openItem(at: elapsed) }
+            // YouTube's HLS URLs expire: fresh ones, at the same position.
+            if youtubeHLS != nil { reopenYouTube(at: i) } else { openItem(at: elapsed) }
         case .fail:
             let failure = itemFailure ?? "Lecture bloquée : la source ne répond plus."
+            // A YouTube file that does not play: built again next time.
+            if isYouTube, youtubeHLS == nil, let file = playing?.url, file.isFileURL,
+               file.deletingLastPathComponent().standardizedFileURL == YouTubeAudioFiles.directory.standardizedFileURL {
+                log.error("YouTube file \(file.lastPathComponent, privacy: .public) does not play: deleted")
+                try? FileManager.default.removeItem(at: file)
+            }
             // A torrent or a direct source: the rest of the track from YouTube, if it has it.
             if !resumeFromYouTube(at: i, failure: failure) { giveUp(on: i, message: failure) }
         }
@@ -1512,10 +1765,10 @@ final class PlayerController {
 
     /// An item for `url`, pitch kept when the speed changes, through the equalizer.
     private func makeItem(_ url: URL, bass: BassControl? = nil) -> AVPlayerItem {
-        if let stream = youtubeStream, stream.url == url {
-            // YouTube's HLS: the signing client's headers on every request. No equalizer
-            // (an HLS asset has no audio track to tap) and no ReplayGain read (it would
-            // fetch the playlist, not a file's tags).
+        if let stream = youtubeHLS, stream.url == url {
+            // YouTube's HLS (its file could not be built): the signing client's headers on
+            // every request. No equalizer (an HLS asset has no audio track to tap) and no
+            // ReplayGain read (it would fetch the playlist, not a file's tags).
             return AVPlayerItem(asset: AVURLAsset(url: url, options: ["AVURLAssetHTTPHeaderFieldsKey": stream.headers]))
         }
         let item = AVPlayerItem(url: url)
@@ -1695,6 +1948,35 @@ final class PlayerController {
         ArtworkLoader.shared.nowPlayingArtwork(for: track.artworkURL) { artwork in
             guard self.current?.id == track.id, let artwork else { return }
             MPNowPlayingInfoCenter.default().nowPlayingInfo?[MPMediaItemPropertyArtwork] = artwork
+        }
+    }
+}
+
+/// The first of several results handed to one waiting continuation (a build or
+/// its deadline); the later ones are dropped.
+@MainActor
+private final class FirstResult<Value> {
+    private var continuation: CheckedContinuation<Value, Never>?
+    private var early: Value?
+    private var done = false
+
+    func wait(_ continuation: CheckedContinuation<Value, Never>) {
+        if done, let early {
+            self.early = nil
+            continuation.resume(returning: early)
+        } else {
+            self.continuation = continuation
+        }
+    }
+
+    func resume(_ value: Value) {
+        guard !done else { return }
+        done = true
+        if let continuation {
+            self.continuation = nil
+            continuation.resume(returning: value)
+        } else {
+            early = value
         }
     }
 }

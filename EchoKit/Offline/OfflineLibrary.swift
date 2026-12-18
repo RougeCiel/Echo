@@ -121,6 +121,19 @@ public struct OfflineLibrary: Codable, Equatable, Sendable {
         return releases.remove(at: i)
     }
 
+    /// A release kept in parts (a playlist's tracks, then YouTube's one by one)
+    /// whose every track is now kept: whole, its album page no longer offers to
+    /// download it. True when it changed.
+    @discardableResult
+    public mutating func markWholeIfComplete(id: String) -> Bool {
+        guard let i = releases.firstIndex(where: { $0.id == id }), releases[i].isPartial else { return false }
+        let kept = Set(releases[i].tracks.map(\.track.id))
+        let all = releases[i].release.tracks
+        guard !all.isEmpty, all.allSatisfy({ kept.contains($0.id) }) else { return false }
+        releases[i].isPartial = false
+        return true
+    }
+
     /// Whether a release uses this file (hard links share paths across releases).
     public func usesFile(_ path: String) -> Bool {
         releases.contains { $0.tracks.contains { $0.path == path } }

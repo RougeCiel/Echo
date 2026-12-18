@@ -50,6 +50,8 @@ enum YouTubeHLS {
         let url: URL
         let groupId: String
         let codecLabel: String
+        /// `YT-EXT-ABSOLUTE-LOUDNESS` (LUFS-like) of the rendition, else of its variants.
+        var loudness: Double? = nil
     }
 
     /// GROUP-ID 234 (AAC-LC, from itag 140) first, else the audio group of the
@@ -72,7 +74,13 @@ enum YouTubeHLS {
         guard let uri = attribute("URI", in: chosen), let url = URL(string: uri, relativeTo: masterURL)?.absoluteURL else { return nil }
         let group = attribute("GROUP-ID", in: chosen) ?? ""
         let codecs = variants.first { attribute("AUDIO", in: $0) == group }.flatMap { attribute("CODECS", in: $0) }
-        return Rendition(url: url, groupId: group, codecLabel: codecLabel(group: group, codecs: codecs))
+        let loudness = loudness(of: chosen) ?? variants.lazy.filter { attribute("AUDIO", in: $0) == group }.compactMap(loudness(of:)).first
+        return Rendition(url: url, groupId: group, codecLabel: codecLabel(group: group, codecs: codecs), loudness: loudness)
+    }
+
+    /// The `YT-EXT-ABSOLUTE-LOUDNESS` of a media or variant line.
+    static func loudness(of line: String) -> Double? {
+        attribute("YT-EXT-ABSOLUTE-LOUDNESS", in: line).flatMap(Double.init).flatMap { $0.isFinite ? $0 : nil }
     }
 
     /// "AAC 128 kbit/s" for YouTube's group 234, "HE-AAC 48 kbit/s" for 233,

@@ -19,7 +19,7 @@ struct DownloadsView: View {
                 if !downloads.jobs.isEmpty {
                     Section {
                         ForEach(downloads.jobs) { job in
-                            JobRow(job: job) { downloads.cancel(job.id) } retry: { downloads.download(job.release) }
+                            JobRow(job: job) { downloads.cancel(job.id) } retry: { downloads.download(job.release, only: job.only) }
                                 .monoRow()
                         }
                     } header: { header("En cours") }
@@ -248,8 +248,12 @@ struct DownloadButton: View {
         switch job.state {
         case .queued: return "En file d'attente"
         case .waitingForPlayback: return "Reprend après la lecture de cet album"
+        case .searching where job.torrentName == YouTubeSource.sourceName: return "Recherche sur \(YouTubeSource.sourceName)…"
         case .searching: return "Recherche d'une source…"
         case .connecting(let peers): return peers > 0 ? "Connexion · \(peers) pairs" : "Connexion aux pairs…"
+        case .downloading where job.torrentName == YouTubeSource.sourceName:
+            // Track by track, each in a few seconds: no meaningful speed.
+            return "\(Int(job.progress * 100)) % · \(YouTubeSource.sourceName)"
         case .downloading: return "\(Int(job.progress * 100)) % · \(Format.speed(job.speed))"
         case .failed(let message): return message
         }

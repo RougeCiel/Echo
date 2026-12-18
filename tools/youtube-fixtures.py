@@ -5,10 +5,11 @@ playabilityStatus, streamingData.hlsManifestUrl, videoDetails, responseContext.v
 thumbnails, menus, tracking and logging data are dropped, and the caller's IP in the
 googlevideo URLs is replaced by a documentation address. Each file stays under 200 KB.
 
-Usage: python3 -I tools/youtube-fixtures.py
+Usage: python3 -I tools/youtube-fixtures.py            (everything)
+       python3 -I tools/youtube-fixtures.py hls-audio  (only hls-audio.m3u8, the group-234 media playlist)
 Signed out, no cookies: the requests are those of EchoKit/YouTube (clients from GlassTube).
 """
-import json, os, re, sys, urllib.error, urllib.request
+import json, os, re, sys, urllib.error, urllib.parse, urllib.request
 
 OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "EchoTests", "Fixtures", "youtube")
 WEB_KEY = "AIzaSyAO_FJ2SlqU8Q4STEHLGCilw_Y9_11qcW8"
@@ -152,8 +153,25 @@ def save(name, value):
     assert size < 200_000, name
 
 
+def audio_playlist(master_text, master_url):
+    """The group-234 (AAC-LC) media playlist of a master, as the app downloads it."""
+    for line in master_text.splitlines():
+        if line.startswith("#EXT-X-MEDIA:") and 'GROUP-ID="234"' in line:
+            uri = re.search(r'URI="([^"]+)"', line).group(1)
+            return get(urllib.parse.urljoin(master_url, uri), PROD_UA)
+    sys.exit("no GROUP-ID 234 in the master")
+
+
+def record_audio_playlist():
+    master_url = player("IOS_PRODUCER", "0m3oEecqkLU")["streamingData"]["hlsManifestUrl"]
+    save("hls-audio.m3u8", audio_playlist(get(master_url, PROD_UA), master_url))
+
+
 def main():
     os.makedirs(OUT, exist_ok=True)
+    if sys.argv[1:] == ["hls-audio"]:
+        record_audio_playlist()
+        return
     music = music_search("Labrinth Jealous")
     save("music-search.json", prune_search(music))
     save("music-search-isrc.json", prune_search(music_search("GBDUW0600009")))
@@ -167,7 +185,10 @@ def main():
     save("player-visionos.json", prune_player(vision))
     save("player-login-required.json", prune_player(player("VISIONOS", art)))  # no visitorData: bot check
     save("player-unavailable.json", prune_player(player("IOS_PRODUCER", "aaaaaaaaaaa")))
-    save("hls-master.m3u8", get(producer["streamingData"]["hlsManifestUrl"], PROD_UA))
+    master_url = producer["streamingData"]["hlsManifestUrl"]
+    master = get(master_url, PROD_UA)
+    save("hls-master.m3u8", master)
+    save("hls-audio.m3u8", audio_playlist(master, master_url))
 
 
 if __name__ == "__main__":

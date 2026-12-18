@@ -23,7 +23,10 @@ public actor SourceResolver {
     private var rankings: [String: [ReleaseMatching.Ranked]] = [:]
     /// Searches running, by release id: a second caller (the look-ahead and
     /// the next track's prefetch) waits for the same one.
-    private var searching: [String: Task<[ReleaseMatching.Ranked], Never>] = [:]
+    private var searching: [String: Task<Search, Never>] = [:]
+    /// Releases whose last search found nothing while most providers answered:
+    /// a real "no torrent", not a slow or failing network (`foundNothing(for:)`).
+    private var foundNone: Set<String> = []
     private var releases: [String: Release] = [:]
     public var preferences = ReleaseMatching.Preferences.stored()
     public let providerDeadline: TimeInterval
@@ -123,13 +126,25 @@ public actor SourceResolver {
     /// Ranked torrents for a release; empty when nothing usable was found.
     public func candidates(for release: Release) async -> [ReleaseMatching.Ranked] {
         if let cached = rankings[release.id] { return cached }
-        if let running = searching[release.id] { return await running.value }
+        if let running = searching[release.id] { return await running.value.ranked }
         let task = Task { await search(release) }
         searching[release.id] = task
-        let ranked = await task.value
+        let found = await task.value
         searching[release.id] = nil
-        if !ranked.isEmpty { rankings[release.id] = ranked } // nothing found: search again next time
-        return ranked
+        if !found.ranked.isEmpty { rankings[release.id] = found.ranked } // nothing found: search again next time
+        if found.ranked.isEmpty && found.conclusive { foundNone.insert(release.id) } else { foundNone.remove(release.id) }
+        return found.ranked
+    }
+
+    /// Whether the release's last search found no torrent although most
+    /// providers answered: false when it found some, was not made, or when
+    /// providers timed out or failed (that "nothing" says little).
+    public func foundNothing(for releaseId: String) -> Bool { foundNone.contains(releaseId) }
+
+    /// A search's ranking; `conclusive`: most providers answered (empty or not).
+    private struct Search: Sendable {
+        let ranked: [ReleaseMatching.Ranked]
+        let conclusive: Bool
     }
 
     /// Whether `track` has a source: a torrent of its release or of another
@@ -140,22 +155,34 @@ public actor SourceResolver {
         return !(await candidates(for: release)).isEmpty
     }
 
-    private func search(_ release: Release) async -> [ReleaseMatching.Ranked] {
+    private func search(_ release: Release) async -> Search {
         let queries = Self.queries(for: release)
 
-        let found = await withTaskGroup(of: [TorrentCandidate].self) { group -> [TorrentCandidate] in
-            for provider in providers {
+        // Per provider and query: its results, nil when it failed or missed its deadline.
+        let (found, answered) = await withTaskGroup(of: (Int, [TorrentCandidate]?).self) { group -> ([TorrentCandidate], Set<Int>) in
+            for (n, provider) in providers.enumerated() {
                 for q in queries {
                     group.addTask { [providerDeadline] in
-                        await Self.withDeadline(providerDeadline) { try await provider.search(q) } ?? []
+                        (n, await Self.withDeadline(providerDeadline) { try await provider.search(q) })
                     }
                 }
             }
             var all: [TorrentCandidate] = []
-            for await list in group { all += list }
-            return all
+            var answered = Set<Int>()
+            for await (n, list) in group {
+                guard let list else { continue }
+                answered.insert(n)
+                all += list
+            }
+            return (all, answered)
         }
-        return ReleaseMatching.rank(Self.merge(found), for: release, preferences: preferences)
+        return Search(ranked: ReleaseMatching.rank(Self.merge(found), for: release, preferences: preferences),
+                      conclusive: Self.isConclusive(answered: answered.count, of: providers.count))
+    }
+
+    /// A search says "no torrent" only when most providers answered it.
+    static func isConclusive(answered: Int, of providers: Int) -> Bool {
+        providers > 0 && answered * 2 > providers
     }
 
     /// The provider searches made for a release, most specific first.

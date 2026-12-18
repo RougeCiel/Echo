@@ -19,9 +19,13 @@ public struct YouTubeStream: Sendable, Equatable {
     public let expires: Date
     /// "AAC 128 kbit/s".
     public let codecLabel: String
+    /// YouTube's loudness of the audio (`YT-EXT-ABSOLUTE-LOUDNESS`, LUFS-like): -11 is 7 dB
+    /// louder than ReplayGain's -18 reference (`ReplayGainTags.fromLoudness`). nil when absent.
+    public let loudness: Double?
 
     public init(videoId: String, url: URL, headers: [String: String], title: String, channel: String,
-                duration: TimeInterval?, kind: YouTubeMatch.Kind, expires: Date, codecLabel: String) {
+                duration: TimeInterval?, kind: YouTubeMatch.Kind, expires: Date, codecLabel: String,
+                loudness: Double? = nil) {
         self.videoId = videoId
         self.url = url
         self.headers = headers
@@ -31,6 +35,7 @@ public struct YouTubeStream: Sendable, Equatable {
         self.kind = kind
         self.expires = expires
         self.codecLabel = codecLabel
+        self.loudness = loudness
     }
 }
 
@@ -97,6 +102,14 @@ public actor YouTubeSource {
     /// The best match for the track (search only; cached per track id, including "no match"). nil: YouTube has none.
     public func match(for track: Track) async -> YouTubeMatch? {
         await candidates(for: track).first { !unplayable.contains($0.videoId) }
+    }
+
+    /// Whether YouTube surely has no playable video of the track: its search
+    /// answered without a match, or every match refuses to play. False before a
+    /// search, or when the search or the player failed (the network, a bot check).
+    public func knowsNoVideo(of track: Track) -> Bool {
+        guard let known = matches[track.id] else { return false }
+        return known.allSatisfy { unplayable.contains($0.videoId) }
     }
 
     /// The track's acceptable results, best first (cached).
@@ -242,10 +255,11 @@ public actor YouTubeSource {
         }
         let rendition = YouTubeHLS.audioRendition(in: manifest, masterURL: master)
         let url = rendition?.url ?? master
-        log.notice("stream \(id, privacy: .public) via \(client.label, privacy: .public): \(rendition.map { "audio group \($0.groupId)" } ?? "master", privacy: .public)")
+        log.notice("stream \(id, privacy: .public) via \(client.label, privacy: .public): \(rendition.map { "audio group \($0.groupId), loudness \($0.loudness.map { String($0) } ?? "?")" } ?? "master", privacy: .public)")
         return .stream(YouTubeStream(videoId: id, url: url, headers: headers, title: match.title, channel: match.channel,
                                      duration: duration ?? match.duration, kind: match.kind,
                                      expires: YouTubeHLS.expiry(of: url, fetchedAt: Date()),
-                                     codecLabel: rendition?.codecLabel ?? YouTubeHLS.masterCodecLabel(manifest)))
+                                     codecLabel: rendition?.codecLabel ?? YouTubeHLS.masterCodecLabel(manifest),
+                                     loudness: rendition?.loudness))
     }
 }

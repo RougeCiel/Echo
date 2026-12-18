@@ -437,6 +437,7 @@ final class YouTubeSourceTests: XCTestCase {
         XCTAssertEqual(stream.channel, "Labrinth")
         XCTAssertEqual(stream.duration, 288)
         XCTAssertEqual(stream.codecLabel, "AAC 128 kbit/s")
+        XCTAssertEqual(stream.loudness, -11.010)
         XCTAssertTrue(stream.url.path.contains("/itag/234/"))
         XCTAssertEqual(stream.headers, ["User-Agent": YouTubeClient.iOSProducer.userAgent])
         XCTAssertEqual(stream.expires, Date(timeIntervalSince1970: TimeInterval(transport.expire)))
@@ -489,9 +490,34 @@ final class YouTubeSourceTests: XCTestCase {
         let transport = InnerTubeTransport { call in
             call.url.path.hasSuffix("/player") ? ("player-login-required.json", 200) : InnerTubeTransport.labrinth(call)
         }
-        let stream = await YouTubeSource(transport: transport).stream(for: jealous)
+        let source = YouTubeSource(transport: transport)
+        let stream = await source.stream(for: jealous)
         XCTAssertNil(stream)
         XCTAssertEqual(transport.count("get"), 0)
+        let none = await source.knowsNoVideo(of: jealous)
+        XCTAssertFalse(none, "a bot check: maybe not next time")
+    }
+
+    /// "No video" only when every match is unavailable; a player that fails (HTTP 500,
+    /// the network) is not: a download says YouTube does not answer.
+    func testKnowsNoVideoOnlyWhenEveryMatchIsRefused() async {
+        let unavailable = YouTubeSource(transport: InnerTubeTransport { call in
+            call.url.path.hasSuffix("/player") ? ("player-unavailable.json", 200) : InnerTubeTransport.labrinth(call)
+        })
+        let before = await unavailable.knowsNoVideo(of: jealous)
+        XCTAssertFalse(before, "not searched yet")
+        let none = await unavailable.stream(for: jealous)
+        XCTAssertNil(none)
+        let knows = await unavailable.knowsNoVideo(of: jealous)
+        XCTAssertTrue(knows)
+
+        let failing = YouTubeSource(transport: InnerTubeTransport { call in
+            call.url.path.hasSuffix("/player") ? ("player-unavailable.json", 500) : InnerTubeTransport.labrinth(call)
+        })
+        let failed = await failing.stream(for: jealous)
+        XCTAssertNil(failed)
+        let unknown = await failing.knowsNoVideo(of: jealous)
+        XCTAssertFalse(unknown)
     }
 
     func testAnUnreadableMasterTriesTheNextClient() async throws {
@@ -684,10 +710,19 @@ final class YouTubeLiveTests: XCTestCase {
             let (data, status) = try await transport.get(stream.url, headers: stream.headers)
             XCTAssertEqual(status, 200)
             XCTAssertTrue(String(decoding: data, as: UTF8.self).hasPrefix("#EXTM3U"))
+            // What YouTubeAudioFiles downloads: packed audio, ADTS once the ID3 tag is stripped.
+            let playlist = try HLSMediaPlaylist.parse(String(decoding: data, as: UTF8.self), url: stream.url)
+            XCTAssertFalse(playlist.isFragmentedMP4)
+            XCTAssertEqual(playlist.duration, track.duration, accuracy: 10)
+            let (segment, segmentStatus) = try await transport.get(playlist.segments[0].url, headers: stream.headers)
+            XCTAssertEqual(segmentStatus, 200)
+            XCTAssertTrue(PackedAudio.isADTS(PackedAudio.strippingID3(segment)))
+            XCTAssertNotNil(stream.loudness)
             print("ECHO-LIVE \(track.artistLine) – \(track.title): \(stream.videoId) \(stream.kind.rawValue) "
                   + "\(stream.duration.map { "\(Int($0)) s" } ?? "?") (catalog \(Int(track.duration)) s) \(stream.codecLabel) "
                   + "“\(stream.title)” by \(stream.channel), \(String(format: "%.2f", elapsed)) s, "
-                  + "expires \(stream.expires), playlist HTTP \(status) \(data.count) B")
+                  + "expires \(stream.expires), playlist HTTP \(status) \(data.count) B, \(playlist.segments.count) segments "
+                  + "\(String(format: "%.1f", playlist.duration)) s, loudness \(stream.loudness.map { String($0) } ?? "?")")
         }
     }
 }
