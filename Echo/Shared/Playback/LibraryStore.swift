@@ -17,6 +17,8 @@ final class LibraryStore {
     var pendingPlaylistTracks: [Track]?
     /// The name « Nouvelle playlist » suggests for them (an album's title).
     var pendingPlaylistName: String?
+    /// « Importer » chosen in the playlist editor: the Bibliothèque opens its file picker.
+    var requestsImport = false
 
     @ObservationIgnored private let url: URL
     @ObservationIgnored private var saveTask: Task<Void, Never>?

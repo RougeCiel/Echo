@@ -32,6 +32,8 @@ struct Shelf<Item: Identifiable, Card: View>: View {
     let items: [Item]
     /// Opened by « Tout afficher » in the header.
     var seeAll: AnyView? = nil
+    /// « Tout afficher » as an action instead (the page shows more in place).
+    var onSeeAll: (() -> Void)? = nil
     @ViewBuilder var card: (Item) -> Card
 
     var body: some View {
@@ -39,11 +41,14 @@ struct Shelf<Item: Identifiable, Card: View>: View {
             VStack(alignment: .leading, spacing: 14 * Metrics.scale) {
                 SectionHeader(title: title) {
                     if let seeAll {
-                        NavigationLink { seeAll } label: {
-                            Text("Tout afficher")
-                                .font(MonoFont.secondary.weight(.semibold))
-                                .foregroundStyle(Mono.mutedForeground)
-                        }
+                        NavigationLink { seeAll } label: { seeAllLabel }
+                        #if os(tvOS)
+                        .buttonStyle(.bordered)
+                        #else
+                        .buttonStyle(.plain)
+                        #endif
+                    } else if let onSeeAll {
+                        Button(action: onSeeAll) { seeAllLabel }
                         #if os(tvOS)
                         .buttonStyle(.bordered)
                         #else
@@ -66,6 +71,12 @@ struct Shelf<Item: Identifiable, Card: View>: View {
             }
         }
     }
+}
+
+private var seeAllLabel: some View {
+    Text("Tout afficher")
+        .font(MonoFont.secondary.weight(.semibold))
+        .foregroundStyle(Mono.mutedForeground)
 }
 
 extension Release.Kind {

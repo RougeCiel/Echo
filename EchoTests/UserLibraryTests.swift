@@ -310,4 +310,132 @@ final class UserLibraryTests: XCTestCase {
         XCTAssertFalse(p.isHandMade)
         XCTAssertNil(lib.playlist(catalogId: "chill"))
     }
+
+    // MARK: Descriptions and listing
+
+    func testNotesAreOptionalInOlderFiles() throws {
+        let url = temporaryURL()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let old = """
+        {"playlists": [{"id": "6F2A1C3E-8B0B-4C55-9E3B-3B6E3C1F0A11", "name": "Route", "createdAt": 1700000000,
+          "updatedAt": 1700000000, "tracks": []}], "pinned": ["6F2A1C3E-8B0B-4C55-9E3B-3B6E3C1F0A11"]}
+        """
+        try Data(old.utf8).write(to: url)
+        var lib = UserLibrary.load(from: url)
+        let playlist = try XCTUnwrap(lib.playlists.first)
+        XCTAssertEqual(playlist.name, "Route")
+        XCTAssertNil(playlist.notes)
+        XCTAssertTrue(lib.isPinned(playlist.id), "the rest of the file was read")
+        // No description: no key, the file is written as before.
+        let json = String(decoding: try JSONEncoder().encode(lib), as: UTF8.self)
+        XCTAssertFalse(json.contains("notes"))
+        // With one: it survives the disk.
+        lib.editPlaylist(playlist.id, name: "Route", notes: "Pour la voiture", at: Date(timeIntervalSince1970: 1_700_000_100))
+        try lib.save(to: url)
+        let loaded = UserLibrary.load(from: url)
+        XCTAssertEqual(loaded.playlists.first?.notes, "Pour la voiture")
+        XCTAssertEqual(loaded, lib)
+    }
+
+    func testCreatePlaylistTrimsNotes() {
+        var lib = UserLibrary()
+        XCTAssertNil(lib.createPlaylist(named: "A", notes: "  \n ").notes)
+        XCTAssertEqual(lib.createPlaylist(named: "B", notes: " Pour courir ").notes, "Pour courir")
+        XCTAssertNil(lib.createPlaylist(named: "C").notes)
+    }
+
+    func testEditPlaylistKeepsNameWhenBlankAndBumpsUpdatedAt() throws {
+        var lib = UserLibrary()
+        let created = Date(timeIntervalSince1970: 1_700_000_000)
+        let p = lib.createPlaylist(named: "Route", notes: "Été", at: created)
+        let later = Date(timeIntervalSince1970: 1_700_000_500)
+        lib.editPlaylist(p.id, name: "   ", notes: " ", at: later)
+        var edited = try XCTUnwrap(lib.playlist(id: p.id))
+        XCTAssertEqual(edited.name, "Route")
+        XCTAssertNil(edited.notes)
+        XCTAssertEqual(edited.updatedAt, later)
+        XCTAssertEqual(edited.createdAt, created)
+        lib.editPlaylist(p.id, name: " Road trip ", notes: "Vacances", at: later)
+        edited = try XCTUnwrap(lib.playlist(id: p.id))
+        XCTAssertEqual(edited.name, "Road trip")
+        XCTAssertEqual(edited.notes, "Vacances")
+    }
+
+    func testEditPlaylistWithoutChangeKeepsUpdatedAt() throws {
+        var lib = UserLibrary()
+        let created = Date(timeIntervalSince1970: 1_700_000_000)
+        let p = lib.createPlaylist(named: "Route", notes: "Été", at: created)
+        lib.editPlaylist(p.id, name: " Route ", notes: "Été ", at: created.addingTimeInterval(500))
+        XCTAssertEqual(try XCTUnwrap(lib.playlist(id: p.id)).updatedAt, created)
+    }
+
+    func testCreatePlaylistKeepsGivenIdUnlessTaken() {
+        var lib = UserLibrary()
+        let id = UUID()
+        XCTAssertEqual(lib.createPlaylist(id: id, named: "A").id, id)
+        let second = lib.createPlaylist(id: id, named: "B")
+        XCTAssertNotEqual(second.id, id)
+        XCTAssertEqual(Set(lib.playlists.map(\.id)).count, 2)
+    }
+
+    func testPlaylistEntriesPinnedFirstThenFoldersThenPlaylists() {
+        var lib = UserLibrary()
+        let t0 = Date(timeIntervalSince1970: 1_700_000_000)
+        let a = lib.createPlaylist(named: "A", at: t0)
+        let b = lib.createPlaylist(named: "B", at: t0.addingTimeInterval(10))
+        let c = lib.createPlaylist(named: "C", at: t0.addingTimeInterval(20))
+        let filed = lib.createPlaylist(named: "Rangée", at: t0.addingTimeInterval(30))
+        let folder = lib.createFolder(named: "Dossier", at: t0)
+        lib.move(playlist: filed.id, to: folder.id)
+        lib.togglePin(a.id)
+        lib.togglePin(folder.id)
+        let ids = lib.playlistEntries(order: .recent).map(\.id)
+        // Pins (latest first), then the folders, then loose playlists; the filed one only in its folder.
+        XCTAssertEqual(ids, [folder.id, a.id, c.id, b.id])
+        XCTAssertEqual(lib.playlistEntries(order: .recent).compactMap(\.playlist).map(\.name), ["A", "C", "B"])
+        // A pin whose playlist is gone is skipped.
+        lib.deletePlaylist(a.id)
+        lib.deleteFolder(folder.id)
+        XCTAssertEqual(lib.playlistEntries(order: .recent).map(\.id), [filed.id, c.id, b.id])
+    }
+
+    func testPlaylistEntriesOrders() {
+        var lib = UserLibrary()
+        let t0 = Date(timeIntervalSince1970: 1_700_000_000)
+        let zen = lib.createPlaylist(named: "Zen", at: t0)
+        let apero = lib.createPlaylist(named: "Apéro", at: t0.addingTimeInterval(10))
+        let energie = lib.createPlaylist(named: "énergie", at: t0.addingTimeInterval(20))
+        func names(_ order: PlaylistOrder) -> [String] { lib.playlistEntries(order: order).compactMap(\.playlist).map(\.name) }
+        XCTAssertEqual(names(.recent), ["énergie", "Apéro", "Zen"])
+        XCTAssertEqual(names(.name), ["Apéro", "énergie", "Zen"])
+        XCTAssertEqual(names(.created), ["énergie", "Apéro", "Zen"])
+        // Changed later: first in « Récentes », not in « Date de création ».
+        lib.renamePlaylist(zen.id, to: "Zen 2", at: t0.addingTimeInterval(100))
+        lib.add([track(1)], to: apero.id, at: t0.addingTimeInterval(50))
+        XCTAssertEqual(names(.recent), ["Zen 2", "Apéro", "énergie"])
+        XCTAssertEqual(names(.created), ["énergie", "Apéro", "Zen 2"])
+        _ = energie
+    }
+
+    func testFolderRecencyFollowsItsPlaylists() {
+        var lib = UserLibrary()
+        let t0 = Date(timeIntervalSince1970: 1_700_000_000)
+        let old = lib.createFolder(named: "Ancien", at: t0)
+        let recent = lib.createFolder(named: "Récent", at: t0.addingTimeInterval(10))
+        let p = lib.createPlaylist(named: "P", at: t0.addingTimeInterval(1))
+        lib.move(playlist: p.id, to: old.id)
+        lib.add([track(1)], to: p.id, at: t0.addingTimeInterval(500))
+        XCTAssertEqual(lib.playlistEntries(order: .recent).map(\.id), [old.id, recent.id])
+        XCTAssertEqual(lib.playlistEntries(order: .created).map(\.id), [recent.id, old.id])
+    }
+
+    func testInitials() {
+        XCTAssertEqual(Playlist.initials(of: "Les titres du moment"), "LT")
+        XCTAssertEqual(Playlist.initials(of: "Énergie"), "É")
+        XCTAssertEqual(Playlist.initials(of: "🎉 Soirée"), "S")
+        XCTAssertEqual(Playlist.initials(of: "  "), "")
+        XCTAssertEqual(Playlist.initials(of: ""), "")
+        XCTAssertEqual(Playlist.initials(of: "2000s hits"), "2H")
+        XCTAssertEqual(Playlist.initials(of: "Énergie · 13 déc."), "É1")
+    }
 }

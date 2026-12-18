@@ -64,11 +64,16 @@ public struct Playlist: Codable, Hashable, Sendable, Identifiable {
     /// nil: made by hand, as is every playlist of older files. Synthesized
     /// Codable leaves a nil source out, so those are written as before.
     public var source: PlaylistSource?
+    /// The listener's description (« Description » in the app); nil when
+    /// there is none, as in every older file. Synthesized Codable leaves it
+    /// out when nil, and older builds ignore the key.
+    public var notes: String?
 
-    public init(id: UUID = UUID(), name: String, tracks: [Track] = [], createdAt: Date = Date(),
+    public init(id: UUID = UUID(), name: String, notes: String? = nil, tracks: [Track] = [], createdAt: Date = Date(),
                 source: PlaylistSource? = nil) {
         self.id = id
         self.name = name
+        self.notes = notes
         self.tracks = tracks
         self.createdAt = createdAt
         self.updatedAt = createdAt
@@ -80,12 +85,58 @@ public struct Playlist: Codable, Hashable, Sendable, Identifiable {
     public var isHandMade: Bool { source == nil }
 
     /// The covers to show for it: the first distinct ones, up to four.
-    public var artworkURLs: [URL] {
+    public var artworkURLs: [URL] { Self.covers(of: tracks) }
+
+    public var duration: TimeInterval { tracks.reduce(0) { $0 + $1.duration } }
+
+    /// The first distinct covers of `tracks`, up to four (a 2×2 mosaic).
+    public static func covers(of tracks: [Track]) -> [URL] {
         var seen = Set<URL>()
         return tracks.compactMap(\.artworkURL).filter { seen.insert($0).inserted }.prefix(4).map { $0 }
     }
 
-    public var duration: TimeInterval { tracks.reduce(0) { $0 + $1.duration } }
+    /// The initials of a generated cover: the first letter or digit of the
+    /// first two words that have one, uppercased (« Les titres du moment »
+    /// → « LT », « 🎉 Soirée » → « S »); empty for a blank name.
+    public static func initials(of name: String) -> String {
+        let words = name.split(whereSeparator: { $0.isWhitespace || $0 == "-" || $0 == "·" })
+        let letters = words.compactMap { $0.first { $0.isLetter || $0.isNumber } }
+        return letters.prefix(2).map { String($0).uppercased() }.joined()
+    }
+
+    /// Text kept as a description: trimmed, nil when blank.
+    static func cleanNotes(_ notes: String?) -> String? {
+        guard let trimmed = notes?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else { return nil }
+        return trimmed
+    }
+}
+
+/// How the library's playlists are listed.
+public enum PlaylistOrder: String, CaseIterable, Sendable {
+    /// Last changed first (made, added to, renamed).
+    case recent
+    /// By name, as Finder sorts (« énergie » with the E).
+    case name
+    /// Last made first.
+    case created
+}
+
+/// A folder or a playlist, as the library lists them.
+public enum LibraryEntry: Identifiable, Hashable, Sendable {
+    case folder(PlaylistFolder)
+    case playlist(Playlist)
+
+    public var id: UUID {
+        switch self {
+        case .folder(let f): return f.id
+        case .playlist(let p): return p.id
+        }
+    }
+
+    public var playlist: Playlist? {
+        if case .playlist(let p) = self { return p }
+        return nil
+    }
 }
 
 /// A folder of playlists. A playlist is in one folder at most.
@@ -220,14 +271,32 @@ public struct UserLibrary: Codable, Equatable, Sendable {
     /// The saved copy of a catalog playlist, if any.
     public func playlist(catalogId: String) -> Playlist? { playlists.first { $0.source?.catalogId == catalogId } }
 
+    /// `notes`: the description, trimmed; blank, none. `id`: the draft's, so
+    /// the generated cover keeps its colour (a fresh one if already taken).
     @discardableResult
-    public mutating func createPlaylist(named name: String, tracks: [Track] = [], source: PlaylistSource? = nil,
-                                        at date: Date = Date()) -> Playlist {
+    public mutating func createPlaylist(id: UUID = UUID(), named name: String, notes: String? = nil, tracks: [Track] = [],
+                                        source: PlaylistSource? = nil, at date: Date = Date()) -> Playlist {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        let playlist = Playlist(name: trimmed.isEmpty ? defaultPlaylistName : trimmed, tracks: tracks, createdAt: date,
-                                source: source)
+        let freeId = self.playlist(id: id) == nil ? id : UUID()
+        let playlist = Playlist(id: freeId, name: trimmed.isEmpty ? defaultPlaylistName : trimmed,
+                                notes: Playlist.cleanNotes(notes), tracks: tracks, createdAt: date, source: source)
         playlists.insert(playlist, at: 0)
         return playlist
+    }
+
+    /// New name and description (« Modifier la playlist »): a blank name
+    /// keeps the old one, a blank description removes it.
+    public mutating func editPlaylist(_ id: UUID, name: String, notes: String?, at date: Date = Date()) {
+        guard let current = playlist(id: id) else { return }
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let newName = trimmed.isEmpty ? current.name : trimmed
+        let newNotes = Playlist.cleanNotes(notes)
+        // Nothing changed: it keeps its place among the recent ones.
+        guard newName != current.name || newNotes != current.notes else { return }
+        edit(id, at: date) { p in
+            p.name = newName
+            p.notes = newNotes
+        }
     }
 
     /// Copies a catalog playlist, once: saving it again returns the existing
@@ -287,6 +356,58 @@ public struct UserLibrary: Codable, Equatable, Sendable {
             let target = destination - moving.filter { $0 < destination }.count
             for i in moving.reversed() { p.tracks.remove(at: i) }
             p.tracks.insert(contentsOf: items, at: min(max(target, 0), p.tracks.count))
+        }
+    }
+
+    /// What the library lists: the pins first (latest pin first), then the
+    /// folders, then the playlists in no folder, each in `order`.
+    public func playlistEntries(order: PlaylistOrder) -> [LibraryEntry] {
+        var pinnedEntries: [LibraryEntry] = []
+        for id in pinned {
+            if let folder = folder(id: id) {
+                pinnedEntries.append(.folder(folder))
+            } else if let playlist = playlist(id: id) {
+                pinnedEntries.append(.playlist(playlist))
+            }
+        }
+        let pins = Set(pinned)
+        let folderList = sortedFolders(folders.filter { !pins.contains($0.id) }, by: order)
+        let playlistList = Self.sorted(loosePlaylists.filter { !pins.contains($0.id) }, by: order)
+        return pinnedEntries + folderList.map(LibraryEntry.folder) + playlistList.map(LibraryEntry.playlist)
+    }
+
+    /// Playlists in `order`; ties keep a stable order (by id).
+    public static func sorted(_ playlists: [Playlist], by order: PlaylistOrder) -> [Playlist] {
+        playlists.sorted { a, b in
+            switch order {
+            case .recent where a.updatedAt != b.updatedAt: return a.updatedAt > b.updatedAt
+            case .created where a.createdAt != b.createdAt: return a.createdAt > b.createdAt
+            case .name:
+                let c = a.name.localizedStandardCompare(b.name)
+                if c != .orderedSame { return c == .orderedAscending }
+            default: break
+            }
+            return a.id.uuidString < b.id.uuidString
+        }
+    }
+
+    private func sortedFolders(_ list: [PlaylistFolder], by order: PlaylistOrder) -> [PlaylistFolder] {
+        // A folder is as recent as its latest playlist.
+        func recency(_ f: PlaylistFolder) -> Date {
+            playlists(in: f.id).map(\.updatedAt).reduce(f.createdAt, max)
+        }
+        return list.sorted { a, b in
+            switch order {
+            case .recent:
+                let (ra, rb) = (recency(a), recency(b))
+                if ra != rb { return ra > rb }
+            case .created where a.createdAt != b.createdAt: return a.createdAt > b.createdAt
+            case .name:
+                let c = a.name.localizedStandardCompare(b.name)
+                if c != .orderedSame { return c == .orderedAscending }
+            default: break
+            }
+            return a.id.uuidString < b.id.uuidString
         }
     }
 

@@ -353,6 +353,13 @@ enum GenrePalette {
         return Color(red: rgb.0, green: rgb.1, blue: rgb.2)
     }
 
+    /// A colour of the palette for any key (a playlist's id), always the same.
+    static func color(forKey key: String) -> Color {
+        let palette = known.values.sorted { ($0.0, $0.1, $0.2) < ($1.0, $1.1, $1.2) }
+        let rgb = palette[stableIndex(key, count: palette.count)]
+        return Color(red: rgb.0, green: rgb.1, blue: rgb.2)
+    }
+
     private static func stableIndex(_ id: String, count: Int) -> Int {
         id.unicodeScalars.reduce(0) { ($0 &* 31 &+ Int($1.value)) & 0xFFFF } % count
     }

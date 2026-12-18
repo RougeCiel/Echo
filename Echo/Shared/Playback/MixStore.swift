@@ -395,11 +395,13 @@ final class MixStore {
     }
 
     /// Keeps a mix as a playlist (it will not change any more), with a toast.
+    /// `tracks`: the mix's, as edited before saving (else all of them).
     @discardableResult
-    func save(_ mix: GeneratedMix, named name: String) -> Playlist? {
+    func save(_ mix: GeneratedMix, id: UUID = UUID(), named name: String, notes: String? = nil,
+              tracks: [Track]? = nil) -> Playlist? {
         var created: Playlist?
         LibraryStore.shared.update {
-            created = $0.createPlaylist(named: name, tracks: mix.tracks, source: PlaylistSource(mix: mix.id))
+            created = $0.createPlaylist(id: id, named: name, notes: notes, tracks: tracks ?? mix.tracks, source: PlaylistSource(mix: mix.id))
         }
         if let created { ToastCenter.shared.show("Playlist « \(created.name) » créée", symbol: "checkmark") }
         return created

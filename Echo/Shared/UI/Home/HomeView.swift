@@ -79,6 +79,7 @@ struct HomeView: View {
                         HeroCarousel(slides: model.heroSlides, current: $heroSlide)
                     }
                     ForYouShelf()
+                    YourPlaylistsShelf()
                     mixesShelf
                     Shelf(title: "Nouveautés pour vous", items: model.newReleases) { release in
                         NavigationLink(value: release) { PosterCard(release: release) }
@@ -91,8 +92,9 @@ struct HomeView: View {
                     catalogShelves(feed)
                 } else if let error = model.error {
                     // Offline, the mixes already made stay at hand: En boucle
-                    // and Favoris need no network.
+                    // and Favoris need no network, nor do the playlists.
                     ForYouShelf()
+                    YourPlaylistsShelf()
                     VStack(spacing: 14 * Metrics.scale) {
                         MonoMessage(symbol: "wifi.exclamationmark", title: "Accueil indisponible", message: error)
                         Button("Réessayer") { Task { await model.load(force: true) } }
@@ -159,6 +161,7 @@ struct HomeView: View {
         .navigationDestination(for: CatalogPlaylist.self) { CatalogPlaylistView(playlist: $0) }
         .navigationDestination(for: TasteRoute.self) { _ in TasteView(opensArtists: false) }
         .navigationDestination(for: RecapRoute.self) { _ in RecapView() }
+        .navigationDestination(for: LibraryRoute.self) { LibraryDestination(route: $0) }
         .navigationDestination(for: MixRoute.self) { route in
             switch route {
             case .personal(let kind): MixView(content: .personal(kind))

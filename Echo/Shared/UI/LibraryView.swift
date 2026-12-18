@@ -3,38 +3,61 @@ import SwiftUI
 
 /// The pages of the Bibliothèque tab.
 enum LibraryRoute: Hashable {
-    case liked, history, releases, artists, downloads, recap
+    case liked, history, downloads, recap
+    /// Every playlist (Home's « Vos playlists »).
+    case playlists
     case playlist(UUID)
     case folder(UUID)
 }
 
-/// The Bibliothèque tab: the collection (liked tracks, albums, artists,
-/// history, downloads), then the playlists.
+/// A Bibliothèque page, wherever it is opened from (the tab, Home).
+struct LibraryDestination: View {
+    let route: LibraryRoute
+
+    var body: some View {
+        switch route {
+        case .liked: LikedTracksView()
+        case .history: HistoryView()
+        case .downloads: DownloadsView()
+        case .recap: RecapView()
+        case .playlists: LibraryPlaylistsPage()
+        case .playlist(let id): PlaylistView(id: id)
+        case .folder(let id): FolderView(id: id)
+        }
+    }
+}
+
+/// The Bibliothèque tab, as Home is laid out: chips (Playlists, Albums,
+/// Artistes), four tiles (Titres aimés, Téléchargements, Historique, Récap),
+/// the playlists as large covers, then what was played last, the albums and
+/// the artists. A chip shows one kind alone.
 struct LibraryView: View {
     @State private var store = LibraryStore.shared
-    @State private var downloads = DownloadManager.shared
     @State private var path = NavigationPath()
     @State private var naming: PlaylistNaming?
     @State private var importer = LibraryImporter.shared
     @State private var choosingFile = false
     @State private var query = ""
     @State private var scope: LibraryScope = .all
+    @State private var filter: LibraryFilter?
 
     private var library: UserLibrary { store.library }
     private var isSearching: Bool { !query.trimmingCharacters(in: .whitespaces).isEmpty }
 
     var body: some View {
         NavigationStack(path: $path) {
-            List {
+            Group {
                 if isSearching {
-                    LibrarySearchResults(results: LibrarySearch.search(query, in: library), scope: $scope)
+                    List {
+                        LibrarySearchResults(results: LibrarySearch.search(query, in: library), scope: $scope)
+                    }
+                    #if !os(tvOS)
+                    .scrollContentBackground(.hidden)
+                    #endif
                 } else {
                     collection
                 }
             }
-            #if !os(tvOS)
-            .scrollContentBackground(.hidden)
-            #endif
             .background(Mono.background.ignoresSafeArea())
             .navigationTitle("Bibliothèque")
             .searchable(text: $query, prompt: "Dans la bibliothèque")
@@ -47,36 +70,35 @@ struct LibraryView: View {
                 ForEach(LibraryScope.allCases) { Text($0.rawValue).tag($0) }
             }
             #endif
-            .navigationDestination(for: LibraryRoute.self) { route in
-                switch route {
-                case .liked: LikedTracksView()
-                case .history: HistoryView()
-                case .releases: SavedReleasesView()
-                case .artists: FollowedArtistsView()
-                case .downloads: DownloadsView()
-                case .recap: RecapView()
-                case .playlist(let id): PlaylistView(id: id)
-                case .folder(let id): FolderView(id: id)
-                }
-            }
+            .navigationDestination(for: LibraryRoute.self) { LibraryDestination(route: $0) }
             .navigationDestination(for: Release.self) { ReleaseView(releaseId: $0.id, preview: $0) }
             .navigationDestination(for: ArtistLink.self) { ArtistView(artistId: $0.id) }
             .navigationDestination(for: Genre.self) { GenreView(genre: $0) }
             .navigationDestination(for: CatalogPlaylist.self) { CatalogPlaylistView(playlist: $0) }
-            // A playlist made here opens, ready to fill.
-            .playlistNaming($naming) { path.append(LibraryRoute.playlist($0)) }
+            // A playlist made here opens.
+            .playlistNaming($naming, showsShortcuts: true) { path.append(LibraryRoute.playlist($0)) }
             #if !os(tvOS)
             .toolbar {
                 ToolbarItem(placement: .primaryAction) {
                     Menu {
+                        Button { naming = .new(tracks: []) } label: {
+                            Label("Nouvelle playlist", systemImage: "plus")
+                        }
+                        Button { naming = .newFolder } label: {
+                            Label("Nouveau dossier", systemImage: "folder.badge.plus")
+                        }
+                        Button { MixWish.shared.open() } label: {
+                            Label("J'ai envie de…", systemImage: "wand.and.stars")
+                        }
+                        Divider()
                         Button { choosingFile = true } label: {
                             Label("Importer depuis Monochrome web", systemImage: "square.and.arrow.down")
                         }
                         .disabled(importer.isRunning)
                     } label: {
-                        Image(systemName: "ellipsis.circle")
+                        Image(systemName: "plus")
                     }
-                    .accessibilityLabel("Plus")
+                    .accessibilityLabel("Ajouter")
                 }
             }
             .fileImporter(isPresented: $choosingFile, allowedContentTypes: [.json]) { result in
@@ -85,96 +107,96 @@ struct LibraryView: View {
             .sheet(isPresented: Binding(get: { importer.phase != .idle }, set: { if !$0 { importer.reset() } })) {
                 ImportSheet()
             }
+            // « Importer » in the playlist editor.
+            .onChange(of: store.requestsImport) { _, asked in
+                guard asked else { return }
+                store.requestsImport = false
+                choosingFile = true
+            }
             #endif
         }
     }
 
     /// The library when not searching.
-    @ViewBuilder
     private var collection: some View {
-        Section {
-            link(.liked, "Titres aimés", symbol: "heart.fill", count: library.likedTracks.count)
-            link(.releases, "Albums", symbol: "square.stack", count: library.savedReleases.count)
-            link(.artists, "Artistes", symbol: "music.mic", count: library.followedArtists.count)
-            link(.history, "Historique", symbol: "clock.arrow.circlepath", count: nil)
-            link(.downloads, "Téléchargements", symbol: "arrow.down.circle", count: downloads.library.releases.count,
-                 detail: downloads.jobs.isEmpty ? nil : "\(downloads.jobs.count) en cours")
-        link(.recap, "Récap d'écoute", symbol: "chart.bar.xaxis", count: nil)
+        ScrollViewReader { proxy in
+            ScrollView {
+                collectionContent
+            }
+            .scrollIndicators(.hidden)
+            // A chip, or « Tout afficher » low on the page: the new list from its top.
+            .onChange(of: filter) { proxy.scrollTo(Self.topID, anchor: .top) }
         }
-        Section {
-            actionRow("Nouvelle playlist", symbol: "plus") { naming = .new(tracks: []) }
-            actionRow("J'ai envie de…", symbol: "wand.and.stars") { MixWish.shared.open() }
-            actionRow("Nouveau dossier", symbol: "folder.badge.plus") { naming = .newFolder }
-            ForEach(library.pinned, id: \.self) { id in
-                if let folder = library.folder(id: id) {
-                    folderLink(folder, pinned: true)
-                } else if let playlist = library.playlist(id: id) {
-                    playlistLink(playlist, pinned: true)
+    }
+
+    private static let topID = "library-top"
+
+    private var collectionContent: some View {
+        LazyVStack(alignment: .leading, spacing: Metrics.sectionSpacing * 0.85) {
+            LibraryFilterBar(filter: $filter, counts: [.playlists: library.playlists.count,
+                                                      .albums: library.savedReleases.count,
+                                                      .artists: library.followedArtists.count])
+                .padding(.bottom, -Metrics.sectionSpacing * 0.4)
+                .id(Self.topID)
+            switch filter {
+            case nil:
+                LibraryTilesGrid()
+                PlaylistsSection(naming: $naming)
+                recentlyPlayed
+                albumsShelf
+                artistsShelf
+            case .playlists:
+                PlaylistsSection(naming: $naming)
+            case .albums:
+                SavedReleasesGrid()
+            case .artists:
+                FollowedArtistsGrid()
+            }
+        }
+        .padding(.top, 4 * Metrics.scale)
+        .padding(.bottom, 32 * Metrics.scale)
+    }
+
+    @ViewBuilder
+    private var recentlyPlayed: some View {
+        let recent = library.recentTracks(limit: 12)
+        if !recent.isEmpty {
+            VStack(alignment: .leading, spacing: 10 * Metrics.scale) {
+                SectionHeader(title: "Écoutés récemment") {
+                    NavigationLink(value: LibraryRoute.history) {
+                        Text("Tout afficher")
+                            .font(MonoFont.secondary.weight(.semibold))
+                            .foregroundStyle(Mono.mutedForeground)
+                    }
+                    #if os(tvOS)
+                    .buttonStyle(.bordered)
+                    #else
+                    .buttonStyle(.plain)
+                    #endif
                 }
-            }
-            ForEach(library.folders.filter { !library.isPinned($0.id) }) { folderLink($0, pinned: false) }
-            ForEach(library.loosePlaylists.filter { !library.isPinned($0.id) }) { playlistLink($0, pinned: false) }
-        } header: {
-            LibraryHeader("Playlists")
-        }
-        if !library.history.isEmpty {
-            Section {
-                ForEach(library.recentTracks(limit: 5)) { track in
-                    TrackButton(track: track, queue: library.recentTracks(limit: 50))
-                        .monoRow()
-                }
-            } header: {
-                LibraryHeader("Écoutés récemment")
+                .padding(.horizontal, Metrics.pagePadding)
+                RankedTrackColumns(tracks: recent, ranked: false)
             }
         }
     }
 
-    private func actionRow(_ title: String, symbol: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack(spacing: 12 * Metrics.scale) {
-                Image(systemName: symbol).frame(width: 24 * Metrics.scale)
-                Text(title)
-            }
-            .foregroundStyle(Mono.foreground)
+    private var albumsShelf: some View {
+        Shelf(title: "Albums", items: Array(library.savedReleases.prefix(12).map(\.item)),
+              onSeeAll: { withAnimation(.easeInOut(duration: 0.2)) { filter = .albums } }) { release in
+            NavigationLink(value: release) { ReleaseCard(release: release) }
+                .buttonStyle(MonoCardButtonStyle())
         }
-        .monoRow()
     }
 
-    private func playlistLink(_ playlist: Playlist, pinned: Bool) -> some View {
-        NavigationLink(value: LibraryRoute.playlist(playlist.id)) {
-            PlaylistRow(playlist: playlist, pinned: pinned)
+    private var artistsShelf: some View {
+        Shelf(title: "Artistes", items: Array(library.followedArtists.prefix(12).map(\.item)),
+              onSeeAll: { withAnimation(.easeInOut(duration: 0.2)) { filter = .artists } }) { artist in
+            NavigationLink(value: ArtistLink(id: artist.id)) { ArtistCard(name: artist.name, avatarURL: artist.avatarURL) }
+                .buttonStyle(MonoCardButtonStyle())
         }
-        .contextMenu { PlaylistActions(playlist: playlist, naming: $naming) }
-        .monoRow()
     }
-
-    private func folderLink(_ folder: PlaylistFolder, pinned: Bool) -> some View {
-        NavigationLink(value: LibraryRoute.folder(folder.id)) {
-            FolderRow(folder: folder, count: library.playlists(in: folder.id).count, pinned: pinned)
-        }
-        .contextMenu { FolderActions(folder: folder, naming: $naming) }
-        .monoRow()
-    }
-
-    private func link(_ route: LibraryRoute, _ title: String, symbol: String, count: Int?, detail: String? = nil) -> some View {
-        NavigationLink(value: route) {
-            HStack(spacing: 12 * Metrics.scale) {
-                Image(systemName: symbol)
-                    .frame(width: 24 * Metrics.scale)
-                    .foregroundStyle(Mono.foreground)
-                Text(title).foregroundStyle(Mono.foreground)
-                Spacer()
-                if let detail {
-                    Text(detail).font(MonoFont.secondary).foregroundStyle(Mono.mutedForeground)
-                } else if let count, count > 0 {
-                    Text("\(count)").font(MonoFont.secondary).monospacedDigit().foregroundStyle(Mono.mutedForeground)
-                }
-            }
-        }
-        .monoRow()
-    }
-
 }
+
 
 /// What the library search looks in.
 enum LibraryScope: String, CaseIterable, Identifiable {
@@ -191,7 +213,7 @@ private struct LibrarySearchResults: View {
         let all = scope == .all
         if results.isEmpty {
             MonoMessage(symbol: "magnifyingglass", title: "Aucun résultat",
-                        message: "Rien de tel dans tes titres aimés, playlists, albums, artistes ou ton historique.")
+                        message: "Rien de tel dans vos titres aimés, playlists, albums, artistes ou votre historique.")
                 .frame(maxWidth: .infinity)
                 .padding(.top, 40)
                 .listRowBackground(Color.clear)
@@ -302,61 +324,7 @@ private struct LibraryPageControls: ViewModifier {
     }
 }
 
-/// A playlist's actions: pin, file in a folder, rename, delete.
-private struct PlaylistActions: View {
-    @State private var store = LibraryStore.shared
-    let playlist: Playlist
-    @Binding var naming: PlaylistNaming?
 
-    var body: some View {
-        let library = store.library
-        let pinned = library.isPinned(playlist.id)
-        Button { store.update { $0.togglePin(playlist.id) } } label: {
-            Label(pinned ? "Désépingler" : "Épingler", systemImage: pinned ? "pin.slash" : "pin")
-        }
-        if !library.folders.isEmpty {
-            let current = library.folder(containing: playlist.id)?.id
-            Menu {
-                ForEach(library.folders.filter { $0.id != current }) { folder in
-                    Button(folder.name) { store.update { $0.move(playlist: playlist.id, to: folder.id) } }
-                }
-                if current != nil {
-                    Button { store.update { $0.move(playlist: playlist.id, to: nil) } } label: {
-                        Label("Sortir du dossier", systemImage: "folder.badge.minus")
-                    }
-                }
-            } label: {
-                Label("Déplacer vers", systemImage: "folder")
-            }
-        }
-        Button { naming = .rename(playlist) } label: { Label("Renommer", systemImage: "pencil") }
-        Button(role: .destructive) { store.update { $0.deletePlaylist(playlist.id) } } label: {
-            Label("Supprimer", systemImage: "trash")
-        }
-    }
-}
-
-/// A folder's actions: pin, rename, delete (its playlists stay).
-private struct FolderActions: View {
-    @State private var store = LibraryStore.shared
-    let folder: PlaylistFolder
-    @Binding var naming: PlaylistNaming?
-    /// Asks first instead of deleting at once.
-    var onDelete: (() -> Void)?
-
-    var body: some View {
-        let pinned = store.library.isPinned(folder.id)
-        Button { store.update { $0.togglePin(folder.id) } } label: {
-            Label(pinned ? "Désépingler" : "Épingler", systemImage: pinned ? "pin.slash" : "pin")
-        }
-        Button { naming = .renameFolder(folder) } label: { Label("Renommer", systemImage: "pencil") }
-        Button(role: .destructive) {
-            if let onDelete { onDelete() } else { store.update { $0.deleteFolder(folder.id) } }
-        } label: {
-            Label("Supprimer le dossier", systemImage: "trash")
-        }
-    }
-}
 
 struct LibraryHeader: View {
     let text: String
@@ -386,86 +354,30 @@ private struct TrackButton: View {
 
 // MARK: - Playlists
 
-private struct PlaylistRow: View {
-    let playlist: Playlist
-    var pinned = false
-
-    var body: some View {
-        HStack(spacing: 12 * Metrics.scale) {
-            PlaylistCover(playlist: playlist)
-                .frame(width: 48 * Metrics.scale, height: 48 * Metrics.scale)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(playlist.name).foregroundStyle(Mono.foreground).lineLimit(1)
-                Text(playlist.source?.catalogId != nil ? "Deezer · \(Format.titles(playlist.tracks.count))"
-                                                       : Format.titles(playlist.tracks.count))
-                    .font(MonoFont.secondary)
-                    .foregroundStyle(Mono.mutedForeground)
-            }
-            if pinned { PinMark() }
-        }
-    }
-}
-
-private struct FolderRow: View {
-    let folder: PlaylistFolder
-    let count: Int
-    var pinned = false
-
-    var body: some View {
-        HStack(spacing: 12 * Metrics.scale) {
-            RoundedRectangle(cornerRadius: Mono.radiusSmall, style: .continuous)
-                .fill(Mono.secondary)
-                .overlay(Image(systemName: "folder.fill").foregroundStyle(Mono.mutedForeground))
-                .frame(width: 48 * Metrics.scale, height: 48 * Metrics.scale)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(folder.name).foregroundStyle(Mono.foreground).lineLimit(1)
-                Text(count == 1 ? "1 playlist" : "\(count) playlists")
-                    .font(MonoFont.secondary)
-                    .foregroundStyle(Mono.mutedForeground)
-            }
-            if pinned { PinMark() }
-        }
-    }
-}
-
-private struct PinMark: View {
-    var body: some View {
-        Spacer()
-        Image(systemName: "pin.fill")
-            .font(MonoFont.caption)
-            .foregroundStyle(Mono.mutedForeground)
-            .accessibilityLabel("Épinglé")
-    }
-}
-
-/// A folder: its playlists.
+/// A folder: its playlists, as the Bibliothèque shows them.
 private struct FolderView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var store = LibraryStore.shared
     @State private var naming: PlaylistNaming?
     @State private var confirmDelete = false
+    @AppStorage("library.playlists.order") private var order: PlaylistOrder = .recent
+    @AppStorage("library.playlists.list") private var asList = false
     let id: UUID
 
     var body: some View {
         if let folder = store.library.folder(id: id) {
-            let playlists = store.library.playlists(in: id)
-            List {
+            let playlists = UserLibrary.sorted(store.library.playlists(in: id), by: order)
+            ScrollView {
                 if playlists.isEmpty {
-                    Text("Dossier vide. Touche longuement une playlist, puis Déplacer vers.")
-                        .foregroundStyle(Mono.mutedForeground)
-                        .monoRow()
-                }
-                ForEach(playlists) { playlist in
-                    NavigationLink(value: LibraryRoute.playlist(playlist.id)) {
-                        PlaylistRow(playlist: playlist)
-                    }
-                    .contextMenu { PlaylistActions(playlist: playlist, naming: $naming) }
-                    .monoRow()
+                    MonoMessage(symbol: "folder", title: "Dossier vide",
+                                message: "Touchez longuement une playlist, puis Déplacer vers.")
+                        .padding(.top, 60)
+                } else {
+                    PlaylistGrid(entries: playlists.map(LibraryEntry.playlist), asList: asList, naming: $naming)
+                        .padding(.vertical, 16 * Metrics.scale)
                 }
             }
-            #if !os(tvOS)
-            .scrollContentBackground(.hidden)
-            #endif
+            .scrollIndicators(.hidden)
             .background(Mono.background.ignoresSafeArea())
             .navigationTitle(folder.name)
             .toolbar {
@@ -493,37 +405,6 @@ private struct FolderView: View {
     }
 }
 
-/// A saved catalog playlist's own cover, else the first cover of its
-/// tracks, or a 2×2 grid of four.
-struct PlaylistCover: View {
-    let playlist: Playlist
-
-    var body: some View {
-        let urls = playlist.artworkURLs
-        Group {
-            if let cover = playlist.coverURL {
-                tile(cover)
-            } else if urls.count >= 4 {
-                Grid(horizontalSpacing: 0, verticalSpacing: 0) {
-                    GridRow { tile(urls[0]); tile(urls[1]) }
-                    GridRow { tile(urls[2]); tile(urls[3]) }
-                }
-            } else if let first = urls.first {
-                tile(first)
-            } else {
-                Rectangle().fill(Mono.secondary)
-                    .overlay(Image(systemName: "music.note.list").foregroundStyle(Mono.mutedForeground))
-            }
-        }
-        .aspectRatio(1, contentMode: .fit)
-        .clipShape(RoundedRectangle(cornerRadius: Mono.radiusSmall, style: .continuous))
-    }
-
-    private func tile(_ url: URL) -> some View {
-        ArtworkView(url: url, cornerRadius: 0)
-    }
-}
-
 /// A playlist: cover, name, Play / Shuffle, then its tracks (reorder and
 /// remove where the platform allows).
 struct PlaylistView: View {
@@ -544,6 +425,7 @@ struct PlaylistView: View {
     /// The Deezer page « Voir la playlist Deezer » opened, kept apart from
     /// the copy: removing the copy from that page must not close it.
     @State private var catalogPage: CatalogPlaylist?
+    @State private var addingTracks = false
     let id: UUID
 
     var body: some View {
@@ -560,9 +442,7 @@ struct PlaylistView: View {
                 Section { header(playlist).listRowBackground(Color.clear) }
                 Section {
                     if playlist.tracks.isEmpty {
-                        Text("Aucun titre. Touche longuement un titre, puis Ajouter à une playlist.")
-                            .foregroundStyle(Mono.mutedForeground)
-                            .monoRow()
+                        emptyState.listRowBackground(Color.clear)
                     }
                     ForEach(Array(playlist.tracks.enumerated()), id: \.offset) { i, track in
                         Button { player.play(playlist.tracks, startAt: i) } label: {
@@ -579,6 +459,24 @@ struct PlaylistView: View {
                     .onMove { source, destination in store.update { $0.moveTracks(from: source, to: destination, in: id) } }
                     #endif
                 }
+                if !playlist.tracks.isEmpty {
+                    Section {
+                        Button { addingTracks = true } label: {
+                            HStack(spacing: 14 * Metrics.scale) {
+                                Image(systemName: "plus")
+                                    .font(.system(size: 16 * Metrics.scale, weight: .semibold))
+                                    .frame(width: Metrics.rowArtwork, height: Metrics.rowArtwork)
+                                    .background(RoundedRectangle(cornerRadius: Mono.radiusSmall, style: .continuous).fill(Mono.secondary))
+                                Text("Ajouter des titres").font(MonoFont.body)
+                            }
+                            .foregroundStyle(Mono.foreground)
+                            .padding(.horizontal, 12 * Metrics.scale)
+                        }
+                        .buttonStyle(.plain)
+                        .listRowInsets(EdgeInsets(top: 4, leading: 4, bottom: 4, trailing: 4))
+                        .monoRow()
+                    }
+                }
             }
             #if !os(tvOS)
             .scrollContentBackground(.hidden)
@@ -592,6 +490,11 @@ struct PlaylistView: View {
             }
             #endif
             .playlistNaming($naming)
+            #if os(tvOS)
+            .fullScreenCover(isPresented: $addingTracks) { AddTracksSheet(playlist: playlist) }
+            #else
+            .sheet(isPresented: $addingTracks) { AddTracksSheet(playlist: playlist) }
+            #endif
             .confirmationDialog("Supprimer « \(playlist.name) » ?", isPresented: $confirmDelete, titleVisibility: .visible) {
                 Button("Supprimer", role: .destructive) {
                     dismiss()
@@ -634,6 +537,26 @@ struct PlaylistView: View {
         }
     }
 
+    /// An empty playlist: an invitation to fill it.
+    private var emptyState: some View {
+        VStack(spacing: 12 * Metrics.scale) {
+            Text("Cette playlist est vide")
+                .font(MonoFont.sectionTitle)
+                .foregroundStyle(Mono.foreground)
+            Text("Ajoutez des titres du catalogue, de vos titres aimés ou de vos écoutes récentes.")
+                .font(MonoFont.secondary)
+                .foregroundStyle(Mono.mutedForeground)
+                .multilineTextAlignment(.center)
+            Button { addingTracks = true } label: {
+                Label("Ajouter des titres", systemImage: "plus").lineLimit(1).fixedSize()
+            }
+            .buttonStyle(MonoPrimaryButtonStyle())
+            .padding(.top, 4 * Metrics.scale)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 24 * Metrics.scale)
+    }
+
     private func header(_ playlist: Playlist) -> some View {
         VStack(alignment: .leading, spacing: 14 * Metrics.scale) {
             PlaylistCover(playlist: playlist)
@@ -650,6 +573,12 @@ struct PlaylistView: View {
                 .minimumScaleFactor(0.5)
             if fromCatalog, let curator = playlist.source?.curator, !curator.isEmpty {
                 Text("Par \(curator)").font(MonoFont.body).foregroundStyle(Mono.foreground.opacity(0.85))
+            }
+            if let notes = playlist.notes {
+                Text(notes)
+                    .font(MonoFont.secondary)
+                    .foregroundStyle(Mono.mutedForeground)
+                    .lineLimit(3)
             }
             HStack(spacing: 8 * Metrics.scale) {
                 Text([Format.titles(playlist.tracks.count), Format.totalLength(playlist.duration)].compactMap { $0 }.joined(separator: " • "))
@@ -673,6 +602,7 @@ struct PlaylistView: View {
                 .accessibilityLabel("Aléatoire")
                 TracksDownloadButton(tracks: playlist.tracks, iconOnly: compact)
                 Menu {
+                    Button { addingTracks = true } label: { Label("Ajouter des titres", systemImage: "plus") }
                     QueueMenuItems(tracks: playlist.tracks)
                     #if !os(tvOS)
                     ShareLink(item: ShareText.playlist(named: playlist.name, tracks: playlist.tracks), subject: Text(playlist.name)) {
@@ -694,7 +624,11 @@ struct PlaylistView: View {
                         }
                     }
                     Divider()
-                    Button { naming = .rename(playlist) } label: { Label("Renommer", systemImage: "pencil") }
+                    let pinned = store.library.isPinned(playlist.id)
+                    Button { store.update { $0.togglePin(playlist.id) } } label: {
+                        Label(pinned ? "Désépingler" : "Épingler", systemImage: pinned ? "pin.slash" : "pin")
+                    }
+                    Button { naming = .rename(playlist) } label: { Label("Modifier", systemImage: "pencil") }
                     Button(role: .destructive) { confirmDelete = true } label: { Label("Supprimer", systemImage: "trash") }
                 } label: {
                     Image(systemName: "ellipsis").frame(minWidth: 20 * Metrics.scale, minHeight: 22 * Metrics.scale)
@@ -708,7 +642,8 @@ struct PlaylistView: View {
     }
 }
 
-/// Creating or renaming a playlist: an alert with a text field.
+/// Making or editing a playlist (`PlaylistEditorSheet`), or naming a
+/// folder (an alert with a text field).
 enum PlaylistNaming: Identifiable {
     /// `name`: the name suggested (an album's title, « File du 13 déc. »);
     /// empty, the listener types one (else « Playlist N »).
@@ -744,17 +679,36 @@ enum PlaylistNaming: Identifiable {
     static func name(of mix: GeneratedMix) -> String {
         mix.kind == nil ? mix.title : "\(mix.title) · \(day(mix.generatedAt))"
     }
+
+    /// Playlists open the editor; folders only need a name.
+    var opensEditor: Bool {
+        switch self {
+        case .new, .mix, .rename: return true
+        case .newFolder, .renameFolder: return false
+        }
+    }
 }
 
 private struct PlaylistNamingModifier: ViewModifier {
     @Binding var naming: PlaylistNaming?
+    var showsShortcuts = false
     var onCreate: ((UUID) -> Void)?
     @State private var name = ""
     @State private var store = LibraryStore.shared
 
+    /// The playlist being made or edited, for the sheet.
+    private var editing: Binding<PlaylistNaming?> {
+        Binding(get: { naming?.opensEditor == true ? naming : nil }, set: { if $0 == nil { naming = nil } })
+    }
+
     func body(content: Content) -> some View {
         content
-            .alert(title, isPresented: Binding(get: { naming != nil }, set: { if !$0 { naming = nil } })) {
+            #if os(tvOS)
+            .fullScreenCover(item: editing) { editor(for: $0) }
+            #else
+            .sheet(item: editing) { editor(for: $0) }
+            #endif
+            .alert(title, isPresented: Binding(get: { naming?.opensEditor == false }, set: { if !$0 { naming = nil } })) {
                 TextField("Nom", text: $name)
                 Button("Annuler", role: .cancel) { naming = nil }
                 Button(isRename ? "Renommer" : "Créer") { commit() }
@@ -771,6 +725,20 @@ private struct PlaylistNamingModifier: ViewModifier {
             }
     }
 
+    @ViewBuilder
+    private func editor(for naming: PlaylistNaming) -> some View {
+        switch naming {
+        case .new(let tracks, let name):
+            PlaylistEditorSheet(mode: .create(tracks: tracks, name: name), showsShortcuts: showsShortcuts, onCreate: onCreate)
+        case .mix(let mix):
+            PlaylistEditorSheet(mode: .mix(mix), onCreate: onCreate)
+        case .rename(let playlist):
+            PlaylistEditorSheet(mode: .edit(playlist))
+        case .newFolder, .renameFolder:
+            EmptyView()
+        }
+    }
+
     private var isRename: Bool {
         switch naming {
         case .rename, .renameFolder: return true
@@ -780,28 +748,16 @@ private struct PlaylistNamingModifier: ViewModifier {
 
     private var title: String {
         switch naming {
-        case .rename: return "Renommer la playlist"
-        case .newFolder: return "Nouveau dossier"
         case .renameFolder: return "Renommer le dossier"
-        default: return "Nouvelle playlist"
+        default: return "Nouveau dossier"
         }
     }
 
     private func commit() {
         switch naming {
-        case .new(let tracks, _):
-            var created: Playlist?
-            store.update { created = $0.createPlaylist(named: name, tracks: tracks) }
-            if let created {
-                ToastCenter.shared.show("Playlist « \(created.name) » créée", symbol: "checkmark")
-                onCreate?(created.id)
-            }
-        case .mix(let mix):
-            if let created = MixStore.shared.save(mix, named: name) { onCreate?(created.id) }
-        case .rename(let p): store.update { $0.renamePlaylist(p.id, to: name) }
         case .newFolder: store.update { $0.createFolder(named: name) }
         case .renameFolder(let f): store.update { $0.renameFolder(f.id, to: name) }
-        case nil: break
+        default: break
         }
         naming = nil
     }
@@ -809,10 +765,13 @@ private struct PlaylistNamingModifier: ViewModifier {
 
 extension View {
     /// `onCreate`: the id of the playlist just made (`.new`, `.mix`).
-    func playlistNaming(_ naming: Binding<PlaylistNaming?>, onCreate: ((UUID) -> Void)? = nil) -> some View {
-        modifier(PlaylistNamingModifier(naming: naming, onCreate: onCreate))
+    /// `showsShortcuts`: the editor offers « J'ai envie de… » and « Importer ».
+    func playlistNaming(_ naming: Binding<PlaylistNaming?>, showsShortcuts: Bool = false,
+                        onCreate: ((UUID) -> Void)? = nil) -> some View {
+        modifier(PlaylistNamingModifier(naming: naming, showsShortcuts: showsShortcuts, onCreate: onCreate))
     }
 }
+
 
 /// Picking the playlist to add tracks to (`LibraryStore.pendingPlaylistTracks`).
 struct AddToPlaylistSheet: View {
@@ -926,7 +885,7 @@ private struct LikedTracksView: View {
         let tracks = store.library.likedTracks.map(\.item)
         TrackListPage(title: "Titres aimés", tracks: tracks, empty: {
             MonoMessage(symbol: "heart", title: "Aucun titre aimé",
-                        message: "Touche le cœur sur l'écran de lecture, ou touche longuement un titre.")
+                        message: "Touchez le cœur sur l'écran de lecture, ou touchez longuement un titre.")
         }, trailing: AnyView(TracksDownloadButton(tracks: tracks)), order: $order)
     }
 }
@@ -948,81 +907,74 @@ private struct HistoryView: View {
     }
 }
 
-private struct SavedReleasesView: View {
+/// The saved albums, as covers (the « Albums » chip).
+private struct SavedReleasesGrid: View {
     @State private var store = LibraryStore.shared
-    @State private var query = ""
     @AppStorage("library.albums.order") private var order: LibrarySearch.Order = .recent
 
     var body: some View {
         let all = store.library.savedReleases.map(\.item)
-        let found = LibrarySearch.filter(all, query: query) { [$0.title, $0.artistLine] }
-        let releases = LibrarySearch.sorted(found, by: order, title: \.title, artist: { $0.artists.first?.name ?? "" })
-        CardGridPage(title: "Albums", isEmpty: all.isEmpty, noMatch: releases.isEmpty ? query : nil) {
-            MonoMessage(symbol: "square.stack", title: "Aucun album",
-                        message: "Touche le cœur sur la page d'un album pour l'ajouter ici.")
-        } cards: {
-            ForEach(releases) { release in
-                NavigationLink(value: release) { ReleaseCard(release: release) }
-                    .buttonStyle(MonoCardButtonStyle())
+        let releases = LibrarySearch.sorted(all, by: order, title: \.title, artist: { $0.artists.first?.name ?? "" })
+        VStack(alignment: .leading, spacing: 14 * Metrics.scale) {
+            SectionHeader(title: "Albums") {
+                if !all.isEmpty {
+                    LibrarySortMenu(selection: $order, options: [(.recent, "Ajout récent"), (.title, "Titre"), (.artist, "Artiste")])
+                }
+            }
+            .padding(.horizontal, Metrics.pagePadding)
+            if all.isEmpty {
+                MonoMessage(symbol: "square.stack", title: "Aucun album",
+                            message: "Touchez le cœur sur la page d'un album pour l'ajouter ici.")
+                    .padding(.top, 20)
+            } else {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: Metrics.cardWidth), spacing: 16 * Metrics.scale, alignment: .top)],
+                          alignment: .leading, spacing: 20 * Metrics.scale) {
+                    ForEach(releases) { release in
+                        NavigationLink(value: release) { ReleaseCard(release: release) }
+                            .buttonStyle(MonoCardButtonStyle())
+                    }
+                }
+                .padding(.horizontal, Metrics.pagePadding)
             }
         }
-        .modifier(LibraryPageControls(query: $query, order: all.isEmpty ? nil : $order, prompt: "Album ou artiste"))
     }
 }
 
-private struct FollowedArtistsView: View {
+/// The followed artists, as round photos (the « Artistes » chip).
+private struct FollowedArtistsGrid: View {
     @State private var store = LibraryStore.shared
-    @State private var query = ""
     @AppStorage("library.artists.order") private var order: LibrarySearch.Order = .recent
 
     var body: some View {
         let all = store.library.followedArtists
-        let found = LibrarySearch.filter(all, query: query) { [$0.item.name] }
-        let artists = LibrarySearch.sorted(found, by: order, title: \.item.name, artist: \.item.name)
-        CardGridPage(title: "Artistes", isEmpty: all.isEmpty, noMatch: artists.isEmpty ? query : nil, minimum: Metrics.artistCardWidth) {
-            MonoMessage(symbol: "music.mic", title: "Aucun artiste suivi",
-                        message: "Touche Suivre sur la page d'un artiste.")
-        } cards: {
-            ForEach(artists, id: \.item.id) { saved in
-                NavigationLink(value: ArtistLink(id: saved.item.id)) {
-                    ArtistCard(name: saved.item.name, avatarURL: saved.item.avatarURL)
+        let artists = LibrarySearch.sorted(all, by: order, title: \.item.name, artist: \.item.name)
+        VStack(alignment: .leading, spacing: 14 * Metrics.scale) {
+            SectionHeader(title: "Artistes") {
+                if !all.isEmpty {
+                    LibrarySortMenu(selection: $order, options: [(.recent, "Ajout récent"), (.title, "Nom")])
                 }
-                .buttonStyle(MonoCardButtonStyle())
             }
-        }
-        .modifier(LibraryPageControls(query: $query, order: all.isEmpty ? nil : $order,
-                                      orders: [.recent, .title], prompt: "Artiste", titleLabel: "Nom"))
-    }
-}
-
-private struct CardGridPage<Empty: View, Cards: View>: View {
-    let title: String
-    let isEmpty: Bool
-    /// The search, when nothing matches it.
-    var noMatch: String?
-    var minimum: CGFloat = Metrics.cardWidth
-    @ViewBuilder var empty: Empty
-    @ViewBuilder var cards: Cards
-
-    var body: some View {
-        ScrollView {
-            if isEmpty {
-                empty.padding(.top, 60)
-            } else if let noMatch {
-                MonoMessage(symbol: "magnifyingglass", title: "Aucun résultat", message: "Rien ne correspond à « \(noMatch) ».")
-                    .padding(.top, 60)
+            .padding(.horizontal, Metrics.pagePadding)
+            if all.isEmpty {
+                MonoMessage(symbol: "music.mic", title: "Aucun artiste suivi",
+                            message: "Touchez Suivre sur la page d'un artiste.")
+                    .padding(.top, 20)
             } else {
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: minimum), spacing: 16 * Metrics.scale, alignment: .top)],
-                          alignment: .leading, spacing: 20 * Metrics.scale) { cards }
-                    .padding(.horizontal, Metrics.pagePadding)
-                    .padding(.vertical, 16 * Metrics.scale)
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: Metrics.artistCardWidth), spacing: 16 * Metrics.scale, alignment: .top)],
+                          alignment: .leading, spacing: 20 * Metrics.scale) {
+                    ForEach(artists, id: \.item.id) { saved in
+                        NavigationLink(value: ArtistLink(id: saved.item.id)) {
+                            ArtistCard(name: saved.item.name, avatarURL: saved.item.avatarURL)
+                        }
+                        .buttonStyle(MonoCardButtonStyle())
+                    }
+                }
+                .padding(.horizontal, Metrics.pagePadding)
             }
         }
-        .scrollIndicators(.hidden)
-        .background(Mono.background.ignoresSafeArea())
-        .navigationTitle(title)
     }
 }
+
 
 /// Presents `AddToPlaylistSheet` when tracks wait for a playlist.
 private struct PlaylistPicker: ViewModifier {
