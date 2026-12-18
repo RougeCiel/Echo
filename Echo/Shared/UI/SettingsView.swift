@@ -10,6 +10,7 @@ struct SettingsView: View {
     @State private var quality = ReleaseMatching.Preferences.stored()
     @State private var audio = EqualizerStore.shared
     @State private var address = PublicAddress.shared
+    @State private var sources = SourceSettings.shared
     @Environment(PlayerController.self) private var player
 
     var body: some View {
@@ -49,7 +50,7 @@ struct SettingsView: View {
                         SourcesView()
                     } label: {
                         LabeledContent("Sources") {
-                            Text("4 intégrées").foregroundStyle(Mono.mutedForeground)
+                            Text(sources.youtubeFallback ? "4 intégrées · YouTube" : "4 intégrées").foregroundStyle(Mono.mutedForeground)
                         }
                     }
                     .monoRow()

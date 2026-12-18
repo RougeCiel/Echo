@@ -7,6 +7,8 @@ extension PlayerController {
 
 private extension PlayerController {
     var isFailed: Bool { if case .failed = phase { return true } else { return false } }
+    /// "YouTube · AAC 128 kbit/s" (fallback).
+    var youtubeLabel: String { youtubeDetail.map { "\(YouTubeSource.sourceName) · \($0.codec)" } ?? YouTubeSource.sourceName }
 }
 
 // MARK: - Mini player
@@ -186,6 +188,12 @@ struct NowPlayingBar: View {
                 .font(.caption)
                 .foregroundStyle(Mono.mutedForeground)
                 .accessibilityLabel("Téléchargé")
+        } else if player.isYouTube {
+            Image(systemName: "play.rectangle.fill")
+                .font(.caption)
+                .foregroundStyle(Mono.mutedForeground)
+                .help(player.youtubeLabel)
+                .accessibilityLabel(player.youtubeLabel)
         } else if player.sourceName != nil, !player.isTorrent {
             Image(systemName: "globe")
                 .font(.caption)
@@ -740,6 +748,8 @@ struct NowPlayingView: View {
                     .foregroundStyle(player.isFailed ? Mono.warning : Mono.mutedForeground)
             } else if player.isOffline {
                 Label("Sur l'appareil", systemImage: "arrow.down.circle.fill")
+            } else if player.isYouTube {
+                Label(player.youtubeLabel, systemImage: "play.rectangle.fill")
             } else if player.isTorrent {
                 let s = player.streamStatus
                 Label("\(s.peers) pairs · \(Format.speed(s.downloadSpeed))", systemImage: "antenna.radiowaves.left.and.right")
@@ -753,9 +763,13 @@ struct NowPlayingView: View {
         .accessibilityLabel(sourceDetail ?? player.phase.label)
     }
 
-    /// The source, in full: the torrent's name and health, or the site.
+    /// The source, in full: the torrent's name and health, the site, or the YouTube video.
     private var sourceDetail: String? {
         if player.isOffline { return "Téléchargé, lu depuis l'appareil" }
+        if player.isYouTube {
+            guard let video = player.youtubeDetail else { return "\(YouTubeSource.sourceName), repli" }
+            return "\(YouTubeSource.sourceName) · \(video.title) · \(video.codec), repli"
+        }
         guard let source = player.sourceName else { return nil }
         guard player.isTorrent else { return "\(source) · source directe, sans pairs" }
         let s = player.streamStatus
