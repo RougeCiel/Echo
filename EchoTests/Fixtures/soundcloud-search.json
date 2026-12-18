@@ -1,0 +1,339 @@
+{
+ "collection": [
+  {
+   "id": 254112129,
+   "kind": "track",
+   "title": "One More Time",
+   "duration": 30000,
+   "policy": "SNIP",
+   "streamable": true,
+   "track_authorization": "AUTH254112129",
+   "artwork_url": "https://i1.sndcdn.com/artworks-3lTqnRTNPmVt-0-large.jpg",
+   "permalink_url": "https://soundcloud.com/daftpunkofficialmusic/one-more-time",
+   "publisher_metadata": {
+    "artist": "Daft Punk",
+    "isrc": "GBDUW0000053",
+    "album_title": "Discovery"
+   },
+   "media": {
+    "transcodings": [
+     {
+      "url": "https://api-v2.soundcloud.com/media/soundcloud:tracks:254112129/c86cc50b-4d57-48f1-a99d-4daa5719d193/preview/hls",
+      "preset": "mp3_1_0",
+      "duration": 30000,
+      "snipped": true,
+      "format": {
+       "protocol": "hls",
+       "mime_type": "audio/mpeg"
+      },
+      "quality": "sq"
+     },
+     {
+      "url": "https://api-v2.soundcloud.com/media/soundcloud:tracks:254112129/c86cc50b-4d57-48f1-a99d-4daa5719d193/preview/progressive",
+      "preset": "mp3_1_0",
+      "duration": 30000,
+      "snipped": true,
+      "format": {
+       "protocol": "progressive",
+       "mime_type": "audio/mpeg"
+      },
+      "quality": "sq"
+     }
+    ]
+   },
+   "user": {
+    "username": "Daft Punk",
+    "avatar_url": "https://i1.sndcdn.com/avatars-000212547066-q3gomi-large.jpg"
+   }
+  },
+  {
+   "id": 199428706,
+   "kind": "track",
+   "title": "One More Time",
+   "duration": 322606,
+   "policy": "MONETIZE",
+   "streamable": true,
+   "track_authorization": "AUTH199428706",
+   "artwork_url": null,
+   "permalink_url": "https://soundcloud.com/daft-punk-id/daft-punk-one-more-time",
+   "publisher_metadata": null,
+   "media": {
+    "transcodings": [
+     {
+      "url": "https://api-v2.soundcloud.com/media/soundcloud:tracks:199428706/731782f0-a2aa-4a84-ae28-ec95d67b7d13/stream/hls",
+      "preset": "aac_160k",
+      "duration": 322606,
+      "snipped": false,
+      "format": {
+       "protocol": "hls",
+       "mime_type": "audio/mp4; codecs=\"mp4a.40.2\""
+      },
+      "quality": "sq"
+     },
+     {
+      "url": "https://api-v2.soundcloud.com/media/soundcloud:tracks:199428706/b3c6c0e4-09b8-41b7-94b5-4594e455a860/stream/hls",
+      "preset": "aac_96k",
+      "duration": 322606,
+      "snipped": false,
+      "format": {
+       "protocol": "hls",
+       "mime_type": "audio/mp4; codecs=\"mp4a.40.2\""
+      },
+      "quality": "lq"
+     },
+     {
+      "url": "https://api-v2.soundcloud.com/media/soundcloud:tracks:199428706/b16dc7fd-6058-4840-9ee3-a5d787b10db1/stream/hls",
+      "preset": "abr_sq",
+      "duration": 322606,
+      "snipped": false,
+      "format": {
+       "protocol": "hls",
+       "mime_type": "audio/mpegurl"
+      },
+      "quality": "sq"
+     }
+    ]
+   },
+   "user": {
+    "username": "Daft Punk",
+    "avatar_url": "https://i1.sndcdn.com/avatars-000139637419-zpe8sj-large.jpg"
+   }
+  },
+  {
+   "id": 2366118086,
+   "kind": "track",
+   "title": "One More Time",
+   "duration": 320403,
+   "policy": "MONETIZE",
+   "streamable": true,
+   "track_authorization": "AUTH2366118086",
+   "artwork_url": "https://i1.sndcdn.com/artworks-sFq8morPTcqX-0-large.jpg",
+   "permalink_url": "https://soundcloud.com/daftpunkofficialmusic/one-more-time-2",
+   "publisher_metadata": {
+    "artist": "Daft Punk",
+    "isrc": "GBDUW0000053",
+    "album_title": "Discovery"
+   },
+   "media": {
+    "transcodings": [
+     {
+      "url": "https://api-v2.soundcloud.com/media/soundcloud:tracks:2366118086/ebfaa349-ef69-4b40-9fb7-50a439cd2d6a/stream/cbc-encrypted-hls",
+      "preset": "aac_160k",
+      "duration": 320403,
+      "snipped": false,
+      "format": {
+       "protocol": "cbc-encrypted-hls",
+       "mime_type": "audio/mp4; codecs=\"mp4a.40.2\""
+      },
+      "quality": "sq"
+     },
+     {
+      "url": "https://api-v2.soundcloud.com/media/soundcloud:tracks:2366118086/ebfaa349-ef69-4b40-9fb7-50a439cd2d6a/stream/ctr-encrypted-hls",
+      "preset": "aac_160k",
+      "duration": 320403,
+      "snipped": false,
+      "format": {
+       "protocol": "ctr-encrypted-hls",
+       "mime_type": "audio/mp4; codecs=\"mp4a.40.2\""
+      },
+      "quality": "sq"
+     },
+     {
+      "url": "https://api-v2.soundcloud.com/media/soundcloud:tracks:2366118086/49386323-79e2-4460-971e-f85fdcce2d3f/stream/cbc-encrypted-hls",
+      "preset": "aac_96k",
+      "duration": 320403,
+      "snipped": false,
+      "format": {
+       "protocol": "cbc-encrypted-hls",
+       "mime_type": "audio/mp4; codecs=\"mp4a.40.2\""
+      },
+      "quality": "lq"
+     },
+     {
+      "url": "https://api-v2.soundcloud.com/media/soundcloud:tracks:2366118086/49386323-79e2-4460-971e-f85fdcce2d3f/stream/ctr-encrypted-hls",
+      "preset": "aac_96k",
+      "duration": 320403,
+      "snipped": false,
+      "format": {
+       "protocol": "ctr-encrypted-hls",
+       "mime_type": "audio/mp4; codecs=\"mp4a.40.2\""
+      },
+      "quality": "lq"
+     },
+     {
+      "url": "https://api-v2.soundcloud.com/media/soundcloud:tracks:2366118086/cd4f356f-5bb3-4851-a860-9ef475229221/stream/cbc-encrypted-hls",
+      "preset": "abr_sq",
+      "duration": 320403,
+      "snipped": false,
+      "format": {
+       "protocol": "cbc-encrypted-hls",
+       "mime_type": "audio/mpegurl"
+      },
+      "quality": "sq"
+     },
+     {
+      "url": "https://api-v2.soundcloud.com/media/soundcloud:tracks:2366118086/cd4f356f-5bb3-4851-a860-9ef475229221/stream/ctr-encrypted-hls",
+      "preset": "abr_sq",
+      "duration": 320403,
+      "snipped": false,
+      "format": {
+       "protocol": "ctr-encrypted-hls",
+       "mime_type": "audio/mpegurl"
+      },
+      "quality": "sq"
+     }
+    ]
+   },
+   "user": {
+    "username": "Daft Punk",
+    "avatar_url": "https://i1.sndcdn.com/avatars-000212547066-q3gomi-large.jpg"
+   }
+  },
+  {
+   "id": 2459364408,
+   "kind": "track",
+   "title": "Daft Punk - One More Time (MAYETRIX & cara Remix)",
+   "duration": 178332,
+   "policy": "ALLOW",
+   "streamable": true,
+   "track_authorization": "AUTH2459364408",
+   "artwork_url": "https://i1.sndcdn.com/artworks-hBpV0iODgOINSwcV-arINUw-large.jpg",
+   "permalink_url": "https://soundcloud.com/mayetrix/onemoretime",
+   "publisher_metadata": {
+    "artist": "MAYETRIX, cara",
+    "isrc": null,
+    "album_title": null
+   },
+   "media": {
+    "transcodings": [
+     {
+      "url": "https://api-v2.soundcloud.com/media/soundcloud:tracks:2459364408/7fe09320-ce76-4ee8-8a5d-c1788b6acdba/stream/hls",
+      "preset": "aac_160k",
+      "duration": 178332,
+      "snipped": false,
+      "format": {
+       "protocol": "hls",
+       "mime_type": "audio/mp4; codecs=\"mp4a.40.2\""
+      },
+      "quality": "sq"
+     },
+     {
+      "url": "https://api-v2.soundcloud.com/media/soundcloud:tracks:2459364408/082d1207-0f0a-4100-8bd5-68c81aced3ae/stream/hls",
+      "preset": "aac_96k",
+      "duration": 178332,
+      "snipped": false,
+      "format": {
+       "protocol": "hls",
+       "mime_type": "audio/mp4; codecs=\"mp4a.40.2\""
+      },
+      "quality": "lq"
+     },
+     {
+      "url": "https://api-v2.soundcloud.com/media/soundcloud:tracks:2459364408/0774fa54-6601-4fe7-a5c1-b289e580192b/stream/hls",
+      "preset": "abr_sq",
+      "duration": 178332,
+      "snipped": false,
+      "format": {
+       "protocol": "hls",
+       "mime_type": "audio/mpegurl"
+      },
+      "quality": "sq"
+     }
+    ]
+   },
+   "user": {
+    "username": "MAYETRIX",
+    "avatar_url": "https://i1.sndcdn.com/avatars-5YgoGr6HQOxNh5yQ-gp3bfw-large.jpg"
+   }
+  },
+  {
+   "id": 254111872,
+   "kind": "track",
+   "title": "One More Time (Radio Edit)",
+   "duration": 30000,
+   "policy": "SNIP",
+   "streamable": true,
+   "track_authorization": "AUTH254111872",
+   "artwork_url": "https://i1.sndcdn.com/artworks-blmgMVuN2vY7-0-large.jpg",
+   "permalink_url": "https://soundcloud.com/daftpunkofficialmusic/one-more-time-short-radio-edit",
+   "publisher_metadata": {
+    "artist": "Daft Punk",
+    "isrc": "GBDUW0000054",
+    "album_title": "One More Time"
+   },
+   "media": {
+    "transcodings": [
+     {
+      "url": "https://api-v2.soundcloud.com/media/soundcloud:tracks:254111872/9d2423eb-8d59-4358-b6db-dc16a074b6ac/preview/hls",
+      "preset": "mp3_1_0",
+      "duration": 30000,
+      "snipped": true,
+      "format": {
+       "protocol": "hls",
+       "mime_type": "audio/mpeg"
+      },
+      "quality": "sq"
+     },
+     {
+      "url": "https://api-v2.soundcloud.com/media/soundcloud:tracks:254111872/9d2423eb-8d59-4358-b6db-dc16a074b6ac/preview/progressive",
+      "preset": "mp3_1_0",
+      "duration": 30000,
+      "snipped": true,
+      "format": {
+       "protocol": "progressive",
+       "mime_type": "audio/mpeg"
+      },
+      "quality": "sq"
+     }
+    ]
+   },
+   "user": {
+    "username": "Daft Punk",
+    "avatar_url": "https://i1.sndcdn.com/avatars-000212547066-q3gomi-large.jpg"
+   }
+  },
+  {
+   "id": 142798974,
+   "kind": "track",
+   "title": "April Techno Set 2014",
+   "duration": 6454442,
+   "policy": "MONETIZE",
+   "streamable": true,
+   "track_authorization": "AUTH142798974",
+   "artwork_url": "https://i1.sndcdn.com/artworks-000075419031-rkicpm-large.jpg",
+   "permalink_url": "https://soundcloud.com/slug-slayer-1/april-techno-set-2014",
+   "publisher_metadata": null,
+   "media": {
+    "transcodings": [
+     {
+      "url": "https://api-v2.soundcloud.com/media/soundcloud:tracks:142798974/47b960e8-8f1d-4d22-94a7-13671864b1fe/stream/hls",
+      "preset": "mp3_0_0",
+      "duration": 6454442,
+      "snipped": false,
+      "format": {
+       "protocol": "hls",
+       "mime_type": "audio/mpeg"
+      },
+      "quality": "sq"
+     },
+     {
+      "url": "https://api-v2.soundcloud.com/media/soundcloud:tracks:142798974/47b960e8-8f1d-4d22-94a7-13671864b1fe/stream/progressive",
+      "preset": "mp3_0_0",
+      "duration": 6454442,
+      "snipped": false,
+      "format": {
+       "protocol": "progressive",
+       "mime_type": "audio/mpeg"
+      },
+      "quality": "sq"
+     }
+    ]
+   },
+   "user": {
+    "username": "Slug - Slayer",
+    "avatar_url": "https://i1.sndcdn.com/avatars-000076970627-lixexs-large.jpg"
+   }
+  }
+ ],
+ "total_results": 6
+}

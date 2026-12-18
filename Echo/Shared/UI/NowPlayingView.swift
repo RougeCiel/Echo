@@ -598,7 +598,7 @@ struct NowPlayingView: View {
         }
     }
 
-    /// Catalog ids only: direct sources (Bandcamp, Audiomack, hearthis) have
+    /// Catalog ids only: direct sources (Bandcamp, Audiomack, SoundCloud, hearthis) have
     /// no artist or album page.
     private static func catalogId(_ id: String?) -> String? {
         guard let id, !id.isEmpty, !id.contains(":") else { return nil }
@@ -667,7 +667,7 @@ struct NowPlayingView: View {
                 Label("Enregistrer la file comme playlist", systemImage: "music.note.list")
             }
             .disabled(player.queue.isEmpty)
-            if DJSet.path(of: track) == nil, AudiomackSong.id(of: track) == nil {
+            if !track.isFromSite {
                 Button { player.startRadio(from: track) } label: {
                     Label("Lancer la radio", systemImage: "dot.radiowaves.left.and.right")
                 }

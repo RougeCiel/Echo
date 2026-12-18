@@ -2,7 +2,7 @@ import EchoKit
 import SwiftUI
 
 /// Réglages › Sources: the built-in torrent indexes, YouTube (on or off, how it
-/// races the torrents) and the user's keys for Audiomack.
+/// races the torrents), SoundCloud and the user's keys for Audiomack.
 struct SourcesView: View {
     @State private var settings = SourceSettings.shared
 
@@ -34,6 +34,15 @@ struct SourcesView: View {
                 Text("YouTube").font(MonoFont.eyebrow).textCase(.uppercase).foregroundStyle(Mono.mutedForeground)
             } footer: {
                 Text(youtubeFooter)
+                    .foregroundStyle(Mono.mutedForeground)
+            }
+            Section {
+                Toggle("SoundCloud", isOn: $settings.soundCloud)
+                    .monoRow()
+            } header: {
+                Text("SoundCloud").font(MonoFont.eyebrow).textCase(.uppercase).foregroundStyle(Mono.mutedForeground)
+            } footer: {
+                Text("Remixes, edits, mixtapes, artistes indépendants : les titres de SoundCloud apparaissent dans la recherche, et un titre du catalogue sans torrent est lu depuis SoundCloud quand son artiste l'y a publié. Sans compte. Les titres de label réservés aux abonnés SoundCloud Go (extraits de 30 s ou protégés) sont ignorés. Écoute seulement, pas de téléchargement dans la bibliothèque.")
                     .foregroundStyle(Mono.mutedForeground)
             }
             Section {

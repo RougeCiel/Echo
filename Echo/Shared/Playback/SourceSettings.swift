@@ -2,7 +2,7 @@ import Foundation
 import EchoKit
 import Observation
 
-/// The user's Audiomack key, in the Keychain, and YouTube: on or off, and how it races the torrents.
+/// The user's Audiomack key, in the Keychain, SoundCloud on or off, and YouTube: on or off, and how it races the torrents.
 @MainActor @Observable
 final class SourceSettings {
     static let shared = SourceSettings()
@@ -25,6 +25,15 @@ final class SourceSettings {
         didSet { UserDefaults.standard.set(startMode.rawValue, forKey: "sources.startMode") }
     }
 
+    /// SoundCloud in the search and as a direct source (no account). On by default.
+    var soundCloud: Bool = UserDefaults.standard.object(forKey: "sources.soundCloud") as? Bool ?? true {
+        didSet {
+            UserDefaults.standard.set(soundCloud, forKey: "sources.soundCloud")
+            let on = soundCloud
+            Task { await SoundCloudSource.shared.setEnabled(on) }
+        }
+    }
+
     /// The user's Audiomack API key (requested from Audiomack), both in the Keychain.
     var audiomackKey: String = SecretStore.get("sources.audiomackKey") ?? ""
     var audiomackSecret: String = SecretStore.get("sources.audiomackSecret") ?? ""
@@ -38,7 +47,11 @@ final class SourceSettings {
         SecretStore.set(audiomackKey, for: "sources.audiomackKey")
         SecretStore.set(audiomackSecret, for: "sources.audiomackSecret")
         let consumer = OAuth1.Consumer(key: audiomackKey, secret: audiomackSecret)
-        Task { await AudiomackSource.shared.configure(consumer) }
+        let soundCloud = soundCloud
+        Task {
+            await AudiomackSource.shared.configure(consumer)
+            await SoundCloudSource.shared.setEnabled(soundCloud)
+        }
     }
 
     /// One signed search, to check the Audiomack key.

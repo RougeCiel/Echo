@@ -729,6 +729,27 @@ final class PlayerController {
             prefetchNext(after: i, release: nil)
             return
         }
+        // A SoundCloud track from a search: its AAC (as a file) or MP3, no catalog and no torrent.
+        if let id = SoundCloudTrack.id(of: track) {
+            session.cancel(deleteData: false)
+            phase = .buffering(0)
+            guard let (url, codec) = await soundCloudMedia(id: id, track: track) else {
+                guard !Task.isCancelled, index == i else { return }
+                unavailable.insert(track.id)
+                phase = .failed("Ce titre n'est plus lisible sur SoundCloud (retiré, ou réservé aux abonnés).")
+                if !hasNext { endLoadingTask() }
+                try? await Task.sleep(nanoseconds: 1_500_000_000)
+                if !Task.isCancelled, index == i, hasNext { next() }
+                return
+            }
+            guard !Task.isCancelled, index == i else { return }
+            sourceName = "\(SoundCloudSource.sourceName) · \(codec)"
+            currentSource = nil
+            streamStatus = .init()
+            startPlayback(url, track: track)
+            prefetchNext(after: i, release: nil)
+            return
+        }
         if track.artworkURL == nil { Task { await self.fillArtwork(of: track, at: i) } }
         // Downloaded: from the device, no torrent.
         if let offline = DownloadManager.shared.localTrack(id: track.id) {
@@ -996,6 +1017,25 @@ final class PlayerController {
         LibraryStore.shared.update { $0.fillArtwork(url, forTrack: track.id) }
     }
 
+    /// What plays a SoundCloud track, and its codec: its AAC built into a local file
+    /// like YouTube's (equalizer, normalization, crossfade), streamed as HLS when the
+    /// build fails or for a long set; its MP3 streamed. nil when it no longer plays.
+    private func soundCloudMedia(id: String, track: Track) async -> (URL, String)? {
+        switch await SoundCloudSource.shared.stream(id: id) {
+        case .progressive(let url): return (url, "MP3 128 kbit/s")
+        case .hls(let stream):
+            if (stream.duration ?? 0) <= Self.soundCloudFileLimit,
+               let file = try? await YouTubeAudioFiles.shared.file(for: stream, track: track) {
+                return (file, stream.codecLabel)
+            }
+            return (stream.url, stream.codecLabel)
+        case nil: return nil
+        }
+    }
+
+    /// Longer (a DJ set): its HLS streams, no file built first.
+    static let soundCloudFileLimit: TimeInterval = 20 * 60
+
     /// Plays `track` from Bandcamp (direct HTTP, MP3 128); false when Bandcamp has
     /// no stream of it, or YouTube was ready first.
     private func playFromDirectSource(_ track: Track, at i: Int) async -> Bool {
@@ -1004,14 +1044,19 @@ final class PlayerController {
         let listed = release.tracks.first { $0.id == track.id } ?? track
         guard let hit = await DirectSources.stream(for: listed, in: release), !Task.isCancelled, generation == g, index == i else { return false }
         var url = hit.url
+        var source = hit.source
         if let id = AudiomackSource.id(ofPlaceholder: url) {
             guard let file = await AudiomackSource.shared.localFile(id: id), !Task.isCancelled, generation == g, index == i else { return false }
             url = file
+        } else if let id = SoundCloudSource.id(ofPlaceholder: url) {
+            guard let (media, codec) = await soundCloudMedia(id: id, track: track), !Task.isCancelled, generation == g, index == i else { return false }
+            url = media
+            source += " · \(codec)"
         }
         guard race.ready(.direct, now: ProcessInfo.processInfo.systemUptime) == .play else { return false }
         cancelYouTubeContender()
         session.cancel(deleteData: false)
-        sourceName = hit.source
+        sourceName = source
         currentSource = nil
         streamStatus = .init()
         YouTubeOnlyStore.shared.forget(trackId: track.id)
@@ -1022,9 +1067,9 @@ final class PlayerController {
 
     // MARK: YouTube fallback
 
-    /// A catalog track YouTube may stand in for (setting on; not a DJ set nor an Audiomack song).
+    /// A catalog track YouTube may stand in for (setting on; not a site's track).
     private func youtubeMayPlay(_ track: Track) -> Bool {
-        SourceSettings.shared.youtubeFallback && DJSet.path(of: track) == nil && AudiomackSong.id(of: track) == nil
+        SourceSettings.shared.youtubeFallback && !track.isFromSite
     }
 
     /// Starts looking `track` up on YouTube, unless it already is for that slot.
@@ -1397,7 +1442,7 @@ final class PlayerController {
         // What was prepared for another track goes; for this one it stays (its backup, its torrent).
         if let up = upcoming, up.index != n || up.track.id != next.id { upcoming = nil }
         if let b = backupFor, b.index != n || b.trackId != next.id { cancelBackup() }
-        guard DJSet.path(of: next) == nil, AudiomackSong.id(of: next) == nil else {
+        guard !next.isFromSite else {
             dropPrepared(holdTorrent: holdTorrent)
             return
         }
@@ -1569,8 +1614,7 @@ final class PlayerController {
     private func lookAhead(after i: Int) {
         lookaheadTask?.cancel()
         let indices = QueueOrder.upcoming(after: i, count: queue.count, repeat: repeatMode, limit: Self.lookaheadCount)
-        let tracks = indices.map { queue[$0] }.filter { DownloadManager.shared.localTrack(id: $0.id) == nil && DJSet.path(of: $0) == nil
-                                                    && AudiomackSong.id(of: $0) == nil }
+        let tracks = indices.map { queue[$0] }.filter { DownloadManager.shared.localTrack(id: $0.id) == nil && !$0.isFromSite }
         guard !tracks.isEmpty else { return }
         let prepare = prepareTask
         lookaheadTask = Task { [weak self] in
@@ -2144,6 +2188,8 @@ final class PlayerController {
             // ReplayGain read (it would fetch the playlist, not a file's tags).
             return AVPlayerItem(asset: AVURLAsset(url: url, options: ["AVURLAssetHTTPHeaderFieldsKey": stream.headers]))
         }
+        // An HLS stream (a long SoundCloud set): no audio track to tap, no tags to read.
+        if url.pathExtension.lowercased() == "m3u8" { return AVPlayerItem(url: url) }
         let item = AVPlayerItem(url: url)
         EqualizerTap.attach(to: item, url: url, box: EqualizerStore.shared.box, bass: bass ?? self.bass)
         return item

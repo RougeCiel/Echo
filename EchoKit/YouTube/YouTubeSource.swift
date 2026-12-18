@@ -136,6 +136,8 @@ public actor YouTubeSource {
 
     /// The same, with fresh URLs (after a 403 or an expired URL): the cached stream for this track is dropped first.
     public func refreshedStream(for track: Track) async -> YouTubeStream? {
+        // A site's track (a SoundCloud file being built): YouTube has nothing to refresh.
+        guard !track.isFromSite else { return nil }
         dropStreams(of: track)
         if let running = resolving[track.id] {
             // Started before the refresh: it may answer the old URLs. Its own caller may

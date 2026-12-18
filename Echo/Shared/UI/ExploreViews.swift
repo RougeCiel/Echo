@@ -176,24 +176,49 @@ struct SetCard: View {
 
 /// An Audiomack song from a search: plays the shelf from it, from Audiomack.
 struct AudiomackCard: View {
-    @Environment(PlayerController.self) private var player
     let song: AudiomackSong
     let shelf: [AudiomackSong]
 
     var body: some View {
+        SiteSongCard(track: song.track, artworkURL: song.artworkURL, pageURL: song.pageURL, site: "Audiomack",
+                     shelf: shelf.map(\.track))
+    }
+}
+
+/// A SoundCloud track from a search: plays the shelf from it, from SoundCloud.
+struct SoundCloudCard: View {
+    let item: SoundCloudTrack
+    let shelf: [SoundCloudTrack]
+
+    var body: some View {
+        SiteSongCard(track: item.track, artworkURL: item.artworkURL, pageURL: item.pageURL, site: "SoundCloud",
+                     shelf: shelf.map(\.track))
+    }
+}
+
+/// A song found on a site (Audiomack, SoundCloud): tapping plays the shelf from it.
+private struct SiteSongCard: View {
+    @Environment(PlayerController.self) private var player
+    let track: Track
+    let artworkURL: URL?
+    let pageURL: URL?
+    let site: String
+    let shelf: [Track]
+
+    var body: some View {
         Button {
-            player.play(shelf.map(\.track), startAt: shelf.firstIndex(of: song) ?? 0)
+            player.play(shelf, startAt: shelf.firstIndex { $0.id == track.id } ?? 0)
         } label: {
             VStack(alignment: .leading, spacing: 4 * Metrics.scale) {
-                ArtworkView(url: song.artworkURL, cornerRadius: HomeMetrics.posterRadius)
+                ArtworkView(url: artworkURL, cornerRadius: HomeMetrics.posterRadius)
                     .modifier(FocusRing())
                     .shadow(color: .black.opacity(0.35), radius: 6, y: 3)
                     .padding(.bottom, 8 * Metrics.scale)
-                Text(song.title)
+                Text(track.title)
                     .font(MonoFont.body.weight(.semibold))
                     .foregroundStyle(Mono.foreground)
                     .lineLimit(1)
-                Text(song.artist)
+                Text(track.artistLine)
                     .font(MonoFont.secondary)
                     .foregroundStyle(Mono.mutedForeground)
                     .lineLimit(1)
@@ -203,10 +228,10 @@ struct AudiomackCard: View {
         }
         .buttonStyle(MonoCardButtonStyle())
         .contextMenu {
-            TrackMenu(track: song.track)
+            TrackMenu(track: track)
             #if !os(tvOS)
-            if let url = song.pageURL {
-                Link(destination: url) { Label("Ouvrir sur Audiomack", systemImage: "safari") }
+            if let pageURL {
+                Link(destination: pageURL) { Label("Ouvrir sur \(site)", systemImage: "safari") }
             }
             #endif
         }

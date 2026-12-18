@@ -451,9 +451,9 @@ final class DownloadManager {
 
     // MARK: YouTube
 
-    /// A catalog track YouTube may stand in for: not a DJ set nor an Audiomack song (as for playback).
+    /// A catalog track YouTube may stand in for: not a site's track (as for playback).
     nonisolated static func youtubeMayStandIn(for track: Track) -> Bool {
-        DJSet.path(of: track) == nil && AudiomackSong.id(of: track) == nil
+        !track.isFromSite
     }
 
     /// `tracks` of `release` from YouTube: one .m4a each (AAC, ReplayGain tags, see

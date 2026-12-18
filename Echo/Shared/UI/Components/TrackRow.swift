@@ -151,8 +151,8 @@ struct TrackMenu: View {
         Button { library.addToPlaylist([track]) } label: {
             Label("Ajouter à une playlist", systemImage: "text.badge.plus")
         }
-        // A hearthis set has no catalog artist to start a radio from.
-        if DJSet.path(of: track) == nil, AudiomackSong.id(of: track) == nil {
+        // A site's track (a hearthis set, a SoundCloud song…) has no catalog artist to start a radio from.
+        if !track.isFromSite {
             Button { player.startRadio(from: track) } label: {
                 Label("Lancer la radio", systemImage: "dot.radiowaves.left.and.right")
             }

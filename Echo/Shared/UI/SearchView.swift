@@ -17,7 +17,7 @@ struct SearchView: View {
         nonmutating set { model.filter = newValue }
     }
 
-    private var hasResults: Bool { !(results.tracks.isEmpty && results.releases.isEmpty && results.artists.isEmpty && model.sets.isEmpty && model.audiomack.isEmpty) }
+    private var hasResults: Bool { !(results.tracks.isEmpty && results.releases.isEmpty && results.artists.isEmpty && model.sets.isEmpty && model.audiomack.isEmpty && model.soundcloud.isEmpty) }
 
     var body: some View {
         ScrollView {
@@ -57,7 +57,8 @@ struct SearchView: View {
             guard let id, let q = model.searchedQuery, q == query else { return }
             if results.tracks.contains(where: { $0.id == id })
                 || model.sets.contains(where: { $0.track.id == id })
-                || model.audiomack.contains(where: { $0.track.id == id }) {
+                || model.audiomack.contains(where: { $0.track.id == id })
+                || model.soundcloud.contains(where: { $0.track.id == id }) {
                 model.remember(q)
             }
         }
@@ -180,6 +181,9 @@ struct SearchView: View {
                 NavigationLink(value: ArtistLink(id: artist.id)) { ArtistCard(name: artist.name, avatarURL: artist.avatarURL) }
                     .buttonStyle(MonoCardButtonStyle())
             }
+            Shelf(title: "SoundCloud", items: model.soundcloud) { item in
+                SoundCloudCard(item: item, shelf: model.soundcloud)
+            }
             Shelf(title: "Audiomack", items: model.audiomack) { song in
                 AudiomackCard(song: song, shelf: model.audiomack)
             }
@@ -243,6 +247,7 @@ struct SearchView: View {
             model.results = .empty
             model.sets = []
             model.audiomack = []
+            model.soundcloud = []
             model.error = nil
             model.searchedQuery = nil
             return
@@ -267,9 +272,14 @@ struct SearchView: View {
             model.results = r
             model.sets = []
             model.audiomack = []
+            model.soundcloud = []
             Task { [model] in
                 let songs = await AudiomackSource.shared.search(songs: q)
                 if model.searchedQuery == q { model.audiomack = songs }
+            }
+            Task { [model] in
+                let tracks = await SoundCloudSource.shared.search(tracks: q)
+                if model.searchedQuery == q { model.soundcloud = tracks }
             }
             // The query names an artist: their sets, not their namesakes'.
             let artist = r.artists.first { TextNormalizer.normalize($0.name) == TextNormalizer.normalize(q) }
@@ -304,6 +314,8 @@ final class SearchModel {
     var sets: [DJSet] = []
     /// Audiomack songs for the query (with a key), loaded after the catalog's results.
     var audiomack: [AudiomackSong] = []
+    /// SoundCloud tracks for the query (setting on), loaded after the catalog's results.
+    var soundcloud: [SoundCloudTrack] = []
     var error: String?
     var isSearching = false
     var filter: Filter = .all
