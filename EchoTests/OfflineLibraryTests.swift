@@ -107,6 +107,28 @@ final class OfflineLibraryTests: XCTestCase {
         XCTAssertEqual(estimated.end, 600)
     }
 
+    func testRangeFromSheetIsExact() throws {
+        let sheet = try XCTUnwrap(CueSheet.parse("""
+        FILE "Discovery.flac" WAVE
+          TRACK 01 AUDIO
+            TITLE "One More Time"
+            INDEX 01 00:00:00
+          TRACK 02 AUDIO
+            TITLE "Aerodynamic"
+            INDEX 01 05:20:00
+        """))
+        let range = TrackRange.inImageWithSource(wanted: .init(release.tracks[1]), sheet: sheet, releaseTracks: release.tracks)
+        XCTAssertEqual(range.start, 320)
+        XCTAssertTrue(range.fromSheet)
+    }
+
+    func testEstimatedRangeIsNotFromSheet() {
+        let range = TrackRange.inImageWithSource(wanted: .init(release.tracks[2]), sheet: nil, releaseTracks: release.tracks)
+        XCTAssertEqual(range.start, 400)
+        XCTAssertEqual(range.end, 600)
+        XCTAssertFalse(range.fromSheet)
+    }
+
     func testLibraryFindsSavesAndRemoves() throws {
         var library = OfflineLibrary()
         let offline = OfflineRelease(release: release, infoHash: String(repeating: "A", count: 40), torrentName: "Daft Punk - Discovery",

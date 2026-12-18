@@ -2,7 +2,7 @@ import Foundation
 import EchoKit
 import Observation
 
-/// The user's Audiomack key, in the Keychain, and the YouTube fallback.
+/// The user's Audiomack key, in the Keychain, and YouTube: on or off, and how it races the torrents.
 @MainActor @Observable
 final class SourceSettings {
     static let shared = SourceSettings()
@@ -13,10 +13,16 @@ final class SourceSettings {
         case failed(String)
     }
 
-    /// A track no torrent nor direct source plays comes from YouTube (looked up
-    /// alongside the torrents). On by default.
+    /// YouTube races a track's torrents (the first ready plays) and plays the
+    /// tracks no torrent nor direct source has. On by default.
     var youtubeFallback: Bool = UserDefaults.standard.object(forKey: "sources.youtubeFallback") as? Bool ?? true {
         didSet { UserDefaults.standard.set(youtubeFallback, forKey: "sources.youtubeFallback") }
+    }
+
+    /// How a track starts with YouTube on (`SourceStartMode`): the first source
+    /// ready plays, and a torrent ready behind YouTube is kept, switched to or dropped.
+    var startMode: SourceStartMode = SourceStartMode(stored: UserDefaults.standard.string(forKey: "sources.startMode")) {
+        didSet { UserDefaults.standard.set(startMode.rawValue, forKey: "sources.startMode") }
     }
 
     /// The user's Audiomack API key (requested from Audiomack), both in the Keychain.

@@ -2,17 +2,6 @@ import EchoKit
 import XCTest
 
 final class YouTubeFilePolicyTests: XCTestCase {
-    func testPreparedAfterSixSecondsOnceTheStreamIsFound() {
-        XCTAssertFalse(YouTubeFilePolicy.shouldPrepare(loadingFor: 5.9, streamFound: true))
-        XCTAssertTrue(YouTubeFilePolicy.shouldPrepare(loadingFor: 6, streamFound: true))
-        XCTAssertFalse(YouTubeFilePolicy.shouldPrepare(loadingFor: 30, streamFound: false))
-    }
-
-    func testTheFileIsReadyBeforeTheArbitrationCanPickYouTube() {
-        XCTAssertLessThan(YouTubeFilePolicy.prepareAfter + 5, SourceArbitration.stuckGrace)
-        XCTAssertLessThan(YouTubeFilePolicy.prepareAfter + 5, SourceArbitration.noMetadataGrace)
-    }
-
     func testCacheShareOfTheQuota() {
         let mb: Int64 = 1_048_576
         XCTAssertEqual(YouTubeFilePolicy.cacheLimit(quota: 2048 * mb), 2048 * mb / 10)

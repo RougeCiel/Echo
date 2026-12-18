@@ -3,24 +3,16 @@ import Foundation
 /// When the player turns a track's YouTube stream into a local file (the app's
 /// `YouTubeAudioFiles`), and how much room those files get. Pure logic.
 ///
-/// A file is built only once YouTube is likely to play: the torrent search
-/// ended without a torrent, the track has been loading `prepareAfter` seconds
-/// (before `SourceArbitration` gives up on its torrents), or a source failed
-/// mid-track. Torrents that work cost no YouTube download.
+/// A file is built as soon as a track starts loading with YouTube on (raced
+/// against its torrents, `SourceRace`), for the next track as a backup of its
+/// torrent, or when a source fails mid-track; the build is cancelled when
+/// another source plays first.
 public enum YouTubeFilePolicy {
-    /// Loading this long without playing: the file is built ahead, so it is
-    /// ready if the arbitration picks YouTube (15 s at the earliest).
-    public static let prepareAfter: TimeInterval = 6
-    /// YouTube picked and its file not ready yet: how long to wait for it
-    /// before streaming the HLS instead (a build takes 0.5 to 5 s).
+    /// YouTube's stream found and its file not built after this long: its HLS
+    /// stands in (if nothing plays yet). A build takes 0.5 to 5 s.
     public static let fileWait: TimeInterval = 6
     /// The share of the stream cache's quota YouTube files may take.
     public static let cacheShare: Int64 = 10
-
-    /// Whether to build the loading track's file now.
-    public static func shouldPrepare(loadingFor seconds: TimeInterval, streamFound: Bool) -> Bool {
-        streamFound && seconds >= prepareAfter
-    }
 
     /// The YouTube files' byte limit for a stream cache quota: a tenth of it
     /// (51 MB for 512 MB, about 10 tracks; 205 MB for 2 GB, about 40).

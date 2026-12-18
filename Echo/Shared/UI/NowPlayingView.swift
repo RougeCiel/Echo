@@ -767,10 +767,13 @@ struct NowPlayingView: View {
     private var sourceDetail: String? {
         if player.isOffline { return "Téléchargé, lu depuis l'appareil" }
         if player.isYouTube {
+            var line = YouTubeSource.sourceName
+            if let video = player.youtubeDetail { line += " · \(video.title) · \(video.codec)" }
             // Its file could not be built: streamed, without equalizer nor normalization.
-            let mode = player.youtubeStreamed ? "repli, flux direct sans égaliseur" : "repli"
-            guard let video = player.youtubeDetail else { return "\(YouTubeSource.sourceName), \(mode)" }
-            return "\(YouTubeSource.sourceName) · \(video.title) · \(video.codec), \(mode)"
+            if player.youtubeStreamed { line += ", flux direct sans égaliseur" }
+            // Its torrent downloads behind it (cached for next time, or switched to).
+            if let progress = player.torrentBehindProgress { line += " · torrent en arrière-plan \(Int(progress * 100)) %" }
+            return line
         }
         guard let source = player.sourceName else { return nil }
         guard player.isTorrent else { return "\(source) · source directe, sans pairs" }

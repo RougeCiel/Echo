@@ -229,6 +229,14 @@ public enum TrackRange {
     /// title when the sheet is numbered differently), else estimated from the
     /// catalog's durations of the tracks before it on the same disc.
     public static func inImage(wanted: TrackFileMatcher.Wanted, sheet: CueSheet?, releaseTracks: [Track]) -> (start: TimeInterval, end: TimeInterval?) {
+        let range = inImageWithSource(wanted: wanted, sheet: sheet, releaseTracks: releaseTracks)
+        return (range.start, range.end)
+    }
+
+    /// `inImage`, and whether the range comes from the sheet (exact) rather than
+    /// the catalog's durations (an estimate, off by seconds).
+    public static func inImageWithSource(wanted: TrackFileMatcher.Wanted, sheet: CueSheet?,
+                                         releaseTracks: [Track]) -> (start: TimeInterval, end: TimeInterval?, fromSheet: Bool) {
         if let sheet {
             var number = wanted.trackNumber
             if let n = number, let title = sheet.range(ofTrack: n)?.file.tracks.first(where: { $0.number == n })?.title,
@@ -237,11 +245,11 @@ public enum TrackRange {
                 number = byTitle
             }
             if number == nil { number = sheet.trackNumber(matching: wanted.title) }
-            if let n = number, let range = sheet.range(ofTrack: n) { return (range.start, range.end) }
+            if let n = number, let range = sheet.range(ofTrack: n) { return (range.start, range.end, true) }
         }
         let disc = wanted.discNumber ?? 1
         let before = releaseTracks.filter { ($0.discNumber ?? 1) == disc && ($0.trackNumber ?? 0) < (wanted.trackNumber ?? 0) }
         let start = before.reduce(0) { $0 + $1.duration }
-        return (start, wanted.duration > 0 ? start + wanted.duration : nil)
+        return (start, wanted.duration > 0 ? start + wanted.duration : nil, false)
     }
 }

@@ -1,8 +1,8 @@
 import EchoKit
 import SwiftUI
 
-/// Réglages › Sources: the built-in torrent indexes, the YouTube fallback,
-/// and the user's keys for Audiomack.
+/// Réglages › Sources: the built-in torrent indexes, YouTube (on or off, how it
+/// races the torrents) and the user's keys for Audiomack.
 struct SourcesView: View {
     @State private var settings = SourceSettings.shared
 
@@ -20,12 +20,20 @@ struct SourcesView: View {
                     .foregroundStyle(Mono.mutedForeground)
             }
             Section {
-                Toggle("Repli YouTube", isOn: $settings.youtubeFallback)
+                Toggle("Lecture depuis YouTube", isOn: $settings.youtubeFallback)
                     .monoRow()
+                if settings.youtubeFallback {
+                    Picker("Démarrage d'un titre", selection: $settings.startMode) {
+                        ForEach(SourceStartMode.allCases, id: \.self) { mode in
+                            Text(mode.label).tag(mode)
+                        }
+                    }
+                    .monoRow()
+                }
             } header: {
                 Text("YouTube").font(MonoFont.eyebrow).textCase(.uppercase).foregroundStyle(Mono.mutedForeground)
             } footer: {
-                Text("Quand aucun torrent ni aucune source directe ne lit un titre, il est lu depuis YouTube (AAC, environ 128 kbit/s). La recherche se fait en parallèle des torrents ; YouTube prend aussi le relais quand ils ne démarrent pas ou se bloquent en cours de lecture. Le titre est enregistré en fichier M4A sur l'appareil, sans réencodage : égaliseur, normalisation, fondu enchaîné et AutoMix s'y appliquent, et il se télécharge quand aucun torrent ne l'a.")
+                Text(youtubeFooter)
                     .foregroundStyle(Mono.mutedForeground)
             }
             Section {
@@ -58,6 +66,18 @@ struct SourcesView: View {
         .navigationTitle("Sources")
         .onChange(of: settings.audiomackKey) { settings.apply() }
         .onChange(of: settings.audiomackSecret) { settings.apply() }
+        // The next track is prepared again for the new setting (its YouTube backup, its torrent).
+        // Not for the start mode: the next load reads it, nothing prepared depends on it.
+        .onChange(of: settings.youtubeFallback) { PlayerController.shared.sourceSettingsChanged() }
+    }
+
+    private var youtubeFooter: String {
+        guard settings.youtubeFallback else {
+            return "Désactivé : seuls les torrents et les sources directes lisent les titres."
+        }
+        let file = "Un titre lu depuis YouTube est enregistré en fichier M4A sur l'appareil, sans réencodage : égaliseur, normalisation, fondu enchaîné et AutoMix s'y appliquent, et il se télécharge quand aucun torrent ne l'a."
+        return "Au lancement d'un titre, les torrents et YouTube se chargent en parallèle : le premier prêt est lu. YouTube est en AAC, environ 128 kbit/s ; un torrent est souvent sans perte (FLAC). "
+            + settings.startMode.detail + " Le titre suivant est préparé pendant l'écoute, avec si besoin son fichier YouTube en secours. " + file
     }
 
     @ViewBuilder
@@ -80,4 +100,27 @@ struct SourcesView: View {
         ("Torrents-CSV", "index"),
         ("Bitsearch", "index DHT"),
     ]
+}
+
+extension SourceStartMode {
+    /// The choice in Réglages › Sources.
+    var label: String {
+        switch self {
+        case .firstReadyKeepTorrent: return "Le premier prêt, torrent gardé en cache"
+        case .firstReadyThenSwitch: return "Le premier prêt, puis passage au torrent"
+        case .firstReadyOnly: return "Le premier prêt uniquement"
+        }
+    }
+
+    /// What it does when YouTube starts first, for the footer.
+    var detail: String {
+        switch self {
+        case .firstReadyKeepTorrent:
+            return "Si YouTube démarre le premier, le torrent continue de se télécharger pendant l'écoute : la prochaine fois, le titre sera lu depuis le torrent."
+        case .firstReadyThenSwitch:
+            return "Si YouTube démarre le premier, la lecture passe au torrent par un court fondu, à la même position, dès que son fichier est complet (seulement si les deux versions ont la même durée)."
+        case .firstReadyOnly:
+            return "La source prête la première lit tout le titre ; l'autre est arrêtée."
+        }
+    }
 }

@@ -255,6 +255,25 @@ final class TorrentStreamSession {
         StreamCache.shared.inUse = []
     }
 
+    /// Stops the stream playing and any race; the one prepared for the next
+    /// track goes on.
+    func cancelCurrent() {
+        current?.cancel(deleteData: false)
+        racing.forEach { $0.cancel(deleteData: false) }
+        current = nil
+        racing = []
+        cacheChanged()
+    }
+
+    /// Stops the prepared stream (its track no longer comes next), unless it is
+    /// `infoHash`'s.
+    func cancelPrepared(keeping infoHash: String? = nil) {
+        guard let prepared, prepared.infoHash != infoHash?.uppercased() else { return }
+        prepared.cancel(deleteData: false)
+        self.prepared = nil
+        cacheChanged()
+    }
+
     private func replaceCurrent(with stream: Stream) {
         if let current, current !== stream { current.cancel(deleteData: false) }
         current = stream
@@ -272,20 +291,36 @@ final class TorrentStreamSession {
     // MARK: Gapless
 
     /// The file of `matcher`'s track on disk, once complete: from the torrent
-    /// playing (prefetched) or the one prepared. nil for a CUE track (a range
-    /// of an image) or a file not all there yet.
-    func localFileURL(for matcher: TrackFileMatcher, infoHash: String) -> URL? {
+    /// playing (prefetched) or the one prepared. nil for a file not all there
+    /// yet, and for a CUE track (a range of an image) unless `allowImage`: then
+    /// the whole image, once complete.
+    func localFileURL(for matcher: TrackFileMatcher, infoHash: String, allowImage: Bool = false) -> URL? {
         let hash = infoHash.uppercased()
         for stream in [current, prepared].compactMap({ $0 }) where stream.infoHash == hash {
             let streamer = stream.streamer
             guard streamer.hasMetadata else { continue }
             let names = streamer.torrentFileNames
-            guard let index = matcher.fileIndex(fileNames: names, fileSizes: names.map { _ in 0 }),
-                  case .file = matcher.location(streaming: index, fileNames: names),
-                  let url = streamer.localURLOfCompleteFile(at: Int32(index)) else { continue }
+            guard let index = matcher.fileIndex(fileNames: names, fileSizes: names.map { _ in 0 }) else { continue }
+            let location = matcher.location(streaming: index, fileNames: names)
+            if case .image = location, !allowImage { continue }
+            guard let url = streamer.localURLOfCompleteFile(at: Int32(location.audioIndex)) else { continue }
             return url
         }
         return nil
+    }
+
+    /// Whether `matcher`'s track is a range of a disc image in `infoHash`'s torrent,
+    /// playing or prepared. False until its metadata is known.
+    func isInImage(_ matcher: TrackFileMatcher, infoHash: String) -> Bool {
+        let hash = infoHash.uppercased()
+        for stream in [current, prepared].compactMap({ $0 }) where stream.infoHash == hash {
+            let streamer = stream.streamer
+            guard streamer.hasMetadata else { continue }
+            let names = streamer.torrentFileNames
+            guard let index = matcher.fileIndex(fileNames: names, fileSizes: names.map { _ in 0 }) else { continue }
+            if case .image = matcher.location(streaming: index, fileNames: names) { return true }
+        }
+        return false
     }
 
     // MARK: CUE sheets
@@ -313,7 +348,10 @@ final class TorrentStreamSession {
         return sheet
     }
 
-    private var currentFileComplete: Bool { current?.streamer.isFileComplete ?? true }
+    /// The current file is complete (or nothing plays): a prepared stream may
+    /// download at full speed, and the next track's YouTube backup be built.
+    /// Not while a race runs (`current` is nil then).
+    var currentFileComplete: Bool { racing.isEmpty && (current?.streamer.isFileComplete ?? true) }
 
     /// Lifts the prepared stream's rate limit once the current file is complete.
     private func startLimitWatch() {
