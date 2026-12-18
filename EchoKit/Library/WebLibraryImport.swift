@@ -33,6 +33,24 @@ public struct WebLibraryExport: Decodable, Sendable {
         }
     }
 
+    public init(tracks: [WebTrack] = [], albums: [WebAlbum] = [], artists: [WebArtist] = [],
+                playlists: [WebPlaylist] = [], folders: [WebFolder] = []) {
+        self.tracks = tracks
+        self.albums = albums
+        self.artists = artists
+        self.playlists = playlists
+        self.folders = folders
+    }
+
+    /// Another export's items after this one's (several files read as one).
+    public mutating func append(_ other: WebLibraryExport) {
+        tracks += other.tracks
+        albums += other.albums
+        artists += other.artists
+        playlists += other.playlists
+        folders += other.folders
+    }
+
     public static func decode(_ data: Data) throws -> WebLibraryExport {
         try JSONDecoder().decode(WebLibraryExport.self, from: data)
     }
@@ -48,9 +66,32 @@ public struct WebTrack: Decodable, Sendable {
     public var duration: TimeInterval?
     public var isrc: String?
     public var artistName: String?
+    /// Further credits, tried in turn when the first finds nothing ("A, B"
+    /// split where a name may itself hold a comma).
+    public var otherArtists: [String] = []
     public var addedAt: Date?
 
     enum Key: String, CodingKey { case id, title, duration, isrc, artist, artists, addedAt, isPodcast, isTracker, type }
+
+    /// `id`: the same for the same song wherever it appears, so it is looked up once.
+    public init(id: String, title: String, artistName: String?, otherArtists: [String] = [], duration: TimeInterval? = nil,
+                isrc: String? = nil, addedAt: Date? = nil) {
+        self.id = id
+        self.title = title
+        self.artistName = artistName
+        self.otherArtists = otherArtists
+        self.duration = duration
+        self.isrc = isrc
+        self.addedAt = addedAt
+    }
+
+    /// A track from a file or a page: its id is its song key.
+    public init(title: String, artists: [String], duration: TimeInterval? = nil, isrc: String? = nil, addedAt: Date? = nil) {
+        let isrc = isrc.flatMap { $0.trimmingCharacters(in: .whitespaces).isEmpty ? nil : $0.trimmingCharacters(in: .whitespaces) }
+        self.init(id: isrc ?? TextNormalizer.songKey(title: title, artist: artists.first),
+                  title: title, artistName: artists.first, otherArtists: Array(artists.dropFirst()),
+                  duration: duration, isrc: isrc, addedAt: addedAt)
+    }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: Key.self)
@@ -78,6 +119,12 @@ public struct WebAlbum: Decodable, Sendable {
 
     enum Key: String, CodingKey { case title, artist, addedAt }
 
+    public init(title: String, artistName: String?, addedAt: Date? = nil) {
+        self.title = title
+        self.artistName = artistName
+        self.addedAt = addedAt
+    }
+
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: Key.self)
         title = try c.decode(String.self, forKey: .title)
@@ -92,6 +139,11 @@ public struct WebArtist: Decodable, Sendable {
 
     enum Key: String, CodingKey { case name, addedAt }
 
+    public init(name: String, addedAt: Date? = nil) {
+        self.name = name
+        self.addedAt = addedAt
+    }
+
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: Key.self)
         name = try c.decode(String.self, forKey: .name)
@@ -105,8 +157,20 @@ public struct WebPlaylist: Decodable, Sendable {
     public var tracks: [WebTrack]
     public var createdAt: Date?
     public var updatedAt: Date?
+    /// Kept as the playlist's description (« Importée depuis Spotify »).
+    public var notes: String?
 
     enum Key: String, CodingKey { case id, name, title, tracks, createdAt, updatedAt }
+
+    public init(id: String = UUID().uuidString, name: String, tracks: [WebTrack], createdAt: Date? = nil,
+                updatedAt: Date? = nil, notes: String? = nil) {
+        self.id = id
+        self.name = name
+        self.tracks = tracks
+        self.createdAt = createdAt
+        self.updatedAt = updatedAt
+        self.notes = notes
+    }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: Key.self)
@@ -180,7 +244,18 @@ public struct WebLibraryImport: Sendable {
         let counter = Counter()
 
         let tracks = await lookup(Array(uniqueTracks.values)) { t -> (String, Track?) in
-            let found = try? await catalog.matchTrack(title: t.title, artist: t.artistName ?? "", isrc: t.isrc, duration: t.duration)
+            var found = try? await catalog.matchTrack(title: t.title, artist: t.artistName ?? "", isrc: t.isrc, duration: t.duration)
+            // The other credits, then the whole line ("Tyler, The Creator" split in two).
+            var others = Array(t.otherArtists.prefix(2))
+            if !t.otherArtists.isEmpty, let main = t.artistName { others.append(([main] + t.otherArtists).joined(separator: ", ")) }
+            for artist in others where found == nil {
+                found = try? await catalog.matchTrack(title: t.title, artist: artist, isrc: nil, duration: t.duration)
+            }
+            // "Song - From “Film”", "Song - 2011 Remaster", "Song (Live)"… without its suffix.
+            let simple = simplifiedTitle(t.title)
+            if found == nil, simple != t.title, !simple.isEmpty {
+                found = try? await catalog.matchTrack(title: simple, artist: t.artistName ?? "", isrc: nil, duration: t.duration)
+            }
             await progress(await counter.next(), total)
             return (t.id, found)
         }
@@ -225,6 +300,7 @@ public struct WebLibraryImport: Sendable {
             playlistIds[p.id] = id
             var playlist = Playlist(id: id, name: p.name, tracks: p.tracks.compactMap(found), createdAt: p.createdAt ?? now)
             playlist.updatedAt = p.updatedAt ?? playlist.createdAt
+            playlist.notes = p.notes
             result.playlists.append(playlist)
         }
         for f in export.folders {
@@ -233,6 +309,14 @@ public struct WebLibraryImport: Sendable {
                                                  createdAt: f.createdAt ?? now))
         }
         return result
+    }
+
+    /// A title without what other services add after it: a " - From …",
+    /// " - Remastered …" or " - Radio Edit" suffix, brackets, "feat. X".
+    static func simplifiedTitle(_ title: String) -> String {
+        let suffix = #"(?i)\s+[-–]\s+(from\s.*|.*remaster.*|radio edit|single version|album version|mono|stereo|bonus track|sped up|slowed.*)$"#
+        let t = title.replacingOccurrences(of: suffix, with: "", options: .regularExpression)
+        return YouTubeMatching.cleaned(t).trimmingCharacters(in: .whitespaces)
     }
 
     /// Runs `body` over `items`, four at a time, keeping their order.

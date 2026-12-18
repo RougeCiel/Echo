@@ -36,7 +36,6 @@ struct LibraryView: View {
     @State private var path = NavigationPath()
     @State private var naming: PlaylistNaming?
     @State private var importer = LibraryImporter.shared
-    @State private var choosingFile = false
     @State private var query = ""
     @State private var scope: LibraryScope = .all
     @State private var filter: LibraryFilter?
@@ -91,27 +90,30 @@ struct LibraryView: View {
                             Label("J'ai envie de…", systemImage: "wand.and.stars")
                         }
                         Divider()
-                        Button { choosingFile = true } label: {
-                            Label("Importer depuis Monochrome web", systemImage: "square.and.arrow.down")
+                        Button { importer.present() } label: {
+                            Label("Importer…", systemImage: "square.and.arrow.down")
                         }
-                        .disabled(importer.isRunning)
                     } label: {
                         Image(systemName: "plus")
                     }
                     .accessibilityLabel("Ajouter")
                 }
             }
-            .fileImporter(isPresented: $choosingFile, allowedContentTypes: [.json]) { result in
-                if case .success(let url) = result { importer.start(url) }
-            }
-            .sheet(isPresented: Binding(get: { importer.phase != .idle }, set: { if !$0 { importer.reset() } })) {
+            .sheet(isPresented: $importer.isPresented, onDismiss: {
+                importer.reset()
+                // « Voir la playlist » after a link import.
+                if let id = importer.playlistToOpen {
+                    importer.playlistToOpen = nil
+                    path.append(LibraryRoute.playlist(id))
+                }
+            }) {
                 ImportSheet()
             }
             // « Importer » in the playlist editor.
             .onChange(of: store.requestsImport) { _, asked in
                 guard asked else { return }
                 store.requestsImport = false
-                choosingFile = true
+                importer.present()
             }
             #endif
         }

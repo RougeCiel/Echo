@@ -1,72 +1,224 @@
 import EchoKit
 import SwiftUI
+import UniformTypeIdentifiers
 
 #if !os(tvOS)
 
-/// Progress and outcome of a web library import.
+/// « Importer »: a playlist or album shared as a link, or a whole library
+/// exported from another service; then the progress and what came in.
 struct ImportSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var importer = LibraryImporter.shared
+    @State private var link = ""
+    @State private var choosingFiles = false
     @State private var showsMissing = false
+    @FocusState private var linkFocused: Bool
 
     var body: some View {
         NavigationStack {
             Group {
                 switch importer.phase {
                 case .idle:
-                    EmptyView()
-                case .matching(let done, let total):
-                    VStack(spacing: 18) {
-                        if total > 0 {
-                            ProgressView(value: Double(done), total: Double(total))
-                                .tint(Mono.foreground)
-                            Text("Recherche dans le catalogue : \(done) sur \(total)")
-                                .font(MonoFont.secondary)
-                                .monospacedDigit()
-                                .foregroundStyle(Mono.mutedForeground)
-                        } else {
-                            ProgressView()
-                        }
-                        Text("Chaque titre, album et artiste est retrouvé dans le catalogue d'Echo. Une grande bibliothèque prend quelques minutes.")
-                            .font(MonoFont.secondary)
-                            .foregroundStyle(Mono.mutedForeground)
-                            .multilineTextAlignment(.center)
-                    }
-                    .padding(32)
+                    choices
+                case .working(let label, let done, let total):
+                    progress(label, done: done, total: total)
                 case .finished(let summary):
                     finished(summary)
                 case .failed(let message):
-                    MonoMessage(symbol: "exclamationmark.triangle", title: "Import impossible", message: message)
-                        .padding(32)
+                    VStack(spacing: 20) {
+                        MonoMessage(symbol: "exclamationmark.triangle", title: "Import impossible", message: message)
+                        Button("Réessayer") { importer.reset() }
+                            .buttonStyle(MonoPillButtonStyle(selected: true))
+                    }
+                    .padding(32)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(Mono.background.ignoresSafeArea())
-            .navigationTitle("Import de la bibliothèque")
+            .navigationTitle("Importer")
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
             #endif
             .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    if !importer.isRunning { Button("OK") { dismiss() } }
+                ToolbarItem(placement: .cancellationAction) {
+                    if importer.phase == .idle { Button("Annuler") { dismiss() } }
                 }
+                ToolbarItem(placement: .confirmationAction) {
+                    if !importer.isRunning, importer.phase != .idle { Button("OK") { dismiss() } }
+                }
+            }
+            .fileImporter(isPresented: $choosingFiles, allowedContentTypes: Self.fileTypes, allowsMultipleSelection: true) { result in
+                if case .success(let urls) = result { importer.importFiles(urls) }
             }
         }
         .interactiveDismissDisabled(importer.isRunning)
+        #if os(macOS)
+        .frame(minWidth: 480, minHeight: 560)
+        #endif
     }
+
+    static let fileTypes: [UTType] = [.json, .commaSeparatedText, .tabSeparatedText, .plainText, .utf16PlainText, .xml, .text]
+
+    private var linkIsValid: Bool { ServiceLink(text: link) != nil || ServiceLink.isShortLink(link) != nil }
+
+    // MARK: Choices
+
+    private var choices: some View {
+        List {
+            Section {
+                HStack(spacing: 10) {
+                    Image(systemName: "link")
+                        .foregroundStyle(Mono.mutedForeground)
+                    TextField("Lien de la playlist ou de l'album", text: $link)
+                        .focused($linkFocused)
+                        .textContentType(.URL)
+                        .autocorrectionDisabled()
+                        #if os(iOS)
+                        .keyboardType(.URL)
+                        .textInputAutocapitalization(.never)
+                        #endif
+                        .submitLabel(.go)
+                        .onSubmit { if linkIsValid { importer.importLink(link) } }
+                    if link.isEmpty {
+                        PasteButton(payloadType: String.self) { strings in
+                            if let first = strings.first { link = first }
+                        }
+                        .labelStyle(.iconOnly)
+                        .buttonBorderShape(.capsule)
+                    } else {
+                        Button { link = "" } label: {
+                            Image(systemName: "xmark.circle.fill").foregroundStyle(Mono.mutedForeground)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Effacer")
+                    }
+                }
+                .monoRow()
+                Button {
+                    linkFocused = false
+                    importer.importLink(link)
+                } label: {
+                    Label("Importer le lien", systemImage: "arrow.down.circle")
+                        .foregroundStyle(linkIsValid ? Mono.foreground : Mono.mutedForeground)
+                }
+                .disabled(!linkIsValid)
+                .monoRow()
+            } header: {
+                LibraryHeader("Une playlist ou un album")
+            } footer: {
+                Text("Le lien de partage d'une playlist ou d'un album Spotify, Apple Music, YouTube Music ou Deezer. La playlist doit être publique.")
+            }
+
+            Section {
+                Button { choosingFiles = true } label: {
+                    Label("Choisir des fichiers…", systemImage: "doc.badge.plus").foregroundStyle(Mono.foreground)
+                }
+                .monoRow()
+                ForEach(Self.guides, id: \.title) { guide in
+                    DisclosureGroup {
+                        Text(guide.steps)
+                            .font(MonoFont.secondary)
+                            .foregroundStyle(Mono.mutedForeground)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .padding(.vertical, 4)
+                    } label: {
+                        Text(guide.title).foregroundStyle(Mono.foreground)
+                    }
+                    .monoRow()
+                }
+            } header: {
+                LibraryHeader("Toute une bibliothèque")
+            } footer: {
+                Text("Titres aimés, albums, artistes et playlists sont retrouvés dans le catalogue d'Echo. Aucun compte n'est nécessaire, et rien n'est ajouté deux fois.")
+            }
+        }
+        .scrollContentBackground(.hidden)
+    }
+
+    /// How each service hands a library over.
+    private static let guides: [(title: String, steps: String)] = [
+        ("Comment exporter depuis Spotify", """
+        Sur spotify.com : Compte › Confidentialité › « Télécharger vos données » (données du compte). Spotify envoie un e-mail sous quelques jours. Décompressez le fichier .zip (touchez-le dans Fichiers), puis choisissez YourLibrary.json et les fichiers Playlist….json.
+        Plus rapide : le fichier CSV d'Exportify, de TuneMyMusic ou de Soundiiz.
+        """),
+        ("Comment exporter depuis Apple Music", """
+        Sur Mac, dans l'app Musique : Fichier › Bibliothèque › « Exporter la bibliothèque… » (titres favoris, albums et playlists). Pour une seule playlist, sélectionnez-la, puis Fichier › Bibliothèque › « Exporter la playlist… » (au format XML ou texte).
+        """),
+        ("Comment exporter depuis YouTube Music", """
+        Sur takeout.google.com : ne cochez que « YouTube et YouTube Music », puis dans ses options, la musique de la bibliothèque et les playlists. Décompressez l'archive, puis choisissez ses fichiers .csv.
+        """),
+        ("Autres fichiers", """
+        Tout fichier CSV avec une colonne de titres et une d'artistes, et l'export de la version web de Monochrome (Réglages › Exporter la bibliothèque).
+        """),
+    ]
+
+    // MARK: Progress
+
+    private func progress(_ label: String, done: Int, total: Int) -> some View {
+        VStack(spacing: 18) {
+            if total > 0 {
+                ProgressView(value: Double(done), total: Double(total))
+                    .tint(Mono.foreground)
+                Text("\(label) : \(done) sur \(total)")
+                    .font(MonoFont.secondary)
+                    .monospacedDigit()
+                    .foregroundStyle(Mono.mutedForeground)
+            } else {
+                ProgressView()
+                Text(label)
+                    .font(MonoFont.secondary)
+                    .foregroundStyle(Mono.mutedForeground)
+            }
+            Text("Chaque titre est retrouvé dans le catalogue d'Echo. Une grande bibliothèque prend quelques minutes.")
+                .font(MonoFont.secondary)
+                .foregroundStyle(Mono.mutedForeground)
+                .multilineTextAlignment(.center)
+        }
+        .padding(32)
+    }
+
+    // MARK: Outcome
 
     private func finished(_ s: LibraryImporter.Summary) -> some View {
         List {
-            Section {
-                row("Titres aimés", s.tracks, symbol: "heart.fill")
-                row("Albums", s.releases, symbol: "square.stack")
-                row("Artistes", s.artists, symbol: "music.mic")
-                row("Playlists", s.playlists, symbol: "music.note.list")
-                row("Dossiers", s.folders, symbol: "folder")
-            } header: {
-                LibraryHeader("Ajoutés")
-            } footer: {
-                Text("Ce qui était déjà dans la bibliothèque n'est pas ajouté deux fois.")
+            if let title = s.title {
+                Section {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(title)
+                            .font(MonoFont.body.weight(.semibold))
+                            .foregroundStyle(Mono.foreground)
+                        if let found = s.found, let total = s.total {
+                            Text(found == total ? Format.titles(found) : "\(found) titres trouvés sur \(total)")
+                                .font(MonoFont.secondary)
+                                .foregroundStyle(Mono.mutedForeground)
+                        }
+                    }
+                    .padding(.vertical, 4)
+                    .monoRow()
+                    if let id = s.playlistId {
+                        Button {
+                            importer.playlistToOpen = id
+                            dismiss()
+                        } label: {
+                            Label("Voir la playlist", systemImage: "music.note.list").foregroundStyle(Mono.foreground)
+                        }
+                        .monoRow()
+                    }
+                } footer: {
+                    if let note = s.note { Text(note) }
+                }
+            } else {
+                Section {
+                    row("Titres aimés", s.tracks, symbol: "heart.fill")
+                    row("Albums", s.releases, symbol: "square.stack")
+                    row("Artistes", s.artists, symbol: "music.mic")
+                    row("Playlists", s.playlists, symbol: "music.note.list")
+                    if s.folders > 0 { row("Dossiers", s.folders, symbol: "folder") }
+                } header: {
+                    LibraryHeader("Ajoutés")
+                } footer: {
+                    Text("Ce qui était déjà dans la bibliothèque n'est pas ajouté deux fois.")
+                }
             }
             if !s.missing.isEmpty {
                 Section {
@@ -78,14 +230,22 @@ struct ImportSheet: View {
                         Text(s.missing.count == 1 ? "1 élément introuvable" : "\(s.missing.count) éléments introuvables")
                             .foregroundStyle(Mono.foreground)
                     }
+                    .monoRow()
                 } footer: {
                     Text("Absents du catalogue, ou nommés autrement.")
                 }
             }
+            if !s.unreadable.isEmpty {
+                Section {
+                    ForEach(s.unreadable, id: \.self) { name in
+                        Text(name).font(MonoFont.secondary).foregroundStyle(Mono.mutedForeground).monoRow()
+                    }
+                } header: {
+                    LibraryHeader(s.unreadable.count == 1 ? "Fichier non reconnu" : "Fichiers non reconnus")
+                }
+            }
         }
-        #if !os(tvOS)
         .scrollContentBackground(.hidden)
-        #endif
     }
 
     private func row(_ title: String, _ count: Int, symbol: String) -> some View {

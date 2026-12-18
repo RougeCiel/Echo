@@ -231,7 +231,7 @@ struct PlaylistEditorSheet: View {
                     }
                 }
                 #if !os(tvOS)
-                shortcut("square.and.arrow.down", "Importer", "Depuis Monochrome web") {
+                shortcut("square.and.arrow.down", "Importer", "Spotify, Apple Music, YouTube…") {
                     dismiss()
                     Task {
                         try? await Task.sleep(for: .milliseconds(500))
