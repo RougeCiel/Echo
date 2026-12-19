@@ -1,0 +1,8 @@
+// Copy to Signing.local.xcconfig (same folder), then `xcodegen generate`.
+// Kept out of git: each developer has their own.
+
+DEVELOPMENT_TEAM = ABCDE12345
+ECHO_BUNDLE_PREFIX = com.yourname.echo
+
+// With the CarPlay entitlement granted by Apple to your team:
+// ECHO_IOS_ENTITLEMENTS = Echo/iOS/EchoiOS-CarPlay.entitlements

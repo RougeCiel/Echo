@@ -3,7 +3,9 @@ import Foundation
 /// What the widgets show of the player, written by the app into the shared
 /// App Group container.
 public struct NowPlayingSnapshot: Codable, Equatable, Sendable {
-    public static let appGroup = "group.com.monochrome"
+    /// The App Group of this build (Config/Signing.xcconfig), given to the
+    /// app and its extensions in their Info.plist.
+    public static let appGroup = Bundle.main.object(forInfoDictionaryKey: "EchoAppGroup") as? String ?? "group.com.monochrome"
     public static let widgetKind = "NowPlaying"
 
     public var title: String

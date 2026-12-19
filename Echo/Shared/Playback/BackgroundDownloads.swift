@@ -10,10 +10,11 @@ import UIKit
 /// - a processing task, when the device is idle, to resume a queue left unfinished.
 @MainActor
 enum BackgroundDownloads {
-    static let processingIdentifier = "com.monochrome.ios.downloads"
+    /// Under the bundle id, as `BGTaskSchedulerPermittedIdentifiers` lists them.
+    static let processingIdentifier = "\(Bundle.main.bundleIdentifier ?? "com.monochrome.ios").downloads"
     /// Continued-processing identifiers: this prefix and a unique suffix
     /// (`BGTaskSchedulerPermittedIdentifiers` holds it with a wildcard).
-    static let continuedPrefix = "com.monochrome.ios.downloads.continued"
+    static let continuedPrefix = "\(processingIdentifier).continued"
 
     private static var finishingTask: UIBackgroundTaskIdentifier = .invalid
     private static var continuedRunning = false

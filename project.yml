@@ -12,10 +12,15 @@ options:
   createIntermediateGroups: true
   groupSortPosition: top
 
+# Team, bundle id prefix and App Group: Config/Signing.xcconfig, overridden by
+# each developer's Config/Signing.local.xcconfig (see the README).
+configFiles:
+  Debug: Config/Signing.xcconfig
+  Release: Config/Signing.xcconfig
+
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    DEVELOPMENT_TEAM: 8KY6QVHW55
     CODE_SIGN_STYLE: Automatic
     MARKETING_VERSION: "0.1.0"
     CURRENT_PROJECT_VERSION: "1"
@@ -38,7 +43,7 @@ targets:
     sources: [EchoKit]
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.monochrome.kit.${platform}
+        PRODUCT_BUNDLE_IDENTIFIER: $(ECHO_BUNDLE_PREFIX).kit.${platform}
         GENERATE_INFOPLIST_FILE: YES
         PRODUCT_NAME: EchoKit
 
@@ -67,15 +72,16 @@ targets:
               - UISceneConfigurationName: CarPlay
                 UISceneDelegateClassName: $(PRODUCT_MODULE_NAME).CarPlaySceneDelegate
         UIBackgroundModes: [audio, processing]
-        BGTaskSchedulerPermittedIdentifiers: [com.monochrome.ios.downloads, "com.monochrome.ios.downloads.continued.*"]
+        BGTaskSchedulerPermittedIdentifiers: [$(PRODUCT_BUNDLE_IDENTIFIER).downloads, "$(PRODUCT_BUNDLE_IDENTIFIER).downloads.continued.*"]
+        EchoAppGroup: $(ECHO_APP_GROUP)
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true
         NSLocalNetworkUsageDescription: Echo lit la musique depuis un serveur local sur cet appareil et peut interroger votre serveur Jackett ou Prowlarr.
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.monochrome.ios
-        CODE_SIGN_ENTITLEMENTS: Echo/iOS/EchoiOS.entitlements
+        PRODUCT_BUNDLE_IDENTIFIER: $(ECHO_BUNDLE_PREFIX).ios
+        CODE_SIGN_ENTITLEMENTS: $(ECHO_IOS_ENTITLEMENTS)
         TARGETED_DEVICE_FAMILY: "1,2"
         SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD: NO
 
@@ -96,9 +102,10 @@ targets:
         CFBundleDisplayName: Echo
         NSExtension:
           NSExtensionPointIdentifier: com.apple.widgetkit-extension
+        EchoAppGroup: $(ECHO_APP_GROUP)
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.monochrome.ios.widgets
+        PRODUCT_BUNDLE_IDENTIFIER: $(ECHO_BUNDLE_PREFIX).ios.widgets
         CODE_SIGN_ENTITLEMENTS: Echo/Widgets/EchoWidgets.entitlements
         SWIFT_ACTIVE_COMPILATION_CONDITIONS: $(inherited) WIDGET_EXTENSION
         TARGETED_DEVICE_FAMILY: "1,2"
@@ -125,7 +132,7 @@ targets:
           NSAllowsLocalNetworking: true
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.monochrome.mac
+        PRODUCT_BUNDLE_IDENTIFIER: $(ECHO_BUNDLE_PREFIX).mac
         PRODUCT_NAME: Echo
 
   EchotvOS:
@@ -147,11 +154,12 @@ targets:
             CFBundleURLSchemes: [echo, monochrome]
         UILaunchScreen: {}
         UIBackgroundModes: [audio]
+        EchoAppGroup: $(ECHO_APP_GROUP)
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.monochrome.tvos
+        PRODUCT_BUNDLE_IDENTIFIER: $(ECHO_BUNDLE_PREFIX).tvos
         ASSETCATALOG_COMPILER_APPICON_NAME: "App Icon & Top Shelf Image"
         CODE_SIGN_ENTITLEMENTS: Echo/tvOS/EchotvOS.entitlements
 
@@ -170,9 +178,10 @@ targets:
         NSExtension:
           NSExtensionPointIdentifier: com.apple.tv-top-shelf
           NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).ContentProvider
+        EchoAppGroup: $(ECHO_APP_GROUP)
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.monochrome.tvos.topshelf
+        PRODUCT_BUNDLE_IDENTIFIER: $(ECHO_BUNDLE_PREFIX).tvos.topshelf
         CODE_SIGN_ENTITLEMENTS: Echo/TopShelf/EchoTopShelf.entitlements
 
   # Offline unit tests of EchoKit, on recorded fixtures (macOS).
@@ -189,7 +198,7 @@ targets:
       - target: EchoKit_macOS
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.monochrome.tests
+        PRODUCT_BUNDLE_IDENTIFIER: $(ECHO_BUNDLE_PREFIX).tests
         GENERATE_INFOPLIST_FILE: YES
 
 schemes:

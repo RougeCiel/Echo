@@ -18,6 +18,24 @@ open Echo.xcodeproj  # schemes EchoiOS / EchoMac / EchotvOS
 
 Never edit `Echo.xcodeproj` (it is generated): edit `project.yml`.
 
+### Signing on a device (once per developer)
+
+Bundle ids and App Groups are unique at Apple, so each developer signs with
+their own. Don't choose the team in Xcode (`xcodegen generate` would undo it):
+
+```bash
+cp Config/Signing.local.example.xcconfig Config/Signing.local.xcconfig
+```
+
+In `Config/Signing.local.xcconfig` (ignored by git), set:
+
+- `DEVELOPMENT_TEAM`: your Team ID, from Xcode › Settings › Accounts;
+- `ECHO_BUNDLE_PREFIX`: a prefix of your own, such as `com.yourname.echo`.
+
+Then run `xcodegen generate`. The App Group follows the prefix. CarPlay needs
+an entitlement Apple grants on request, so it is off by default. If your team
+has it, set `ECHO_IOS_ENTITLEMENTS = Echo/iOS/EchoiOS-CarPlay.entitlements`.
+
 ## Tests
 
 ```bash
