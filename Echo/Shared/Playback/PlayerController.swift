@@ -1861,13 +1861,17 @@ final class PlayerController {
                         // Their middles (not their outros), to check each tempo holds through the track.
                         let outMiddle = AudioAnalyzer.analyze(file: outgoing, from: out.duration / 2 - 15, seconds: 30)?.analysis
                         let incMiddle = AudioAnalyzer.analyze(file: url, from: inc.duration / 2 - 15, seconds: 30)?.analysis
+                        // Why it is (or is not) beatmatched.
+                        log.info("AutoMix analysis: \(AutoMixPlanner.explain(outgoing: out.analysis, incoming: inc.analysis, outgoingMiddle: outMiddle, incomingMiddle: incMiddle), privacy: .public)")
                         return AutoMixPlanner.plan(outgoing: out.analysis, outgoingDuration: out.duration, incoming: inc.analysis,
                                                    outgoingMiddle: outMiddle, incomingMiddle: incMiddle)
                     }.value
                     guard let self, !Task.isCancelled, self.autoMix?.key == key else { return }
                     self.autoMix = (key, plan)
                     self.autoMixTask = nil
-                    if let plan { log.info("AutoMix \(String(describing: plan.style), privacy: .public): exit \(plan.exit, privacy: .public) s, entry \(plan.entry, privacy: .public) s, rate \(plan.rate, privacy: .public)") }
+                    if let plan {
+                        log.info("AutoMix \(String(describing: plan.style), privacy: .public): exit \(plan.exit, privacy: .public) s, entry \(plan.entry, privacy: .public) s, length \(plan.length, privacy: .public) s, rate \(plan.rate, privacy: .public), swap \(plan.bassSwap, privacy: .public)")
+                    }
                 }
                 return true
             }
@@ -1956,6 +1960,7 @@ final class PlayerController {
                 let mix = plan.mix(at: t / plan.length)
                 self.fadingOut?.volume = mix.outgoing
                 self.fadingBass?.gainDB = mix.outgoingBassDB
+                self.fadingBass?.highPassHz = mix.outgoingHighPassHz
                 self.player.volume = mix.incoming
                 self.bass.gainDB = mix.incomingBassDB
                 let rate = Float(plan.incomingRate(after: t))
@@ -2014,6 +2019,7 @@ final class PlayerController {
         }
         fadingBass = nil
         bass.gainDB = 0
+        bass.highPassHz = 0
         player.volume = 1
         if player.rate != 0, player.rate != 1 { player.rate = 1 }
         player.automaticallyWaitsToMinimizeStalling = true

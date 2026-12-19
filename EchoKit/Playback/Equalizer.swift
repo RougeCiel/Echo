@@ -117,6 +117,17 @@ public struct Biquad: Equatable, Sendable {
                       a1: Float(-2 * cosw / a0), a2: Float((1 - alpha / a) / a0))
     }
 
+    /// RBJ Audio EQ Cookbook high-pass (AutoMix sweeps one over the outgoing track).
+    public static func highPass(frequency: Double, q: Double = 0.707, sampleRate: Double) -> Biquad {
+        guard sampleRate > 0, frequency > 0, frequency < sampleRate / 2, q > 0 else { return .identity }
+        let w0 = 2 * Double.pi * frequency / sampleRate
+        let alpha = sin(w0) / (2 * q)
+        let cosw = cos(w0)
+        let a0 = 1 + alpha
+        return Biquad(b0: Float((1 + cosw) / 2 / a0), b1: Float(-(1 + cosw) / a0), b2: Float((1 + cosw) / 2 / a0),
+                      a1: Float(-2 * cosw / a0), a2: Float((1 - alpha) / a0))
+    }
+
     /// Gain in dB at `frequency` (for tests and a response curve).
     public func response(at frequency: Double, sampleRate: Double) -> Double {
         let w = 2 * Double.pi * frequency / sampleRate

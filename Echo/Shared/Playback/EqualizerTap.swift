@@ -94,13 +94,17 @@ final class ItemTags: @unchecked Sendable {
     }
 }
 
-/// AutoMix's bass cut for one item, in dB (0: none), set from the main
-/// thread and read by its tap.
+/// AutoMix's filters on one item, set from the main thread and read by its
+/// tap: a bass cut in dB (0: none) and a high-pass cutoff in Hz (0: none).
 final class BassControl: @unchecked Sendable {
-    private let state = OSAllocatedUnfairLock<Float>(initialState: 0)
+    private let state = OSAllocatedUnfairLock<(gainDB: Float, highPassHz: Float)>(initialState: (0, 0))
     var gainDB: Float {
-        get { state.withLock { $0 } }
-        set { state.withLock { $0 = newValue } }
+        get { state.withLock { $0.gainDB } }
+        set { state.withLock { $0.gainDB = newValue } }
+    }
+    var highPassHz: Float {
+        get { state.withLock { $0.highPassHz } }
+        set { state.withLock { $0.highPassHz = newValue } }
     }
 }
 
@@ -165,6 +169,9 @@ private final class TapContext {
     /// AutoMix's low shelf, and the gain it is set to.
     var bassChain: EqualizerChain?
     var bassDB: Float = 0
+    /// AutoMix's high-pass, and the cutoff it is set to (0: off).
+    var highPassChain: EqualizerChain?
+    var highPassHz: Float = 0
 
     init(box: EqualizerBox, tags: ItemTags, bass: BassControl?) {
         self.box = box
@@ -203,6 +210,8 @@ private let tapPrepare: MTAudioProcessingTapPrepareCallback = { tap, _, format i
     ctx.effectsChain = EffectsChain(sampleRate: f.mSampleRate)
     ctx.bassChain = ctx.bass == nil ? nil : EqualizerChain(sampleRate: f.mSampleRate, channels: Int(f.mChannelsPerFrame))
     ctx.bassDB = 0
+    ctx.highPassChain = ctx.bass == nil ? nil : EqualizerChain(sampleRate: f.mSampleRate, channels: Int(f.mChannelsPerFrame))
+    ctx.highPassHz = 0
     ctx.version = -1
     log.info("Tap ready: \(f.mSampleRate, privacy: .public) Hz, \(f.mChannelsPerFrame, privacy: .public) channels")
 }
@@ -212,6 +221,7 @@ private let tapUnprepare: MTAudioProcessingTapUnprepareCallback = { tap in
     context(tap).correction = nil
     context(tap).effectsChain = nil
     context(tap).bassChain = nil
+    context(tap).highPassChain = nil
 }
 
 private let tapProcess: MTAudioProcessingTapProcessCallback = { tap, frames, _, buffers, framesOut, flagsOut in
@@ -242,6 +252,14 @@ private let tapProcess: MTAudioProcessingTapProcessCallback = { tap, frames, _, 
         bassChain.configure(filters: [.shelf(low: true, frequency: 180, q: 0.7, gainDB: Double(ctx.bassDB), sampleRate: bassChain.sampleRate)],
                             preampDB: 0, enabled: ctx.bassDB < -0.25)
     }
+    if let highPassChain = ctx.highPassChain, let wanted = ctx.bass?.highPassHz, abs(wanted - ctx.highPassHz) > 1 {
+        // Set by the main thread in small steps: the sweep stays smooth. Off
+        // keeps a filter configured, so its state is not reallocated.
+        ctx.highPassHz = wanted
+        let on = wanted > 20
+        highPassChain.configure(filters: [.highPass(frequency: Double(on ? wanted : 20), sampleRate: highPassChain.sampleRate)],
+                                preampDB: 0, enabled: on)
+    }
     let list = UnsafeMutableAudioBufferListPointer(buffers)
     let frames = Int(framesOut.pointee)
     // Per channel, without building an array (no allocation on the render thread).
@@ -255,6 +273,7 @@ private let tapProcess: MTAudioProcessingTapProcessCallback = { tap, frames, _, 
                 while i < frames { samples[i] *= gain; i += 1 }
             }
             ctx.bassChain?.process(channel: c, samples, frames: frames)
+            ctx.highPassChain?.process(channel: c, samples, frames: frames)
             correction.process(channel: c, samples, frames: frames)
             chain.process(channel: c, samples, frames: frames)
         }
