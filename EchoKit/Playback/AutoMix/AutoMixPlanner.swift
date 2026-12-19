@@ -70,13 +70,22 @@ public enum AutoMixPlanner {
     public static let fadeLength: Double = 6
     /// Below the track's loudest moment by this much is silence.
     static let silenceDB: Float = 40
+    /// How clearly a pulse must stand out to be beatmatched on.
+    static let minConfidence = 0.3
+    /// How far a track's two ends may differ in tempo and still count as one.
+    static let steadyTolerance = 0.02
 
     /// `outgoing`: the end of the playing track (`outgoingDuration` long);
-    /// `incoming`: the start of the next one.
-    public static func plan(outgoing: AudioAnalysis, outgoingDuration: Double, incoming: AudioAnalysis) -> AutoMixPlan {
+    /// `incoming`: the start of the next one. `outgoingMiddle` and
+    /// `incomingMiddle`, some of each track's middle, check that its tempo
+    /// holds (an outro or an intro may have none).
+    public static func plan(outgoing: AudioAnalysis, outgoingDuration: Double, incoming: AudioAnalysis,
+                            outgoingMiddle: AudioAnalysis? = nil, incomingMiddle: AudioAnalysis? = nil) -> AutoMixPlan {
         let musicEnd = min(outgoingDuration, lastSound(outgoing) ?? outgoingDuration)
         let musicStart = firstSound(incoming) ?? incoming.start
-        if let matched = beatmatched(outgoing, musicEnd: musicEnd, incoming, musicStart: musicStart) { return matched }
+        let steady = (outgoingMiddle.map { steadyTempo(outgoing, $0) } ?? true)
+            && (incomingMiddle.map { steadyTempo(incoming, $0) } ?? true)
+        if steady, let matched = beatmatched(outgoing, musicEnd: musicEnd, incoming, musicStart: musicStart) { return matched }
         let length = min(fadeLength, max(1, (musicEnd - outgoing.start) / 2))
         return AutoMixPlan(style: .fade, exit: max(outgoing.start, musicEnd - length), entry: musicStart,
                            length: length, rate: 1, recovery: 0, bassSwap: 0.5)
@@ -84,15 +93,24 @@ public enum AutoMixPlanner {
 
     /// The rate that brings `incoming` to `outgoing`'s tempo, folding
     /// double/half time; nil beyond `maxStretch`.
-    public static func stretch(from incoming: Double, to outgoing: Double) -> Double? {
+    public static func stretch(from incoming: Double, to outgoing: Double, within limit: Double = maxStretch) -> Double? {
         let candidates = [outgoing / incoming, outgoing / (incoming * 2), (outgoing * 2) / incoming]
-        guard let best = candidates.min(by: { abs($0 - 1) < abs($1 - 1) }), abs(best - 1) <= maxStretch else { return nil }
+        guard let best = candidates.min(by: { abs($0 - 1) < abs($1 - 1) }), abs(best - 1) <= limit else { return nil }
         return best
+    }
+
+    /// Whether the tempo heard at one end of a track is heard in its middle
+    /// too (folding double/half time). In a song without a strong beat, a
+    /// part often comes out at 2/3 or 4/3 of the real tempo: matched on
+    /// that, the beats would clash, so the track gets the fade.
+    public static func steadyTempo(_ a: AudioAnalysis, _ b: AudioAnalysis) -> Bool {
+        guard let x = a.bpm, let y = b.bpm else { return false }
+        return stretch(from: y, to: x, within: steadyTolerance) != nil
     }
 
     static func beatmatched(_ out: AudioAnalysis, musicEnd: Double, _ inc: AudioAnalysis, musicStart: Double) -> AutoMixPlan? {
         guard let outPeriod = out.beatPeriod, let inBPM = inc.bpm, let outBPM = out.bpm,
-              out.confidence >= 0.2, inc.confidence >= 0.2,
+              out.confidence >= minConfidence, inc.confidence >= minConfidence,
               let rate = stretch(from: inBPM, to: outBPM) else { return nil }
         // The incoming track's first downbeat once its music starts (a quiet
         // intro, ideally with no voice yet: the next few bars are weighed).

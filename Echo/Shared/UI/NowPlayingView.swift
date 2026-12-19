@@ -327,10 +327,14 @@ struct NowPlayingView: View {
                 GeometryReader { geo in
                     if isLandscapePhone {
                         landscape(track, size: geo.size)
-                    } else if geo.size.width > 760 {
+                    } else if geo.size.width > 760, geo.size.width > geo.size.height {
                         wide(track, size: geo.size)
                     } else {
+                        // An iPad upright too: beside the cover, the queue
+                        // would only get a sliver of the width.
                         narrow(track)
+                            .frame(maxWidth: Self.columnMaxWidth)
+                            .frame(maxWidth: .infinity)
                     }
                 }
             } else {
@@ -347,8 +351,12 @@ struct NowPlayingView: View {
 
     // MARK: Layouts
 
-    /// iPhone: one column that fits the screen, the cover shrinking to leave
-    /// room for the controls.
+    /// The column's width at most: an iPad upright, a tall window.
+    private static let columnMaxWidth: CGFloat = 620
+
+    /// iPhone, iPad upright: one column that fits the screen, the cover
+    /// shrinking to leave room for the controls; the lyrics or the queue
+    /// take the cover's place.
     private func narrow(_ track: Track) -> some View {
         VStack(spacing: 0) {
             topBar

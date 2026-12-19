@@ -1,3 +1,4 @@
+import AVFoundation
 import XCTest
 @testable import EchoKit
 
@@ -81,6 +82,26 @@ final class AutoMixTests: XCTestCase {
         XCTAssertEqual(plan.rate, 1)
     }
 
+    func testSteadyTempoFoldsDoubleTimeOnly() {
+        let a = AudioAnalyzer.analyze(loop(bpm: 128, seconds: 20))
+        XCTAssertTrue(AutoMixPlanner.steadyTempo(a, AudioAnalyzer.analyze(loop(bpm: 128, seconds: 20, offset: 0.2))))
+        XCTAssertTrue(AutoMixPlanner.steadyTempo(a, AudioAnalyzer.analyze(loop(bpm: 64, seconds: 20))))
+        // 3/4 of it: what a ballad's verse often comes out at.
+        XCTAssertFalse(AutoMixPlanner.steadyTempo(a, AudioAnalyzer.analyze(loop(bpm: 96, seconds: 20))))
+    }
+
+    func testFadeWhenATempoDoesNotHoldThroughTheTrack() {
+        let out = AudioAnalyzer.analyze(loop(bpm: 126, seconds: 60, silenceAfter: 56), start: 180)
+        let inc = AudioAnalyzer.analyze(loop(bpm: 124, seconds: 40, offset: 2))
+        let steady = AutoMixPlanner.plan(outgoing: out, outgoingDuration: 240, incoming: inc,
+                                         outgoingMiddle: AudioAnalyzer.analyze(loop(bpm: 126, seconds: 30), start: 105),
+                                         incomingMiddle: AudioAnalyzer.analyze(loop(bpm: 124, seconds: 30), start: 90))
+        guard case .beatmatched = steady.style else { return XCTFail("\(steady)") }
+        let unsteady = AutoMixPlanner.plan(outgoing: out, outgoingDuration: 240, incoming: inc,
+                                           incomingMiddle: AudioAnalyzer.analyze(loop(bpm: 93, seconds: 30), start: 90))
+        XCTAssertEqual(unsteady.style, .fade)
+    }
+
     func testMixSwapsBassesAndKeepsTheLevel() {
         let plan = AutoMixPlan(style: .beatmatched(beats: 32), exit: 0, entry: 0, length: 60, rate: 1.02, recovery: 6.5, bassSwap: 0.5)
         let start = plan.mix(at: 0), middle = plan.mix(at: 0.45), end = plan.mix(at: 1)
@@ -94,6 +115,32 @@ final class AutoMixTests: XCTestCase {
 }
 
 final class AutoMixFileTests: XCTestCase {
+    /// Read by chunks: the end of a file longer than one, its tempo and its duration.
+    func testReadsTheLastMinuteOfALongerFile() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("automix-\(UUID().uuidString).caf")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let rate = AudioAnalyzer.sampleRate, seconds = 90.0, period = 60 / 120.0
+        let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: rate, channels: 2))
+        let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(seconds * rate)))
+        buffer.frameLength = buffer.frameCapacity
+        for i in 0..<Int(buffer.frameLength) {
+            let t = Double(i) / rate
+            let x = t.truncatingRemainder(dividingBy: period)
+            let v = Float(sin(2 * .pi * 55 * x) * exp(-x * 30))
+            buffer.floatChannelData![0][i] = v
+            buffer.floatChannelData![1][i] = v
+        }
+        do {
+            let file = try AVAudioFile(forWriting: url, settings: format.settings)
+            try file.write(from: buffer)
+        }
+        let result = try XCTUnwrap(AudioAnalyzer.analyze(file: url, from: -60, seconds: 60))
+        XCTAssertEqual(result.duration, seconds, accuracy: 0.01)
+        XCTAssertEqual(result.analysis.start, 30, accuracy: 0.01)
+        XCTAssertEqual(result.analysis.end, seconds, accuracy: 0.2)
+        XCTAssertEqual(result.analysis.bpm ?? 0, 120, accuracy: 1.5)
+    }
+
     func testDecodesTheEndOfAFile() throws {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("automix-\(UUID().uuidString).flac")
         try Fixture.data("tone.flac").write(to: url)

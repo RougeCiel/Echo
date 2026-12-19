@@ -167,6 +167,9 @@ final class PlayerController {
     /// The current track's release and torrent, to prepare the next track again
     /// when repeat or shuffle changes which one it is.
     @ObservationIgnored private var currentSource: (release: Release, torrent: TorrentCandidate)?
+    /// The torrent file the current track streams from (the local server),
+    /// for AutoMix: its analysis reads that file once complete.
+    @ObservationIgnored private var streamedFile: (trackId: String, matcher: TrackFileMatcher, infoHash: String)?
     @ObservationIgnored private var originalQueue: [Track] = []
     /// The next track to load starts paused (sleep timer at the end of a track).
     @ObservationIgnored private var startPaused = false
@@ -949,6 +952,7 @@ final class PlayerController {
                     // always post (watchEnd), so the next track follows without a gap.
                     let local = range == nil ? session.localFileURL(for: matcher, infoHash: candidate.infoHash) : nil
                     startPlayback(local ?? result.url, track: track, range: range?.clip)
+                    streamedFile = (track.id, matcher, candidate.infoHash)
                     prefetchNext(after: i, release: release)
                 case .keepInBackground, .switchWhenComplete:
                     // YouTube plays: this torrent downloads on behind it, cached for next time
@@ -1653,6 +1657,8 @@ final class PlayerController {
         clipEnd = range?.end
         if let end = clipEnd { duration = end - clipStart }
         playing = (url, track)
+        // Set again by the torrent paths, after this.
+        streamedFile = nil
         // Another source plays it: YouTube's file is not needed.
         if sourceName != YouTubeSource.sourceName { cancelYouTubeFileBuild() }
         unavailable.remove(track.id)
@@ -1798,8 +1804,15 @@ final class PlayerController {
                 }
             }
         }
-        if automix, let url, !alreadyHandled, let current = playing, current.url.isFileURL, url.isFileURL,
-           watchAutoMix(from: current, to: upcoming, url: url) { return }
+        if automix, let url, !alreadyHandled, url.isFileURL, let current = playing {
+            if let file = analysableFile() {
+                if watchAutoMix(from: (file, current.track), to: upcoming, url: url) { return }
+            } else if let remaining, remaining > 15 {
+                // Streamed, its file may complete meanwhile: not queued gapless
+                // yet, which would leave AutoMix out.
+                return
+            }
+        }
         switch TransitionPolicy.plan(crossfade: crossfade, remaining: remaining, duration: duration,
                                      nextReady: url != nil, alreadyHandled: alreadyHandled) {
         case .wait:
@@ -1815,6 +1828,19 @@ final class PlayerController {
         }
     }
 
+    /// The current track's complete file, for AutoMix to analyse: the file
+    /// playing, else, streamed, its torrent's file once complete or YouTube's
+    /// file once built. nil until then: the usual transition.
+    private func analysableFile() -> URL? {
+        guard let current = playing else { return nil }
+        if current.url.isFileURL { return current.url }
+        if let streamed = streamedFile, streamed.trackId == current.track.id {
+            return session.localFileURL(for: streamed.matcher, infoHash: streamed.infoHash)
+        }
+        if let stream = youtubeHLS { return YouTubeAudioFiles.shared.cachedFile(videoId: stream.videoId) }
+        return nil
+    }
+
     /// AutoMix's part of the transition watch: analyses both files once, then
     /// starts the mix a few seconds before its exit. False: no plan, the
     /// usual crossfade or gapless follows.
@@ -1828,8 +1854,15 @@ final class PlayerController {
                 autoMixTask = Task { [weak self] in
                     let plan = await Task.detached(priority: .utility) { () -> AutoMixPlan? in
                         guard let out = AudioAnalyzer.analyze(file: outgoing, from: -60, seconds: 60),
-                              let inc = AudioAnalyzer.analyze(file: url, from: 0, seconds: 45) else { return nil }
-                        return AutoMixPlanner.plan(outgoing: out.analysis, outgoingDuration: out.duration, incoming: inc.analysis)
+                              let inc = AudioAnalyzer.analyze(file: url, from: 0, seconds: 45) else {
+                            log.error("AutoMix: a file could not be analysed")
+                            return nil
+                        }
+                        // Their middles (not their outros), to check each tempo holds through the track.
+                        let outMiddle = AudioAnalyzer.analyze(file: outgoing, from: out.duration / 2 - 15, seconds: 30)?.analysis
+                        let incMiddle = AudioAnalyzer.analyze(file: url, from: inc.duration / 2 - 15, seconds: 30)?.analysis
+                        return AutoMixPlanner.plan(outgoing: out.analysis, outgoingDuration: out.duration, incoming: inc.analysis,
+                                                   outgoingMiddle: outMiddle, incomingMiddle: incMiddle)
                     }.value
                     guard let self, !Task.isCancelled, self.autoMix?.key == key else { return }
                     self.autoMix = (key, plan)
@@ -2446,6 +2479,7 @@ final class PlayerController {
         torrentBehindProgress = nil
         let local = session.localFileURL(for: found.matcher, infoHash: found.candidate.infoHash, allowImage: found.range != nil)
         startPlayback(local ?? found.streamURL, track: queue[i], range: found.range)
+        streamedFile = (queue[i].id, found.matcher, found.candidate.infoHash)
         prefetchNext(after: i, release: found.release)
         return true
     }
