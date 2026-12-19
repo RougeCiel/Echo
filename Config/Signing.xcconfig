@@ -5,7 +5,7 @@
 // Xcode › Settings › Accounts › your team › Team ID.
 DEVELOPMENT_TEAM = 8KY6QVHW55
 // Bundle ids are unique at Apple: each team needs its own prefix.
-ECHO_BUNDLE_PREFIX = com.monochrome
+ECHO_BUNDLE_PREFIX = com.rougeciel.echo
 // App Group shared with the widget and the Top Shelf (unique at Apple too).
 ECHO_APP_GROUP = group.$(ECHO_BUNDLE_PREFIX)
 // CarPlay needs an entitlement Apple grants on request: off unless your team has it.
