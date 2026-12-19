@@ -16,6 +16,7 @@ struct EchoApp: App {
         DownloadManager.shared.resume()
         ScrobbleCenter.shared.flush()
         StatsStore.shared.seedIfNeeded()
+        SyncCenter.shared.start()
         #if os(iOS)
         WidgetBridge.refreshControls()
         #endif
@@ -35,6 +36,9 @@ struct EchoApp: App {
                         TasteStore.shared.flush()
                         StatsStore.shared.flush()
                         MixStore.shared.flush()
+                        SyncCenter.shared.wentInactive()
+                    } else {
+                        SyncCenter.shared.becameActive()
                     }
                 }
         }

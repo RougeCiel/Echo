@@ -81,6 +81,15 @@ public struct TasteSettings: Codable, Equatable, Sendable {
     public mutating func learn(release id: String, genre: String?) { releaseGenres[id] = genre ?? "" }
     public mutating func learn(artist id: String, genre: String?) { artistGenres[id] = genre ?? "" }
 
+    /// The listener's choices of another device's settings (picks, hidden
+    /// artists, the invitation answered); what this device learned stays.
+    public mutating func adoptChoices(of other: TasteSettings) {
+        genres = other.genres
+        artists = other.artists
+        hiddenArtists = other.hiddenArtists
+        setupDone = other.setupDone
+    }
+
     /// Forgets the picks, the hidden artists and the skips; what was learned
     /// about genres stays (it is the catalog's, not the listener's).
     public mutating func reset() {

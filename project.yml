@@ -77,7 +77,9 @@ targets:
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true
-        NSLocalNetworkUsageDescription: Echo lit la musique depuis un serveur local sur cet appareil et peut interroger votre serveur Jackett ou Prowlarr.
+        NSLocalNetworkUsageDescription: Echo lit la musique depuis un serveur local sur cet appareil, peut interroger votre serveur Jackett ou Prowlarr, et se synchronise avec vos autres appareils sur le même réseau.
+        NSBonjourServices: [_echosync._tcp]
+        NSAppleMusicUsageDescription: Echo lit vos playlists, albums et titres favoris de l'app Musique pour les importer, quand vous le demandez.
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: $(ECHO_BUNDLE_PREFIX).ios
@@ -130,6 +132,8 @@ targets:
         LSApplicationCategoryType: public.app-category.music
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true
+        NSLocalNetworkUsageDescription: Echo se synchronise avec vos autres appareils sur le même réseau.
+        NSBonjourServices: [_echosync._tcp]
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: $(ECHO_BUNDLE_PREFIX).mac
@@ -157,6 +161,8 @@ targets:
         EchoAppGroup: $(ECHO_APP_GROUP)
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true
+        NSLocalNetworkUsageDescription: Echo se synchronise avec vos autres appareils sur le même réseau.
+        NSBonjourServices: [_echosync._tcp]
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: $(ECHO_BUNDLE_PREFIX).tvos

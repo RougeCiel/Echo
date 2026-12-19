@@ -181,8 +181,9 @@ final class UserLibraryTests: XCTestCase {
         let date = Date(timeIntervalSince1970: 1_700_000_000)
         let a = lib.createPlaylist(named: "A", at: date)
         let f = lib.createFolder(named: "F", at: date)
-        lib.move(playlist: a.id, to: f.id)
-        lib.togglePin(f.id)
+        // Whole seconds: the file keeps dates to the second's fraction JSON prints.
+        lib.move(playlist: a.id, to: f.id, at: date)
+        lib.togglePin(f.id, at: date)
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".json")
         defer { try? FileManager.default.removeItem(at: url) }
         try lib.save(to: url)

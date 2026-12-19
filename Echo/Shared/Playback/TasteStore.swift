@@ -60,12 +60,33 @@ final class TasteStore {
 
     // MARK: Changes
 
-    func toggle(genre id: String) { update { $0.toggle(genre: id) } }
-    func toggle(artist: ArtistRef, genre: String? = nil) { update { $0.toggle(artist: artist, genre: genre) } }
-    func hide(_ artist: ArtistRef) { update { $0.hide(artist) } }
-    func unhide(_ id: String) { update { $0.unhide(id) } }
-    func finishSetup() { update { $0.setupDone = true } }
-    func reset() { update { $0.reset() } }
+    func toggle(genre id: String) { choose { $0.toggle(genre: id) } }
+    func toggle(artist: ArtistRef, genre: String? = nil) { choose { $0.toggle(artist: artist, genre: genre) } }
+    func hide(_ artist: ArtistRef) { choose { $0.hide(artist) } }
+    func unhide(_ id: String) { choose { $0.unhide(id) } }
+    func finishSetup() { choose { $0.setupDone = true } }
+    func reset() { choose { $0.reset() } }
+
+    /// When the listener last changed a choice (picks, hidden artists): the
+    /// latest choices win a synchronisation. What is learned does not count.
+    private(set) var choicesChangedAt: Date? = UserDefaults.standard.object(forKey: "taste.choicesChangedAt") as? Date
+
+    /// Another device's choices, newer than these.
+    func adoptChoices(of other: TasteSettings, changedAt: Date) {
+        update { $0.adoptChoices(of: other) }
+        setChoicesChanged(changedAt)
+    }
+
+    private func choose(_ change: (inout TasteSettings) -> Void) {
+        update(change)
+        setChoicesChanged(Date())
+        SyncCenter.shared.localChanged()
+    }
+
+    private func setChoicesChanged(_ date: Date) {
+        choicesChangedAt = date
+        UserDefaults.standard.set(date, forKey: "taste.choicesChangedAt")
+    }
 
     /// A track left in its first seconds by the listener (next pressed).
     func recordSkip(_ track: Track) {

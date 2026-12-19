@@ -232,3 +232,24 @@ public struct ListeningSummary: Sendable {
         return DayPart.allCases.max { self.seconds(in: $0) < self.seconds(in: $1) }
     }
 }
+
+extension ListeningStats {
+    /// These numbers with another device's added: what both heard.
+    public func adding(_ other: ListeningStats) -> ListeningStats {
+        var out = self
+        for (key, theirs) in other.months {
+            var month = out.months[key] ?? Month()
+            month.seconds += theirs.seconds
+            month.plays.merge(theirs.plays, uniquingKeysWith: +)
+            month.trackSeconds.merge(theirs.trackSeconds, uniquingKeysWith: +)
+            for h in month.hours.indices where theirs.hours.indices.contains(h) { month.hours[h] += theirs.hours[h] }
+            month.days.formUnion(theirs.days)
+            out.months[key] = month
+        }
+        for (id, track) in other.tracks where out.tracks[id] == nil || (out.tracks[id]?.artworkURL == nil && track.artworkURL != nil) {
+            out.tracks[id] = track
+        }
+        if let since = other.since { out.since = min(out.since ?? since, since) }
+        return out
+    }
+}

@@ -145,6 +145,9 @@ public struct PlaylistFolder: Codable, Hashable, Sendable, Identifiable {
     public var name: String
     public var playlistIds: [UUID]
     public var createdAt: Date
+    /// Its last rename or change of playlists; nil in older files (its
+    /// creation then). The latest copy wins a synchronisation.
+    public var updatedAt: Date?
 
     public init(id: UUID = UUID(), name: String, playlistIds: [UUID] = [], createdAt: Date = Date()) {
         self.id = id
@@ -152,6 +155,8 @@ public struct PlaylistFolder: Codable, Hashable, Sendable, Identifiable {
         self.playlistIds = playlistIds
         self.createdAt = createdAt
     }
+
+    public var modifiedAt: Date { updatedAt ?? createdAt }
 }
 
 /// The listener's own library: liked tracks, saved releases, followed artists,
@@ -170,6 +175,14 @@ public struct UserLibrary: Codable, Equatable, Sendable {
     public private(set) var folders: [PlaylistFolder] = []
     /// Pinned playlists and folders, shown first; latest pin first.
     public private(set) var pinned: [UUID] = []
+    /// When `pinned` last changed (nil: never, or an older file).
+    public private(set) var pinsUpdatedAt: Date?
+    /// What was removed, and when, so a synchronisation does not bring it
+    /// back from another device: "track:<id>", "release:<id>",
+    /// "artist:<id>", "playlist:<uuid>", "folder:<uuid>".
+    public private(set) var removed: [String: Date] = [:]
+    /// The history was cleared then: older plays from other devices stay out.
+    public private(set) var historyClearedAt: Date?
 
     public init() {}
 
@@ -182,6 +195,7 @@ public struct UserLibrary: Codable, Equatable, Sendable {
     public mutating func toggleLike(_ track: Track, at date: Date = Date()) -> Bool {
         if let i = likedTracks.firstIndex(where: { $0.item.id == track.id }) {
             likedTracks.remove(at: i)
+            removed["track:\(track.id)"] = date
             return false
         }
         likedTracks.insert(Saved(track, addedAt: date), at: 0)
@@ -197,6 +211,7 @@ public struct UserLibrary: Codable, Equatable, Sendable {
     public mutating func toggleSave(_ release: Release, at date: Date = Date()) -> Bool {
         if let i = savedReleases.firstIndex(where: { $0.item.id == release.id }) {
             savedReleases.remove(at: i)
+            removed["release:\(release.id)"] = date
             return false
         }
         var stored = release
@@ -213,6 +228,7 @@ public struct UserLibrary: Codable, Equatable, Sendable {
     public mutating func toggleFollow(_ artist: FollowedArtist, at date: Date = Date()) -> Bool {
         if let i = followedArtists.firstIndex(where: { $0.item.id == artist.id }) {
             followedArtists.remove(at: i)
+            removed["artist:\(artist.id)"] = date
             return false
         }
         followedArtists.insert(Saved(artist, addedAt: date), at: 0)
@@ -232,7 +248,10 @@ public struct UserLibrary: Codable, Equatable, Sendable {
         if history.count > Self.historyLimit { history.removeLast(history.count - Self.historyLimit) }
     }
 
-    public mutating func clearHistory() { history.removeAll() }
+    public mutating func clearHistory(at date: Date = Date()) {
+        history.removeAll()
+        historyClearedAt = date
+    }
 
     /// Gives a cover to the saved copies of a track kept without one (liked,
     /// history, playlists); true when one changed.
@@ -328,10 +347,17 @@ public struct UserLibrary: Codable, Equatable, Sendable {
         edit(id, at: date) { $0.name = trimmed }
     }
 
-    public mutating func deletePlaylist(_ id: UUID) {
+    public mutating func deletePlaylist(_ id: UUID, at date: Date = Date()) {
         playlists.removeAll { $0.id == id }
-        for i in folders.indices { folders[i].playlistIds.removeAll { $0 == id } }
-        pinned.removeAll { $0 == id }
+        removed["playlist:\(id)"] = date
+        for i in folders.indices where folders[i].playlistIds.contains(id) {
+            folders[i].playlistIds.removeAll { $0 == id }
+            folders[i].updatedAt = date
+        }
+        if pinned.contains(id) {
+            pinned.removeAll { $0 == id }
+            pinsUpdatedAt = date
+        }
     }
 
     /// Appends, and moves the playlist to the top.
@@ -435,7 +461,8 @@ public struct UserLibrary: Codable, Equatable, Sendable {
     @discardableResult
     public mutating func createFolder(named name: String, at date: Date = Date()) -> PlaylistFolder {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        let folder = PlaylistFolder(name: trimmed.isEmpty ? defaultFolderName : trimmed, createdAt: date)
+        var folder = PlaylistFolder(name: trimmed.isEmpty ? defaultFolderName : trimmed, createdAt: date)
+        folder.updatedAt = date
         folders.insert(folder, at: 0)
         return folder
     }
@@ -446,24 +473,33 @@ public struct UserLibrary: Codable, Equatable, Sendable {
         return (1...(folders.count + 1)).lazy.map { "Dossier \($0)" }.first { !names.contains($0) } ?? "Dossier"
     }
 
-    public mutating func renameFolder(_ id: UUID, to name: String) {
+    public mutating func renameFolder(_ id: UUID, to name: String, at date: Date = Date()) {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, let i = folders.firstIndex(where: { $0.id == id }) else { return }
         folders[i].name = trimmed
+        folders[i].updatedAt = date
     }
 
     /// Removes the folder; its playlists stay, out of any folder.
-    public mutating func deleteFolder(_ id: UUID) {
+    public mutating func deleteFolder(_ id: UUID, at date: Date = Date()) {
         folders.removeAll { $0.id == id }
-        pinned.removeAll { $0 == id }
+        removed["folder:\(id)"] = date
+        if pinned.contains(id) {
+            pinned.removeAll { $0 == id }
+            pinsUpdatedAt = date
+        }
     }
 
     /// Files the playlist in `folderId`, or in no folder when nil.
-    public mutating func move(playlist id: UUID, to folderId: UUID?) {
+    public mutating func move(playlist id: UUID, to folderId: UUID?, at date: Date = Date()) {
         guard playlist(id: id) != nil else { return }
-        for i in folders.indices { folders[i].playlistIds.removeAll { $0 == id } }
+        for i in folders.indices where folders[i].playlistIds.contains(id) {
+            folders[i].playlistIds.removeAll { $0 == id }
+            folders[i].updatedAt = date
+        }
         if let folderId, let i = folders.firstIndex(where: { $0.id == folderId }) {
             folders[i].playlistIds.append(id)
+            folders[i].updatedAt = date
         }
     }
 
@@ -473,13 +509,15 @@ public struct UserLibrary: Codable, Equatable, Sendable {
 
     /// Pins or unpins a playlist or a folder; returns whether it is now pinned.
     @discardableResult
-    public mutating func togglePin(_ id: UUID) -> Bool {
+    public mutating func togglePin(_ id: UUID, at date: Date = Date()) -> Bool {
         if let i = pinned.firstIndex(of: id) {
             pinned.remove(at: i)
+            pinsUpdatedAt = date
             return false
         }
         guard playlist(id: id) != nil || folder(id: id) != nil else { return false }
         pinned.insert(id, at: 0)
+        pinsUpdatedAt = date
         return true
     }
 
@@ -550,6 +588,9 @@ public struct UserLibrary: Codable, Equatable, Sendable {
         playlists = try c.decodeIfPresent([Playlist].self, forKey: .playlists) ?? []
         folders = try c.decodeIfPresent([PlaylistFolder].self, forKey: .folders) ?? []
         pinned = try c.decodeIfPresent([UUID].self, forKey: .pinned) ?? []
+        pinsUpdatedAt = try c.decodeIfPresent(Date.self, forKey: .pinsUpdatedAt)
+        removed = try c.decodeIfPresent([String: Date].self, forKey: .removed) ?? [:]
+        historyClearedAt = try c.decodeIfPresent(Date.self, forKey: .historyClearedAt)
     }
 
     private static var encoder: JSONEncoder {
@@ -562,5 +603,96 @@ public struct UserLibrary: Codable, Equatable, Sendable {
         let d = JSONDecoder()
         d.dateDecodingStrategy = .secondsSince1970
         return d
+    }
+}
+
+// MARK: - Synchronisation
+
+extension UserLibrary {
+    /// Removals older than this are forgotten: a device away longer may bring
+    /// back what was removed meanwhile.
+    public static let removalMemory: TimeInterval = 365 * 86_400
+
+    /// One library from the copies of several devices: everything any of
+    /// them holds, minus what was removed after it was added; the latest
+    /// copy of a playlist or a folder; the latest pins; every play, past the
+    /// latest clearing. The first library is this device's.
+    public static func synced(_ libraries: [UserLibrary], now: Date = Date()) -> UserLibrary {
+        guard libraries.count > 1 else { return libraries.first ?? UserLibrary() }
+        var out = UserLibrary()
+        for library in libraries {
+            out.removed.merge(library.removed) { max($0, $1) }
+            if let cleared = library.historyClearedAt, cleared > (out.historyClearedAt ?? .distantPast) {
+                out.historyClearedAt = cleared
+            }
+        }
+        out.removed = out.removed.filter { now.timeIntervalSince($0.value) < removalMemory }
+        let removed = out.removed
+
+        func saved<T>(_ lists: [[Saved<T>]], prefix: String, id: (T) -> String) -> [Saved<T>] {
+            var latest: [String: Saved<T>] = [:]
+            for list in lists {
+                for entry in list {
+                    let key = id(entry.item)
+                    if let kept = latest[key], kept.addedAt >= entry.addedAt { continue }
+                    latest[key] = entry
+                }
+            }
+            return latest.filter { key, entry in removed["\(prefix):\(key)"].map { $0 < entry.addedAt } ?? true }
+                .values.sorted { $0.addedAt != $1.addedAt ? $0.addedAt > $1.addedAt : id($0.item) < id($1.item) }
+        }
+        out.likedTracks = saved(libraries.map(\.likedTracks), prefix: "track", id: \.id)
+        out.savedReleases = saved(libraries.map(\.savedReleases), prefix: "release", id: \.id)
+        out.followedArtists = saved(libraries.map(\.followedArtists), prefix: "artist", id: \.id)
+
+        // Plays: all of them, newest first; the same track again within the
+        // merge window keeps its latest play only, as on one device.
+        let cleared = out.historyClearedAt ?? .distantPast
+        let plays = libraries.flatMap(\.history).filter { $0.playedAt > cleared }
+            .sorted { $0.playedAt != $1.playedAt ? $0.playedAt > $1.playedAt : $0.track.id < $1.track.id }
+        var lastKept: [String: Date] = [:]
+        for play in plays {
+            if let later = lastKept[play.track.id], later.timeIntervalSince(play.playedAt) < historyMergeWindow { continue }
+            lastKept[play.track.id] = play.playedAt
+            out.history.append(play)
+            if out.history.count == historyLimit { break }
+        }
+
+        var playlists: [UUID: Playlist] = [:]
+        for playlist in libraries.flatMap(\.playlists) {
+            if let kept = playlists[playlist.id], kept.updatedAt >= playlist.updatedAt { continue }
+            playlists[playlist.id] = playlist
+        }
+        out.playlists = playlists.values
+            .filter { p in removed["playlist:\(p.id)"].map { $0 < p.updatedAt } ?? true }
+            .sorted { $0.updatedAt != $1.updatedAt ? $0.updatedAt > $1.updatedAt : $0.id.uuidString < $1.id.uuidString }
+        let playlistIds = Set(out.playlists.map(\.id))
+
+        var folders: [UUID: PlaylistFolder] = [:]
+        for folder in libraries.flatMap(\.folders) {
+            if let kept = folders[folder.id], kept.modifiedAt >= folder.modifiedAt { continue }
+            folders[folder.id] = folder
+        }
+        // A playlist in one folder at most: the latest changed one.
+        var filed = Set<UUID>()
+        out.folders = folders.values
+            .filter { f in removed["folder:\(f.id)"].map { $0 < f.modifiedAt } ?? true }
+            .sorted { $0.modifiedAt != $1.modifiedAt ? $0.modifiedAt > $1.modifiedAt : $0.id.uuidString < $1.id.uuidString }
+            .map { folder in
+                var folder = folder
+                folder.playlistIds = folder.playlistIds.filter { playlistIds.contains($0) && filed.insert($0).inserted }
+                return folder
+            }
+            .sorted { $0.createdAt != $1.createdAt ? $0.createdAt > $1.createdAt : $0.id.uuidString < $1.id.uuidString }
+
+        // The latest pins; on a tie (older files), the first library's.
+        var pins = libraries[0]
+        for library in libraries.dropFirst() where (library.pinsUpdatedAt ?? .distantPast) > (pins.pinsUpdatedAt ?? .distantPast) {
+            pins = library
+        }
+        out.pinsUpdatedAt = pins.pinsUpdatedAt
+        let folderIds = Set(out.folders.map(\.id))
+        out.pinned = pins.pinned.filter { playlistIds.contains($0) || folderIds.contains($0) }
+        return out
     }
 }

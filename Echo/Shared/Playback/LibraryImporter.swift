@@ -110,6 +110,30 @@ final class LibraryImporter {
                        missing: result.missing)
     }
 
+    // MARK: Apple Music on this device
+
+    #if os(iOS)
+    /// The Music app's library on this iPhone or iPad: its playlists, its
+    /// albums and its favourite songs, looked up in the catalog.
+    func importAppleMusic() {
+        guard !isRunning else { return }
+        phase = .working("Accès à la bibliothèque Apple Music", done: 0, total: 0)
+        Task {
+            guard await AppleMusicLibrary.authorize() else {
+                phase = .failed("Echo n'a pas accès à votre bibliothèque Apple Music. Autorisez-le dans Réglages › Apps › Echo › Contenus multimédias et Apple Music, puis réessayez.")
+                return
+            }
+            phase = .working("Lecture de la bibliothèque Apple Music", done: 0, total: 0)
+            let export = await Task.detached(priority: .userInitiated) { AppleMusicLibrary.export() }.value
+            guard !export.isEmpty else {
+                phase = .failed("La bibliothèque Apple Music de cet appareil ne contient ni playlist ni album. Avec la synchronisation de la bibliothèque activée dans Réglages › Apps › Musique, ceux de votre compte y apparaissent.")
+                return
+            }
+            phase = .finished(await match(export))
+        }
+    }
+    #endif
+
     // MARK: Links
 
     func importLink(_ text: String) {

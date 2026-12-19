@@ -49,7 +49,15 @@ final class LibraryStore {
         pendingPlaylistTracks = tracks
     }
 
+    /// The library merged with other devices' (`SyncCenter`).
+    func replace(with synced: UserLibrary) {
+        guard synced != library else { return }
+        library = synced
+        scheduleSave()
+    }
+
     private func scheduleSave() {
+        SyncCenter.shared.localChanged()
         saveTask?.cancel()
         let snapshot = library
         let url = url

@@ -250,10 +250,11 @@ public enum ServiceExport {
         }
     }
 
-    static func isLikedList(_ name: String) -> Bool {
+    public static func isLikedList(_ name: String) -> Bool {
         let n = TextNormalizer.normalize(name.replacingOccurrences(of: "_", with: " "))
         return ["liked songs", "liked music", "liked videos", "music library songs", "titres likes", "titres aimes",
-                "coups de coeur", "favorite songs", "favorites", "favoris", "loved", "your library"].contains(n)
+                "coups de coeur", "favorite songs", "favorites", "favoris", "loved", "your library",
+                "titres favoris", "morceaux favoris", "chansons favorites"].contains(n)
     }
 
     /// Takeout names playlist files « Name-videos.csv » (or « Name videos.csv »).

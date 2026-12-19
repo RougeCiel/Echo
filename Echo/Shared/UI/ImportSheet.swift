@@ -65,6 +65,19 @@ struct ImportSheet: View {
 
     private var choices: some View {
         List {
+            #if os(iOS)
+            Section {
+                Button { importer.importAppleMusic() } label: {
+                    Label("Bibliothèque Apple Music de cet appareil", systemImage: "music.note.house")
+                        .foregroundStyle(Mono.foreground)
+                }
+                .monoRow()
+            } header: {
+                LibraryHeader("En un geste")
+            } footer: {
+                Text("Vos playlists, vos albums et vos titres favoris, tels que l'app Musique les montre sur cet appareil. Echo demande d'abord l'accès.")
+            }
+            #endif
             Section {
                 HStack(spacing: 10) {
                     Image(systemName: "link")

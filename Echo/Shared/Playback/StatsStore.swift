@@ -14,6 +14,8 @@ final class StatsStore {
     private(set) var stats: ListeningStats
 
     @ObservationIgnored private var live: ListeningStats
+    /// What the other devices heard (`SyncCenter`), added to what is shown.
+    @ObservationIgnored private var others: ListeningStats?
     @ObservationIgnored private let url: URL
     @ObservationIgnored private var current: Track?
     @ObservationIgnored private var heardCurrent: TimeInterval = 0
@@ -57,6 +59,15 @@ final class StatsStore {
         scheduleSave()
     }
 
+    /// What this device heard itself: what it hands the others.
+    var own: ListeningStats { live }
+
+    func setOthers(_ stats: ListeningStats?) {
+        guard stats != others else { return }
+        others = stats
+        self.stats = stats.map { live.adding($0) } ?? live
+    }
+
     func reset() {
         live.reset()
         current = nil
@@ -79,7 +90,7 @@ final class StatsStore {
     func flush() {
         saveTask?.cancel()
         saveTask = nil
-        stats = live
+        stats = others.map { live.adding($0) } ?? live
         let snapshot = live
         let url = url
         Task.detached(priority: .utility) { try? snapshot.save(to: url) }

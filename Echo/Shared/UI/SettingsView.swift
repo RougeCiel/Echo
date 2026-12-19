@@ -11,11 +11,38 @@ struct SettingsView: View {
     @State private var audio = EqualizerStore.shared
     @State private var address = PublicAddress.shared
     @State private var sources = SourceSettings.shared
+    @State private var sync = SyncCenter.shared
+    @State private var importing = false
     @Environment(PlayerController.self) private var player
 
     var body: some View {
         NavigationStack {
             Form {
+                Section {
+                    NavigationLink {
+                        SyncView()
+                    } label: {
+                        LabeledContent {
+                            Text(sync.summary).foregroundStyle(Mono.mutedForeground)
+                        } label: {
+                            Label("Synchronisation", systemImage: "arrow.triangle.2.circlepath")
+                        }
+                    }
+                    .monoRow()
+                    #if !os(tvOS)
+                    Button {
+                        importing = true
+                    } label: {
+                        Label("Importer depuis un autre service", systemImage: "square.and.arrow.down")
+                    }
+                    .monoRow()
+                    #endif
+                } header: {
+                    sectionTitle("Bibliothèque")
+                } footer: {
+                    Text(Self.libraryFooter)
+                        .foregroundStyle(Mono.mutedForeground)
+                }
                 Section {
                     LabeledContent("Utilisé") {
                         Text(cacheUsage)
@@ -207,6 +234,9 @@ struct SettingsView: View {
             .background(Mono.background.ignoresSafeArea())
             .navigationTitle("Réglages")
             .onAppear { cache.refresh() }
+            #if !os(tvOS)
+            .sheet(isPresented: $importing) { ImportSheet() }
+            #endif
             .confirmationDialog("Supprimer les albums et les titres YouTube gardés sur l'appareil ?", isPresented: $confirmClear) {
                 Button("Vider le cache", role: .destructive) { cache.clear() }
             } message: {
@@ -214,6 +244,12 @@ struct SettingsView: View {
             }
         }
     }
+
+    #if os(tvOS)
+    private static let libraryFooter = "Retrouvez votre bibliothèque, vos playlists et votre historique sur tous vos appareils, sans compte."
+    #else
+    private static let libraryFooter = "Retrouvez votre bibliothèque, vos playlists et votre historique sur tous vos appareils, sans compte. L'import reprend vos playlists, albums et titres aimés de Spotify, Apple Music, YouTube Music ou Deezer."
+    #endif
 
     /// "1,2 Go · 5 torrents · 3 titres YouTube": what the cache holds.
     private var cacheUsage: String {
