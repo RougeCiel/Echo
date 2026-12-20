@@ -8,7 +8,8 @@ struct ScrubBar: View {
     let elapsed: TimeInterval
     let duration: TimeInterval
     var enabled = true
-    /// The time under the finger while dragging (for the time labels).
+    /// The time under the finger while dragging (for the time labels). On
+    /// tvOS, where the presses so far lead while their seek lands.
     @Binding var scrubbing: TimeInterval?
     #if os(tvOS)
     /// The bar gained or lost the focus (the player keeps the panel beside
@@ -71,6 +72,18 @@ struct ScrubBar: View {
         .focusable()
         .focused($focused)
         .onChange(of: focused) { _, focused in onFocusChange(focused) }
+        // Removed while focused (nothing plays any more), no change of focus
+        // is told: the player would keep its panel out of reach.
+        .onDisappear { onFocusChange(false) }
+        // The seek has had time to land: the bar follows the player again.
+        .task(id: scrubbing) {
+            guard scrubbing != nil else { return }
+            try? await Task.sleep(for: .seconds(1.5))
+            guard !Task.isCancelled else { return }
+            scrubbing = nil
+        }
+        // Another track: a target in the last one means nothing.
+        .onChange(of: duration) { scrubbing = nil }
         .onMoveCommand { direction in
             switch direction {
             case .left: step(-10)
@@ -91,6 +104,14 @@ struct ScrubBar: View {
 
     private func step(_ seconds: TimeInterval) {
         guard enabled else { return }
+        #if os(tvOS)
+        // From where the last presses lead: `elapsed` lags behind a seek (the
+        // player reports the old time until it lands), and quick presses were lost.
+        let target = min(max((scrubbing ?? elapsed) + seconds, 0), duration)
+        scrubbing = target
+        onSeek(target)
+        #else
         onSeek(min(max(elapsed + seconds, 0), duration))
+        #endif
     }
 }

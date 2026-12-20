@@ -884,14 +884,25 @@ struct NowPlayingView: View {
         }
         .frame(maxWidth: 346 * Metrics.scale)
         .frame(maxWidth: .infinity)
+        #if os(tvOS)
+        // A row of its own for vertical moves (see `bottomBar`).
+        .focusSection()
+        #endif
     }
 
     private var shuffleButton: some View {
         Button { player.toggleShuffle() } label: {
             Image(systemName: "shuffle").font(.system(size: 16 * Metrics.scale, weight: .semibold))
+                #if !os(tvOS)
                 .foregroundStyle(player.isShuffled ? Mono.foreground : Mono.mutedForeground.opacity(0.7))
+                #endif
         }
+        #if os(tvOS)
+        // The label's own colour would stay light on the white focus disc.
+        .buttonStyle(PlayerToggleButtonStyle(selected: player.isShuffled, diameter: 40 * Metrics.scale))
+        #else
         .buttonStyle(MonoIconButtonStyle(diameter: 40 * Metrics.scale))
+        #endif
         .accessibilityLabel("Aléatoire")
         .accessibilityValue(player.isShuffled ? "Activé" : "Désactivé")
     }
@@ -900,9 +911,15 @@ struct NowPlayingView: View {
         Button { player.cycleRepeat() } label: {
             Image(systemName: player.repeatMode == .one ? "repeat.1" : "repeat")
                 .font(.system(size: 16 * Metrics.scale, weight: .semibold))
+                #if !os(tvOS)
                 .foregroundStyle(player.repeatMode == .off ? Mono.mutedForeground.opacity(0.7) : Mono.foreground)
+                #endif
         }
+        #if os(tvOS)
+        .buttonStyle(PlayerToggleButtonStyle(selected: player.repeatMode != .off, diameter: 40 * Metrics.scale))
+        #else
         .buttonStyle(MonoIconButtonStyle(diameter: 40 * Metrics.scale))
+        #endif
         .accessibilityLabel("Répéter")
         .accessibilityValue(player.repeatMode == .off ? "Désactivé" : player.repeatMode == .all ? "Toute la file" : "Ce titre")
     }
@@ -961,6 +978,11 @@ struct NowPlayingView: View {
             }
         }
         .padding(.horizontal, 16)
+        #if os(tvOS)
+        // Its buttons sit at the ends: as a section, down from Play (in the
+        // middle, nothing right under it) lands on the nearest one.
+        .focusSection()
+        #endif
     }
 
     private func show(_ new: Panel) {

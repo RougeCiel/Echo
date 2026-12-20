@@ -78,6 +78,10 @@ final class PlayerController {
     private(set) var streamStatus = TorrentStreamSession.Status()
     /// Tracks no torrent could provide in this session.
     private(set) var unavailable: Set<String> = []
+    /// Tracks that failed to play in the queue playing now (`unavailable` is
+    /// the whole session's, and guesses ahead too): whether anything the
+    /// listener asked for still may play (`nothingAskedForPlays`).
+    @ObservationIgnored private var failedInQueue: Set<String> = []
 
     /// AutoMix: beatmatched transitions between downloaded or cached tracks
     /// (`AutoMixPlanner`); the crossfade setting covers the others.
@@ -221,6 +225,10 @@ final class PlayerController {
     /// backup waits for it until near the end.
     @ObservationIgnored private var nextTorrentSearch: (index: Int, trackId: String, token: Int)?
     @ObservationIgnored private var searchToken = 0
+    #if os(tvOS)
+    /// When the remote last toggled play / pause (`togglePlayPauseFromRemote`).
+    @ObservationIgnored private var lastRemoteToggle: TimeInterval = -1
+    #endif
     /// A move to the torrent (mode 2) is prerolling or fading: a seek ends it.
     @ObservationIgnored private var switchingSource = false
     /// The YouTube stream playing as HLS (the fallback when its file cannot be
@@ -342,6 +350,8 @@ final class PlayerController {
         extendTask = nil
         radioName = nil
         autoplayIds = []
+        // A new queue: its tracks are all tried again, even those that failed before.
+        failedInQueue = []
         if isShuffled {
             originalQueue = tracks
             var generator = SystemRandomNumberGenerator()
@@ -409,6 +419,18 @@ final class PlayerController {
         sleepDeadline = nil
         sleepAtTrackEnd = true
         refreshUpcoming()
+    }
+
+    /// The remote's Play/Pause (the command center's, and on tvOS the focused view's
+    /// `onPlayPauseCommand`). On Apple TV one press of the Siri Remote may come both
+    /// ways, and the second toggle would undo the first: within 0.3 s, it is the same press.
+    func togglePlayPauseFromRemote() {
+        #if os(tvOS)
+        let now = ProcessInfo.processInfo.systemUptime
+        guard now - lastRemoteToggle >= 0.3 else { return }
+        lastRemoteToggle = now
+        #endif
+        togglePlayPause()
     }
 
     func togglePlayPause() {
@@ -721,7 +743,7 @@ final class PlayerController {
             session.cancel(deleteData: false)
             guard let url = await HearthisSource.shared.stream(path: path) else {
                 guard !Task.isCancelled, index == i else { return }
-                unavailable.insert(track.id)
+                markFailed(track.id)
                 phase = .failed("Ce set n'est plus disponible sur hearthis.at.")
                 if !hasNext { endLoadingTask() }
                 try? await Task.sleep(nanoseconds: 1_500_000_000)
@@ -740,7 +762,7 @@ final class PlayerController {
             phase = .buffering(0)
             guard let url = await AudiomackSource.shared.localFile(id: id) else {
                 guard !Task.isCancelled, index == i else { return }
-                unavailable.insert(track.id)
+                markFailed(track.id)
                 phase = .failed("Ce titre n'est pas lisible sur Audiomack (clé API absente ou titre retiré).")
                 if !hasNext { endLoadingTask() }
                 try? await Task.sleep(nanoseconds: 1_500_000_000)
@@ -768,7 +790,7 @@ final class PlayerController {
                     return
                 }
                 guard !Task.isCancelled, index == i else { return }
-                unavailable.insert(track.id)
+                markFailed(track.id)
                 phase = .failed("Ce titre n'est plus lisible sur SoundCloud (retiré, ou réservé aux abonnés).")
                 if !hasNext { endLoadingTask() }
                 try? await Task.sleep(nanoseconds: 1_500_000_000)
@@ -900,13 +922,13 @@ final class PlayerController {
             if await youtubeOutcome(track, at: i, remember: noTorrent) { return }
             let youtubeHasNone = youtubeMayPlay(track) ? await YouTubeSource.shared.knowsNoVideo(of: track) : false
             guard generation == g, index == i, !Task.isCancelled else { return }
-            unavailable.insert(track.id)
+            markFailed(track.id)
             if track.releaseId == nil {
                 // An imported song the catalog lacks: YouTube is its source.
                 phase = .failed(SourceSettings.shared.youtubeFallback
                                 ? "Ce titre n'a pas été trouvé sur YouTube pour le moment."
                                 : "Ce titre se lit depuis YouTube : activez YouTube dans Réglages › Sources.")
-            } else if youtubeMayPlay(track) {
+            } else if youtubeMayPlay(track), !Self.isDeviceFailure(error) {
                 // YouTube failed too: said so, the torrent's own error ("no peer") hid it.
                 phase = .failed(youtubeHasNone
                                 ? DownloadManager.DownloadFailure.nowhere(track.title).localizedDescription
@@ -941,6 +963,8 @@ final class PlayerController {
             pool = try await ranked(release)
         }
         var next = 0
+        // Where a fresh ranking starts in the pool: its best batch gets the full metadata wait.
+        var freshStart = 0
         var searched = pool.count != 1 || chosenTorrent[release.id] == nil
         while next < pool.count || !searched {
             if next >= pool.count {
@@ -948,6 +972,7 @@ final class PlayerController {
                 searched = true
                 let tried = Set(pool.map(\.infoHash))
                 pool += try await ranked(release).filter { !tried.contains($0.infoHash) }
+                freshStart = next
                 guard next < pool.count else { break }
             }
             try Task.checkCancellation()
@@ -955,7 +980,7 @@ final class PlayerController {
             // the first one ready plays.
             let batch = session.canReuse(pool[next].infoHash)
                 ? [pool[next]] : Array(pool[next..<min(next + Self.raceWidth, pool.count)])
-            let metadataTimeout: TimeInterval = next == 0 ? 25 : Self.laterRaceMetadataTimeout
+            let metadataTimeout: TimeInterval = next == freshStart ? 25 : Self.laterRaceMetadataTimeout
             next += batch.count
             // Shown while nothing plays; behind YouTube, the source line stays YouTube's.
             if race.winner == nil {
@@ -1037,9 +1062,24 @@ final class PlayerController {
         throw lastError
     }
 
-    /// Whether every track the listener queued failed (autoplay's aside; a radio goes on).
+    /// Whether every track the listener queued failed in this queue (autoplay's aside; a
+    /// radio goes on). Failures of an earlier queue do not count: played again, its
+    /// tracks are tried again.
     private var nothingAskedForPlays: Bool {
-        radioName == nil && queue.allSatisfy { autoplayIds.contains($0.id) || unavailable.contains($0.id) }
+        radioName == nil && queue.allSatisfy { autoplayIds.contains($0.id) || failedInQueue.contains($0.id) }
+    }
+
+    /// The track could not play: greyed for the session, and counted for this queue.
+    private func markFailed(_ id: String) {
+        unavailable.insert(id)
+        failedInQueue.insert(id)
+    }
+
+    /// A failure of the device, not of the sources (the torrent engine's own error: a
+    /// full disk): said as is, not hidden by « YouTube ne répond pas ».
+    private static func isDeviceFailure(_ error: Error) -> Bool {
+        if case TorrentStreamSession.StreamError.engine = error { return true }
+        return false
     }
 
     /// The release's torrents, best first (the one picked earlier first), at most 6.
@@ -1470,7 +1510,7 @@ final class PlayerController {
     /// Torrents started at once for a track (the first one ready plays).
     nonisolated static let raceWidth = 3
     /// How long the torrents raced after a first batch failed wait for their metadata
-    /// (the first batch: 25 s). Ranked lower, often dead (stale seeder counts): the full
+    /// (the first batch, and the first after the torrent on disk failed: 25 s). Ranked lower, often dead (stale seeder counts): the full
     /// wait only delayed the fallback (YouTube, the failure message) past 30 s.
     nonisolated static let laterRaceMetadataTimeout: TimeInterval = 15
 
@@ -1719,6 +1759,7 @@ final class PlayerController {
         // Another source plays it: YouTube's file is not needed.
         if sourceName != YouTubeSource.sourceName { cancelYouTubeFileBuild() }
         unavailable.remove(track.id)
+        failedInQueue.remove(track.id)
         // Resumed from another source (lighter, YouTube): the same play, already counted.
         if resumeAt?.trackId != track.id {
             LibraryStore.shared.update { $0.recordPlay(self.current ?? track) }
@@ -2272,7 +2313,7 @@ final class PlayerController {
         playing = nil
         clearTransition()
         player.removeAllItems()
-        unavailable.insert(queue[i].id)
+        markFailed(queue[i].id)
         phase = .failed(message)
         if !hasNext { endLoadingTask() }
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
@@ -2677,15 +2718,15 @@ final class PlayerController {
     private func configureRemoteCommands() {
         let center = MPRemoteCommandCenter.shared()
         center.playCommand.addTarget { [weak self] _ in
-            MainActor.assumeIsolated { if self?.phase == .paused { self?.togglePlayPause() } }
+            MainActor.assumeIsolated { if self?.phase == .paused { self?.togglePlayPauseFromRemote() } }
             return .success
         }
         center.pauseCommand.addTarget { [weak self] _ in
-            MainActor.assumeIsolated { if self?.phase == .playing { self?.togglePlayPause() } }
+            MainActor.assumeIsolated { if self?.phase == .playing { self?.togglePlayPauseFromRemote() } }
             return .success
         }
         center.togglePlayPauseCommand.addTarget { [weak self] _ in
-            MainActor.assumeIsolated { self?.togglePlayPause() }
+            MainActor.assumeIsolated { self?.togglePlayPauseFromRemote() }
             return .success
         }
         center.nextTrackCommand.addTarget { [weak self] _ in

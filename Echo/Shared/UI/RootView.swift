@@ -349,13 +349,18 @@ private struct TVRoot: View {
             }
         }
         .background(Mono.background.ignoresSafeArea())
+        // BACK with the focus on the tab bar (a pushed page with nothing to
+        // focus, or the listener went up to it): the page closes instead of
+        // the app. Nothing pushed: nil, the system's own BACK (Home screen).
+        .onExitCommand(perform: popAction)
         // The remote's Play/Pause, wherever the focus is.
         .onPlayPauseCommand {
-            if player.current != nil { player.togglePlayPause() }
+            if player.current != nil { player.togglePlayPauseFromRemote() }
         }
-        // A track that cannot play says why on every tab, not only on À l'écoute.
+        // A track that cannot play says why on the other tabs; À l'écoute
+        // shows it already, under the progress bar.
         .onChange(of: player.phase) { _, phase in
-            if case .failed(let message) = phase {
+            if case .failed(let message) = phase, section != .nowPlaying {
                 ToastCenter.shared.show(message, symbol: "exclamationmark.triangle")
             }
         }
@@ -363,6 +368,16 @@ private struct TVRoot: View {
             guard let link = DeepLink(url: url) else { return }
             section = .search
             Task { await search.open(link, player: player) }
+        }
+    }
+
+    /// Closes the page on top of the current tab's stack; nil when nothing
+    /// is pushed. Bibliothèque and Réglages keep their stacks to themselves.
+    private var popAction: (() -> Void)? {
+        switch section {
+        case .home where !homePath.isEmpty: return { homePath.removeLast() }
+        case .search where !search.path.isEmpty: return { search.path.removeLast() }
+        default: return nil
         }
     }
 
