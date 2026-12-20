@@ -18,6 +18,14 @@ struct LibraryFilterBar: View {
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8 * Metrics.scale) {
+                #if os(tvOS)
+                // A chip for everything, chosen while nothing else is: one
+                // chip always shows what the page holds, and the row never
+                // shifts under the focus as a cross comes and goes.
+                Button("Tout") { choose(nil) }
+                    .buttonStyle(MonoPillButtonStyle(selected: filter == nil))
+                    .accessibilityAddTraits(filter == nil ? .isSelected : [])
+                #else
                 if filter != nil {
                     Button { choose(nil) } label: {
                         Image(systemName: "xmark")
@@ -28,6 +36,7 @@ struct LibraryFilterBar: View {
                     .accessibilityLabel("Tout afficher")
                     .transition(.scale(scale: 0.6).combined(with: .opacity))
                 }
+                #endif
                 ForEach(LibraryFilter.allCases) { f in
                     Button { choose(filter == f ? nil : f) } label: {
                         HStack(spacing: 6 * Metrics.scale) {
@@ -698,7 +707,7 @@ struct LibrarySortMenu<Value: Hashable>: View {
         } label: {
             Image(systemName: "arrow.up.arrow.down")
                 .font(MonoFont.secondary.weight(.semibold))
-                .foregroundStyle(Mono.mutedForeground)
+                .monoMutedActionLabel()
                 #if os(iOS)
                 .frame(width: 44, height: 44)
                 .contentShape(Rectangle())
@@ -750,7 +759,7 @@ struct PlaylistsSection: View {
                     } label: {
                         Image(systemName: asList ? "square.grid.2x2" : "list.bullet")
                             .font(MonoFont.secondary.weight(.semibold))
-                            .foregroundStyle(Mono.mutedForeground)
+                            .monoMutedActionLabel()
                             #if os(iOS)
                             .frame(width: 44, height: 44)
                             .contentShape(Rectangle())

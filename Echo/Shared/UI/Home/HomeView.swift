@@ -169,6 +169,7 @@ struct HomeView: View {
         }
         .navigationDestination(for: Release.self) { ReleaseView(releaseId: $0.id, preview: $0) }
         .navigationDestination(for: ArtistLink.self) { ArtistView(artistId: $0.id) }
+        .navigationDestination(for: DiscographyLink.self) { DiscographyView(artist: $0.artist, filter: $0.filter) }
         .navigationDestination(for: Genre.self) { GenreView(genre: $0) }
         .navigationDestination(for: CatalogPlaylist.self) { CatalogPlaylistView(playlist: $0) }
         .navigationDestination(for: TasteRoute.self) { _ in TasteView(opensArtists: false) }

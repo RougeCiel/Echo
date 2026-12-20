@@ -498,7 +498,9 @@ private struct ArtistDestination: ViewModifier {
 
     func body(content: Content) -> some View {
         if enabled {
-            content.navigationDestination(for: ArtistLink.self) { ArtistView(artistId: $0.id) }
+            content
+                .navigationDestination(for: ArtistLink.self) { ArtistView(artistId: $0.id) }
+                .navigationDestination(for: DiscographyLink.self) { DiscographyView(artist: $0.artist, filter: $0.filter) }
         } else {
             content
         }

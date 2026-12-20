@@ -46,7 +46,9 @@ struct SearchView: View {
         }
         .scrollIndicators(.hidden)
         .background(Mono.background.ignoresSafeArea())
-        .navigationTitle("Rechercher")
+        // Apple TV: the tab names the page; the bar's title would float,
+        // faded, over the results.
+        .monoNavigationTitle("Rechercher")
         .searchable(text: $model.query, prompt: "Artistes, albums, titres")
         .onSubmit(of: .search) { if hasResults || isSearching { model.remember(query) } }
         // Opened or played from the results: the search led somewhere.
@@ -65,6 +67,7 @@ struct SearchView: View {
         .task(id: query) { await search() }
         .navigationDestination(for: Release.self) { ReleaseView(releaseId: $0.id, preview: $0) }
         .navigationDestination(for: ArtistLink.self) { ArtistView(artistId: $0.id) }
+        .navigationDestination(for: DiscographyLink.self) { DiscographyView(artist: $0.artist, filter: $0.filter) }
         .navigationDestination(for: Genre.self) { GenreView(genre: $0) }
         .navigationDestination(for: CatalogPlaylist.self) { CatalogPlaylistView(playlist: $0) }
         .alert("Lien introuvable", isPresented: Binding(get: { model.linkError != nil }, set: { if !$0 { model.linkError = nil } })) {
@@ -84,12 +87,7 @@ struct SearchView: View {
                 SectionHeader(title: "Recherches récentes") {
                     Button("Effacer") { withAnimation { model.clearRecent() } }
                         .font(MonoFont.secondary.weight(.semibold))
-                        .foregroundStyle(Mono.mutedForeground)
-                        #if os(tvOS)
-                        .monoSecondaryButtonStyle()
-                        #else
-                        .buttonStyle(.plain)
-                        #endif
+                        .monoInlineActionStyle()
                         .accessibilityLabel("Effacer les recherches récentes")
                 }
                 .padding(.horizontal, 12 * Metrics.scale)
@@ -98,9 +96,9 @@ struct SearchView: View {
                         Button { model.query = q } label: {
                             HStack(spacing: 12 * Metrics.scale) {
                                 Image(systemName: "clock.arrow.circlepath")
-                                    .foregroundStyle(Mono.mutedForeground)
+                                    .monoMutedLinkForeground()
                                     .accessibilityHidden(true)
-                                Text(q).foregroundStyle(Mono.foreground).lineLimit(1)
+                                Text(q).monoLinkForeground(Mono.foreground).lineLimit(1)
                                 Spacer(minLength: 0)
                             }
                             .padding(.horizontal, 12 * Metrics.scale)
@@ -169,12 +167,7 @@ struct SearchView: View {
                         if results.tracks.count > 5 {
                             Button("Tout afficher") { withAnimation { filter = .tracks } }
                                 .font(MonoFont.secondary.weight(.semibold))
-                                .foregroundStyle(Mono.mutedForeground)
-                                #if os(tvOS)
-                                .monoSecondaryButtonStyle()
-                                #else
-                                .buttonStyle(.plain)
-                                #endif
+                                .monoInlineActionStyle()
                         }
                     }
                     .padding(.horizontal, 12 * Metrics.scale)

@@ -22,10 +22,18 @@ struct DownloadsView: View {
 
     var body: some View {
             List {
+                #if os(tvOS)
+                // The page's title in the page: the bar's floats, faded, over it.
+                TVPageTitle("Téléchargements")
+                    .accessibilityAddTraits(.isHeader)
+                    .listRowBackground(Color.clear)
+                    .listRowInsets(EdgeInsets())
+                #endif
                 if !downloads.jobs.isEmpty {
                     Section {
                         ForEach(downloads.jobs) { job in
                             JobRow(job: job) { downloads.cancel(job.id) } retry: { downloads.download(job.release, only: job.only) }
+                                .pageRowInsets()
                                 .monoRow()
                         }
                     } header: { header("En cours") }
@@ -34,11 +42,22 @@ struct DownloadsView: View {
                     if downloads.library.releases.isEmpty {
                         Text(Self.emptyMessage)
                             .foregroundStyle(Mono.mutedForeground)
+                            #if os(tvOS)
+                            // Something to focus on the page: with the focus
+                            // on the tab bar, BACK left the app.
+                            .monoReadableBlock()
+                            #endif
+                            // Room for the focus ring, which would cover the header.
+                            .pageRowInsets(vertical: 28)
                             .monoRow()
                     }
                     ForEach(downloads.library.releases) { offline in
-                        Button { player.play(offline.playableTracks) } label: { OfflineRow(offline: offline) }
+                        Button { player.play(offline.playableTracks) } label: { OfflineRow(offline: offline).libraryRowLabel() }
+                            #if os(tvOS)
+                            .libraryListRow()
+                            #else
                             .buttonStyle(.plain)
+                            #endif
                             .contextMenu {
                                 Button { player.playShuffled(offline.playableTracks) } label: { Label("Aléatoire", systemImage: "shuffle") }
                                 #if !os(tvOS)
@@ -71,6 +90,7 @@ struct DownloadsView: View {
                 if !downloads.library.releases.isEmpty {
                     Section {
                         Button("Tout supprimer", role: .destructive) { confirmRemoveAll = true }
+                            .pageRowInsets()
                             .monoRow()
                     }
                 }
@@ -79,7 +99,7 @@ struct DownloadsView: View {
             .scrollContentBackground(.hidden)
             #endif
             .background(Mono.background.ignoresSafeArea())
-            .navigationTitle("Téléchargements")
+            .monoNavigationTitle("Téléchargements")
             .confirmationDialog("Supprimer tous les téléchargements ?", isPresented: $confirmRemoveAll, titleVisibility: .visible) {
                 Button("Tout supprimer", role: .destructive) { downloads.removeAll() }
             } message: {
@@ -123,6 +143,20 @@ struct DownloadsView: View {
 
     private func header(_ text: String) -> some View {
         Text(text).font(MonoFont.eyebrow).textCase(.uppercase).foregroundStyle(Mono.mutedForeground)
+            .libraryHeaderInsets()
+    }
+}
+
+private extension View {
+    /// tvOS: a row's content at the page's margins (the List keeps to the
+    /// safe area). Nothing elsewhere.
+    @ViewBuilder
+    func pageRowInsets(vertical: CGFloat = 8) -> some View {
+        #if os(tvOS)
+        listRowInsets(EdgeInsets(top: vertical, leading: Metrics.pagePadding, bottom: vertical, trailing: Metrics.pagePadding))
+        #else
+        self
+        #endif
     }
 }
 
@@ -134,14 +168,14 @@ private struct OfflineRow: View {
             ArtworkView(url: offline.release.artworkURL, cornerRadius: 4)
                 .frame(width: 48 * Metrics.scale, height: 48 * Metrics.scale)
             VStack(alignment: .leading, spacing: 2) {
-                Text(offline.release.title).foregroundStyle(Mono.foreground).lineLimit(1)
+                Text(offline.release.title).monoLinkForeground(Mono.foreground).lineLimit(1)
                 Text("\(offline.release.artistLine) · \(Format.titles(offline.tracks.count)) · \(Format.bytes(offline.bytes))")
                     .font(MonoFont.secondary)
-                    .foregroundStyle(Mono.mutedForeground)
+                    .monoMutedLinkForeground()
                     .lineLimit(1)
             }
             Spacer(minLength: 0)
-            Image(systemName: "arrow.down.circle.fill").foregroundStyle(Mono.mutedForeground)
+            Image(systemName: "arrow.down.circle.fill").monoMutedLinkForeground()
         }
         .contentShape(Rectangle())
     }

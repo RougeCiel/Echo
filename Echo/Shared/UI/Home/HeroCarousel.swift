@@ -93,11 +93,14 @@ struct HeroCarousel: View {
         }
         .onAppear { if current == nil { current = slides.first?.id } }
         // The listener's slides (their artists' new releases, the top of their
-        // genre) come in after the feed, in front: the carousel starts over on
-        // them, unless the listener has moved on from the first slide.
+        // genre) come in after the feed, in front: on Apple TV the carousel
+        // starts over on them, unless the listener has moved on from the
+        // first slide.
+        #if os(tvOS)
         .onChange(of: slides.first?.id) { old, new in
             if current == nil || current == old { current = new }
         }
+        #endif
         .task(id: "\(current ?? "")|\(interacting)") { await advanceLater() }
     }
 

@@ -60,16 +60,16 @@ struct ArtistView: View {
         // The photo runs up under the navigation bar (and, on a TV, to the
         // screen's sides: `sideInset` keeps the rest within the safe area).
         #if os(tvOS)
+        // Measured inside the safe area ignored: the photo is the screen's
+        // width, not the safe area's (a dark band and a cut Play disc on the
+        // right otherwise).
+        .onGeometryChange(for: CGSize.self) { $0.size } action: { pageSize = $0 }
         .ignoresSafeArea(edges: [.top, .horizontal])
         #else
         .ignoresSafeArea(edges: .top)
-        #endif
         .onGeometryChange(for: CGSize.self) { $0.size } action: { pageSize = $0 }
+        #endif
         .background { Mono.background.ignoresSafeArea() }
-        // The whole discography, pushed as a value: a page pushed by a
-        // destination link drops out of the stack when the album opened
-        // from it is pushed by value, and Back skipped it.
-        .navigationDestination(for: DiscographyLink.self) { DiscographyView(artist: $0.artist, filter: $0.filter) }
         .modifier(ScrollRevealedTitle(title: artist?.name ?? "", after: heroHeight - 90))
         #if !os(tvOS)
         .toolbar {
@@ -190,6 +190,11 @@ struct ArtistView: View {
             .accessibilityLabel("Lire")
         }
         .padding(.horizontal, Metrics.pagePadding + Self.sideInset)
+        #if os(tvOS)
+        // The whole width leads to Play: up from Aléatoire, Radio or Suivre
+        // reaches it (the tab bar otherwise).
+        .focusSection()
+        #endif
     }
 
     private func info(_ a: Artist) -> some View {
@@ -238,6 +243,11 @@ struct ArtistView: View {
             .monoSecondaryButtonStyle()
         }
         .fixedSize(horizontal: true, vertical: false)
+        #if os(tvOS)
+        // Down from Play, across the page, lands on the actions.
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .focusSection()
+        #endif
     }
 
     @ViewBuilder
@@ -284,12 +294,7 @@ struct ArtistView: View {
                             withAnimation(.easeInOut(duration: 0.25)) { showsAllTracks.toggle() }
                         }
                         .font(MonoFont.secondary.weight(.semibold))
-                        .foregroundStyle(Mono.mutedForeground)
-                        #if os(tvOS)
-                        .monoSecondaryButtonStyle()
-                        #else
-                        .buttonStyle(.plain)
-                        #endif
+                        .monoInlineActionStyle()
                     }
                 }
                 .padding(.horizontal, 12 * Metrics.scale)
@@ -307,7 +312,11 @@ struct ArtistView: View {
     }
 }
 
-/// Navigation value for an artist's whole discography (`DiscographyView`).
+/// Navigation value for an artist's whole discography (`DiscographyView`):
+/// a page pushed by a destination link drops out of the stack when the album
+/// opened from it is pushed by value, and Back skipped it. Registered with
+/// the stack's other catalog pages, not on the artist page: two artist pages
+/// on one stack would declare it twice.
 struct DiscographyLink: Hashable {
     let artist: Artist
     let filter: Discography.Filter
@@ -325,19 +334,21 @@ private struct ReleasesShelf: View {
             VStack(alignment: .leading, spacing: 14 * Metrics.scale) {
                 SectionHeader(title: title) {
                     if let seeAll {
+                        // No colour of its own: on Apple TV the focused
+                        // button turns it dark.
                         NavigationLink(value: seeAll) {
                             Text("Tout afficher")
                                 .font(MonoFont.secondary.weight(.semibold))
-                                .foregroundStyle(Mono.mutedForeground)
                         }
-                        #if os(tvOS)
-                        .monoSecondaryButtonStyle()
-                        #else
-                        .buttonStyle(.plain)
-                        #endif
+                        .monoInlineActionStyle()
                     }
                 }
                 .padding(.horizontal, Metrics.pagePadding)
+                #if os(tvOS)
+                // As in `Shelf`: up from a card scrolled far right lands on
+                // « Tout afficher », not on the shelf above.
+                .focusSection()
+                #endif
                 ScrollView(.horizontal, showsIndicators: false) {
                     LazyHStack(alignment: .top, spacing: 16 * Metrics.scale) {
                         ForEach(releases) { r in
@@ -351,6 +362,7 @@ private struct ReleasesShelf: View {
                 }
                 #if os(tvOS)
                 .scrollClipDisabled()
+                .focusSection()
                 #endif
             }
         }
