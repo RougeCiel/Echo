@@ -12,6 +12,8 @@ struct ImportSheet: View {
     @State private var link = ""
     @State private var choosingFiles = false
     @State private var showsMissing = false
+
+    @State private var showsUnverified = false
     @FocusState private var linkFocused: Bool
 
     var body: some View {
@@ -142,7 +144,7 @@ struct ImportSheet: View {
             } header: {
                 LibraryHeader("Toute une bibliothèque")
             } footer: {
-                Text("Titres aimés, albums, artistes et playlists sont retrouvés dans le catalogue d'Echo. Aucun compte n'est nécessaire, et rien n'est ajouté deux fois.")
+                Text("Titres aimés, albums, artistes et playlists sont retrouvés dans le catalogue d'Echo, sinon sur YouTube ou SoundCloud : aucun titre n'est laissé de côté. Aucun compte n'est nécessaire, et rien n'est ajouté deux fois.")
             }
         }
         .scrollContentBackground(.hidden)
@@ -182,7 +184,7 @@ struct ImportSheet: View {
                     .font(MonoFont.secondary)
                     .foregroundStyle(Mono.mutedForeground)
             }
-            Text("Chaque titre est retrouvé dans le catalogue d'Echo. Une grande bibliothèque prend quelques minutes.")
+            Text("Chaque titre est cherché dans le catalogue d'Echo, sinon sur YouTube puis SoundCloud. Une grande bibliothèque prend quelques minutes.")
                 .font(MonoFont.secondary)
                 .foregroundStyle(Mono.mutedForeground)
                 .multilineTextAlignment(.center)
@@ -227,10 +229,42 @@ struct ImportSheet: View {
                     row("Artistes", s.artists, symbol: "music.mic")
                     row("Playlists", s.playlists, symbol: "music.note.list")
                     if s.folders > 0 { row("Dossiers", s.folders, symbol: "folder") }
+                    if s.updated > 0 { row("Playlists mises à jour", s.updated, symbol: "arrow.triangle.2.circlepath") }
                 } header: {
                     LibraryHeader("Ajoutés")
                 } footer: {
-                    Text("Ce qui était déjà dans la bibliothèque n'est pas ajouté deux fois.")
+                    if s.albumsAsPlaylists > 0 {
+                        Text("Ce qui était déjà dans la bibliothèque n'est pas ajouté deux fois. \(s.albumsAsPlaylists == 1 ? "Un album absent du catalogue est gardé" : "\(s.albumsAsPlaylists) albums absents du catalogue sont gardés") comme playlists, dans le dossier « Albums hors catalogue ».")
+                    } else {
+                        Text("Ce qui était déjà dans la bibliothèque n'est pas ajouté deux fois.")
+                    }
+                }
+            }
+            if !s.sources.isEmpty {
+                Section {
+                    sourceRow("Catalogue d'Echo", s.sources[.catalog], symbol: "music.note")
+                    sourceRow("YouTube", s.sources[.youtube], symbol: "play.rectangle")
+                    sourceRow("SoundCloud", s.sources[.soundcloud], symbol: "cloud")
+                    if !s.unverified.isEmpty {
+                        DisclosureGroup(isExpanded: $showsUnverified) {
+                            ForEach(Array(s.unverified.enumerated()), id: \.offset) { _, item in
+                                Text(item).font(MonoFont.secondary).foregroundStyle(Mono.mutedForeground)
+                            }
+                        } label: {
+                            HStack {
+                                Label("Pas encore trouvés", systemImage: "questionmark.circle").foregroundStyle(Mono.foreground)
+                                Spacer()
+                                Text("\(s.unverified.count)").monospacedDigit().foregroundStyle(Mono.mutedForeground)
+                            }
+                        }
+                        .monoRow()
+                    }
+                } header: {
+                    LibraryHeader("D'où ils se lisent")
+                } footer: {
+                    Text(s.unverified.isEmpty
+                         ? "Tous les titres sont dans la bibliothèque. Ceux du catalogue se lisent en qualité CD quand une source le permet."
+                         : "Tous les titres sont dans la bibliothèque. Ceux pas encore trouvés sont cherchés à nouveau sur YouTube quand vous les écoutez.")
                 }
             }
             if !s.missing.isEmpty {
@@ -245,7 +279,7 @@ struct ImportSheet: View {
                     }
                     .monoRow()
                 } footer: {
-                    Text("Absents du catalogue, ou nommés autrement.")
+                    Text(s.sources.isEmpty ? "Absents du catalogue, ou nommés autrement." : "Albums et artistes absents du catalogue, ou nommés autrement. Leurs titres, eux, sont dans la bibliothèque.")
                 }
             }
             if !s.unreadable.isEmpty {
@@ -254,11 +288,16 @@ struct ImportSheet: View {
                         Text(name).font(MonoFont.secondary).foregroundStyle(Mono.mutedForeground).monoRow()
                     }
                 } header: {
-                    LibraryHeader(s.unreadable.count == 1 ? "Fichier non reconnu" : "Fichiers non reconnus")
+                    LibraryHeader("Laissés de côté")
                 }
             }
         }
         .scrollContentBackground(.hidden)
+    }
+
+    @ViewBuilder
+    private func sourceRow(_ title: String, _ count: Int?, symbol: String) -> some View {
+        if let count, count > 0 { row(title, count, symbol: symbol) }
     }
 
     private func row(_ title: String, _ count: Int, symbol: String) -> some View {

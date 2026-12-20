@@ -141,11 +141,14 @@ public struct ServiceTrack: Equatable, Sendable {
     public var artists: [String]
     /// Seconds.
     public var duration: TimeInterval?
+    /// YouTube's video, when the song comes from YouTube (Music).
+    public var videoId: String?
 
-    public init(title: String, artists: [String], duration: TimeInterval? = nil) {
+    public init(title: String, artists: [String], duration: TimeInterval? = nil, videoId: String? = nil) {
         self.title = title
         self.artists = artists
         self.duration = duration
+        self.videoId = videoId
     }
 }
 
@@ -374,8 +377,9 @@ enum ServicePages {
         if isVideo { (title, artists) = videoTitle(rawTitle, channel: artists) }
         let fixed = (row["fixedColumns"] as? [[String: Any]])?.first
         let length = InnerTubeJSON.text((fixed?["musicResponsiveListItemFixedColumnRenderer"] as? [String: Any])?["text"])
+        let video = (InnerTubeJSON.first("videoId", in: row) as? String).flatMap { $0.count == 11 ? $0 : nil }
         return ServiceTrack(title: title, artists: artists.map(YouTubeSearch.artistName(ofChannel:)),
-                            duration: YouTubeSearch.duration(length))
+                            duration: YouTubeSearch.duration(length), videoId: video)
     }
 
     /// A video's title, "Artist - Title (Official Video)", as a song: the

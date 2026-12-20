@@ -22,6 +22,10 @@ public protocol MusicCatalog: Sendable {
     func matchTrack(title: String, artist: String, isrc: String?, duration: TimeInterval?) async throws -> Track?
     func matchRelease(title: String, artist: String) async throws -> Release?
     func matchArtist(name: String) async throws -> ArtistSummary?
+    /// The song by any of `artists`, its title as written elsewhere, of the same length (5 s).
+    func matchTrackLoosely(title: String, artists: [String], duration: TimeInterval?) async throws -> Track?
+    /// The artist written another way ("The Weeknd" / "Weeknd", "P!nk" / "Pink").
+    func matchArtistLoosely(name: String) async throws -> ArtistSummary?
     /// One track by its id, with its release.
     func track(id: String) async throws -> Track?
     /// Genres to explore.
@@ -55,6 +59,8 @@ public extension MusicCatalog {
     func matchTrack(title: String, artist: String, isrc: String?, duration: TimeInterval?) async throws -> Track? { nil }
     func matchRelease(title: String, artist: String) async throws -> Release? { nil }
     func matchArtist(name: String) async throws -> ArtistSummary? { nil }
+    func matchTrackLoosely(title: String, artists: [String], duration: TimeInterval?) async throws -> Track? { nil }
+    func matchArtistLoosely(name: String) async throws -> ArtistSummary? { nil }
     func track(id: String) async throws -> Track? { nil }
     func genres() async throws -> [Genre] { [] }
     func genreFeed(id: String) async throws -> GenreFeed { .empty }
@@ -366,6 +372,59 @@ public actor DeezerCatalog: MusicCatalog {
         let page: Page<DArtist> = try await get("search/artist", ["q": name, "limit": "10"])
         let key = TextNormalizer.normalize(name)
         return page.data.first { $0.name.map(TextNormalizer.normalize) == key }?.summary
+    }
+
+    public func matchTrackLoosely(title: String, artists: [String], duration: TimeInterval?) async throws -> Track? {
+        guard let duration, duration > 0, let first = artists.first else { return nil }
+        let simple = WebLibraryImport.simplifiedTitle(title)
+        let clean = TextNormalizer.strippingEditionNoise(simple.isEmpty ? title : simple).replacingOccurrences(of: "\"", with: "")
+        let page: Page<DTrack> = try await get("search/track", ["q": "\(first) \(clean)", "limit": "25"])
+        let wanted = Self.looseTitle(title)
+        return page.data
+            .filter { t in
+                guard let d = t.duration, abs(d - duration) <= 5, Self.looseTitle(t.title ?? "") == wanted,
+                      let name = t.artist?.name else { return false }
+                return artists.contains { Self.sameArtist($0, name) }
+            }
+            .min { abs(($0.duration ?? 0) - duration) < abs(($1.duration ?? 0) - duration) }?
+            .track()
+    }
+
+    public func matchArtistLoosely(name: String) async throws -> ArtistSummary? {
+        let page: Page<DArtist> = try await get("search/artist", ["q": name, "limit": "10"])
+        return page.data.first { $0.name.map { Self.sameArtist(name, $0, partOfACredit: false) } ?? false }?.summary
+    }
+
+    /// A title as two services may both write it: without its suffix, its
+    /// brackets, its apostrophes ("Don't" / "Dont").
+    /// Another recording ("(Live)", "- Remix") keeps its word: not the same song.
+    static func looseTitle(_ title: String) -> String {
+        var t = title.replacingOccurrences(of: "[’'`]", with: "", options: .regularExpression)
+        t = t.replacingOccurrences(of: #"(?i)\s+[-–]\s+(from\s.*|.*remaster.*|radio edit|single version|album version|mono|stereo|bonus track)$"#,
+                                   with: "", options: .regularExpression)
+        t = t.replacingOccurrences(of: #"(?i)\s+(feat\.?|ft\.|featuring)\s+.*$"#, with: "", options: .regularExpression)
+        // "NeverEnding Story" / "Never Ending Story".
+        return TextNormalizer.songKey(title: t, artist: nil).replacingOccurrences(of: " ", with: "")
+    }
+
+    /// One artist written two ways: "The Weeknd" / "Weeknd", "P!nk" / "Pink",
+    /// or one name of a credit line ("Martin Garrix & Mesto"; two words at
+    /// least, so "Justice" is not "Lone Justice").
+    static func sameArtist(_ a: String, _ b: String, partOfACredit: Bool = true) -> Bool {
+        func squeezed(_ s: String) -> String {
+            // "P!nk", "A$AP Rocky", "Ke$ha".
+            var n = TextNormalizer.normalize(s.replacingOccurrences(of: "!", with: "i").replacingOccurrences(of: "$", with: "s"))
+            if n.hasPrefix("the ") { n.removeFirst(4) }
+            return n.replacingOccurrences(of: " ", with: "")
+        }
+        let x = squeezed(a), y = squeezed(b)
+        guard !x.isEmpty, !y.isEmpty else { return false }
+        if x == y { return true }
+        guard partOfACredit else { return false }
+        let credits = WebLibraryImport.credits(b).map(squeezed)
+        if credits.count > 1, credits.contains(x) { return true }
+        let other = WebLibraryImport.credits(a).map(squeezed)
+        return other.count > 1 && other.contains(y)
     }
 
     /// Field search (`artist:"…" track:"…"`) first; Deezer's index sometimes

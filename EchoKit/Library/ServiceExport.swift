@@ -58,9 +58,15 @@ public enum ServiceExport {
         guard let parsed = parse(file) else { return nil }
         var export = parsed.0
         // The same playlist imported again is not added twice.
-        for i in export.playlists.indices {
+        var renamed: [String: String] = [:]
+        for i in export.playlists.indices where !export.playlists[i].keepsId {
             let p = export.playlists[i]
-            export.playlists[i].id = UUID(stable: "export:\(TextNormalizer.normalize(p.name))|\(p.tracks.count)").uuidString
+            let id = UUID(stable: "export:\(TextNormalizer.normalize(p.name))|\(p.tracks.count)").uuidString
+            renamed[p.id] = id
+            export.playlists[i].id = id
+        }
+        for f in export.folders.indices {
+            export.folders[f].playlistIds = export.folders[f].playlistIds.map { renamed[$0] ?? $0 }
         }
         return (export, parsed.1)
     }
@@ -93,9 +99,13 @@ public enum ServiceExport {
             for p in playlists {
                 let items = p["items"] as? [[String: Any]] ?? []
                 let tracks = items.compactMap { item -> WebTrack? in
+                    // A local file: "spotify:local:Artist:Album:Title:Seconds".
+                    if let local = (item["localTrack"] as? [String: Any])?["uri"] as? String { return localTrack(local, added: date(item["addedDate"])) }
                     guard let t = item["track"] as? [String: Any], let title = t["trackName"] as? String,
                           let artist = t["artistName"] as? String else { return nil }
-                    return WebTrack(title: title, artists: [artist], addedAt: date(item["addedDate"]))
+                    var track = WebTrack(title: title, artists: [artist], addedAt: date(item["addedDate"]))
+                    track.releaseTitle = t["albumName"] as? String
+                    return track
                 }
                 let modified = date(p["lastModifiedDate"])
                 export.playlists.append(WebPlaylist(name: p["name"] as? String ?? "Playlist", tracks: tracks,
@@ -119,22 +129,49 @@ public enum ServiceExport {
         return export
     }
 
+    /// A Spotify playlist's local file, from its uri.
+    static func localTrack(_ uri: String, added: Date?) -> WebTrack? {
+        let parts = uri.components(separatedBy: ":")
+        guard parts.count >= 6, parts[0] == "spotify", parts[1] == "local" else { return nil }
+        func field(_ s: String) -> String? {
+            let text = (s.replacingOccurrences(of: "+", with: " ").removingPercentEncoding ?? s).trimmingCharacters(in: .whitespaces)
+            return text.isEmpty ? nil : text
+        }
+        guard let title = field(parts[4]) else { return nil }
+        var track = WebTrack(title: title, artists: field(parts[2]).map { [$0] } ?? [],
+                             duration: Double(parts[5]).flatMap { $0 > 0 ? $0 : nil }, addedAt: added)
+        track.releaseTitle = field(parts[3])
+        return track
+    }
+
     // MARK: Apple Music
 
-    /// The Music app's XML: its favourites (Titres aimés), its albums
-    /// (three of their tracks or all of them in the library) and its own
-    /// playlists (not the built-in lists, nor folders).
+    /// The Music app's XML, read as the library on a device is: its
+    /// favourites (Titres aimés), its own playlists (not the built-in
+    /// lists), its albums (three of their tracks or all of them, with their
+    /// songs), every other song in « Autres titres d'Apple Music », and the
+    /// artists of two loved songs or albums.
     static func appleMusic(_ plist: [String: Any]) -> WebLibraryExport? {
         guard let tracksById = plist["Tracks"] as? [String: [String: Any]] else { return nil }
         var tracks: [String: (WebTrack, [String: Any])] = [:]
         for (key, t) in tracksById {
+            // Music videos are songs; films, shows and podcasts are not.
+            let kind = ((t["Kind"] as? String) ?? "").lowercased()
             guard let title = t["Name"] as? String, !title.isEmpty,
                   t["Podcast"] as? Bool != true, t["Movie"] as? Bool != true, t["TV Show"] as? Bool != true,
-                  t["Has Video"] as? Bool != true else { continue }
+                  t["iTunesU"] as? Bool != true, t["Voice Memo"] as? Bool != true,
+                  !kind.contains("audible"), !kind.contains("audiobook"), !kind.contains("livre audio"),
+                  !["audiobook", "audiobooks", "livres audio"].contains(((t["Genre"] as? String) ?? "").lowercased()),
+                  t["Has Video"] as? Bool != true || t["Music Video"] as? Bool == true else { continue }
             let artist = t["Artist"] as? String ?? t["Album Artist"] as? String
             let ms = (t["Total Time"] as? NSNumber)?.doubleValue
-            tracks[key] = (WebTrack(title: title, artists: artist.map { [$0] } ?? [], duration: ms.map { $0 / 1000 },
-                                    addedAt: t["Date Added"] as? Date), t)
+            let credits = WebLibraryImport.credits(artist ?? "")
+            // Its own id: two songs of one name and artist (two albums' "Intro") stay two.
+            var song = WebTrack(id: "apple:" + ((t["Persistent ID"] as? String) ?? key), title: title, artistName: artist,
+                                otherArtists: credits.count > 1 ? credits : [], duration: ms.map { $0 / 1000 },
+                                addedAt: t["Date Added"] as? Date)
+            song.releaseTitle = (t["Album"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+            tracks[key] = (song, t)
         }
         var export = WebLibraryExport()
         export.tracks = tracks.values
@@ -142,34 +179,78 @@ public enum ServiceExport {
             .map(\.0)
             .sorted { ($0.addedAt ?? .distantPast) > ($1.addedAt ?? .distantPast) }
 
-        // Albums: grouped by title and album artist.
-        var albums: [String: (album: WebAlbum, count: Int, total: Int)] = [:]
-        for (_, t) in tracks.values {
-            guard let title = t["Album"] as? String, !title.isEmpty, t["Compilation"] as? Bool != true else { continue }
-            let artist = t["Album Artist"] as? String ?? t["Artist"] as? String
-            let key = TextNormalizer.normalize(title) + "|" + TextNormalizer.normalize(artist ?? "")
-            let added = t["Date Added"] as? Date
-            var entry = albums[key] ?? (WebAlbum(title: title, artistName: artist, addedAt: added), 0, (t["Track Count"] as? NSNumber)?.intValue ?? 0)
-            entry.count += 1
-            if let added, added > (entry.album.addedAt ?? .distantPast) { entry.album.addedAt = added }
-            albums[key] = entry
-        }
-        export.albums = albums.values
-            .filter { $0.count >= 3 || ($0.total > 1 && $0.count >= $0.total) }
-            .map(\.album)
-            .sorted { ($0.addedAt ?? .distantPast) > ($1.addedAt ?? .distantPast) }
+        var covered = Set(export.tracks.map(\.id))
 
+        // Playlists, with their folders; ids from the file's, the same at each import.
+        var folders: [String: (name: String, children: [String])] = [:]
+        var parents: [(child: String, parent: String)] = []
         for p in plist["Playlists"] as? [[String: Any]] ?? [] {
-            // The library itself, Music, Purchased… and folders.
-            guard p["Master"] as? Bool != true, p["Distinguished Kind"] == nil, p["Folder"] as? Bool != true,
+            // The library itself, Music, Purchased… and smart lists.
+            guard p["Master"] as? Bool != true, p["Distinguished Kind"] == nil, p["Smart Info"] == nil,
                   p["Visible"] as? Bool != false, let name = p["Name"] as? String else { continue }
+            let persistent = p["Playlist Persistent ID"] as? String
+            if p["Folder"] as? Bool == true {
+                if let persistent { folders[persistent] = (name, []) }
+                continue
+            }
             let items = (p["Playlist Items"] as? [[String: Any]] ?? []).compactMap { item -> WebTrack? in
                 guard let id = item["Track ID"] as? NSNumber else { return nil }
                 return tracks[id.stringValue]?.0
             }
             guard !items.isEmpty else { continue }
-            export.playlists.append(WebPlaylist(name: name, tracks: items, notes: (p["Description"] as? String).flatMap { $0.isEmpty ? nil : $0 }))
+            covered.formUnion(items.map(\.id))
+            var playlist = WebPlaylist(name: name, tracks: items,
+                                       notes: (p["Description"] as? String).flatMap { $0.isEmpty ? nil : $0 })
+            if let persistent {
+                playlist.id = UUID(stable: "apple-xml:playlist:" + persistent).uuidString
+                playlist.keepsId = true
+            }
+            let id = playlist.id
+            export.playlists.append(playlist)
+            if let parent = p["Parent Persistent ID"] as? String { parents.append((id, parent)) }
         }
+        for (child, parent) in parents { folders[parent]?.children.append(child) }
+        export.folders = folders.compactMap { pid, folder in
+            folder.children.isEmpty ? nil : WebFolder(id: UUID(stable: "apple-xml:folder:" + pid).uuidString,
+                                                      name: folder.name, playlistIds: folder.children)
+        }
+
+        // Albums: grouped by title and album artist, with their songs.
+        var albums: [String: (album: WebAlbum, songs: [(WebTrack, [String: Any])], total: Int)] = [:]
+        for (song, t) in tracks.values {
+            guard let title = t["Album"] as? String, !title.isEmpty, t["Compilation"] as? Bool != true else { continue }
+            let artist = t["Album Artist"] as? String ?? t["Artist"] as? String
+            let key = TextNormalizer.normalize(title) + "|" + TextNormalizer.normalize(artist ?? "")
+            let added = t["Date Added"] as? Date
+            var entry = albums[key] ?? (WebAlbum(id: "apple-xml:album:" + key, title: title, artistName: artist, addedAt: added), [],
+                                        (t["Track Count"] as? NSNumber)?.intValue ?? 0)
+            entry.songs.append((song, t))
+            if let added, added > (entry.album.addedAt ?? .distantPast) { entry.album.addedAt = added }
+            albums[key] = entry
+        }
+        func order(_ t: [String: Any]) -> (Int, Int) {
+            ((t["Disc Number"] as? NSNumber)?.intValue ?? 1, (t["Track Number"] as? NSNumber)?.intValue ?? 0)
+        }
+        export.albums = albums.values
+            .filter { $0.songs.count >= 3 || ($0.total > 1 && $0.songs.count >= $0.total) }
+            .map { entry in
+                var album = entry.album
+                album.tracks = entry.songs.sorted { order($0.1) < order($1.1) }.map(\.0)
+                return album
+            }
+            .sorted { ($0.addedAt ?? .distantPast) > ($1.addedAt ?? .distantPast) }
+        covered.formUnion(export.albums.flatMap(\.tracks).map(\.id))
+
+        // The rest of the library: nothing left behind.
+        let others = tracks.values.map(\.0).filter { !covered.contains($0.id) }
+            .sorted { ($0.addedAt ?? .distantPast) > ($1.addedAt ?? .distantPast) }
+        if !others.isEmpty {
+            var playlist = WebPlaylist(id: WebLibraryImport.appleOtherSongsPlaylistId, name: "Autres titres d'Apple Music",
+                                       tracks: others, notes: WebLibraryImport.appleOtherSongsNotes)
+            playlist.keepsId = true
+            export.playlists.append(playlist)
+        }
+        export.followArtistsLovedAtLeast = 2
         return export
     }
 
@@ -192,7 +273,11 @@ public enum ServiceExport {
             let duration = value(columns.duration).flatMap { parseDuration($0, milliseconds: columns.durationInMilliseconds) }
             let playlist = value(columns.playlist)
             if let title = value(columns.title) {
-                tracks.append((playlist, WebTrack(title: title, artists: artists, duration: duration, isrc: value(columns.isrc))))
+                var track = WebTrack(title: title, artists: artists, duration: duration, isrc: value(columns.isrc))
+                // Takeout's liked songs: the video too, played as it is when the catalog lacks the song.
+                if let video = value(columns.videoId), video.count == 11 { track.videoId = video }
+                track.releaseTitle = value(columns.album)
+                tracks.append((playlist, track))
             } else if let video = value(columns.videoId), video.count == 11 {
                 tracks.append((playlist, WebTrack(id: "yt:" + video, title: "", artistName: nil)))
             }
@@ -222,7 +307,7 @@ public enum ServiceExport {
 
     /// The header names each export uses, in English and French.
     struct Columns {
-        var title, artist, isrc, duration, playlist, videoId: String?
+        var title, artist, isrc, duration, playlist, videoId, album: String?
         var durationInMilliseconds = false
 
         init(_ keys: [String]) {
@@ -233,7 +318,8 @@ public enum ServiceExport {
                 return nil
             }
             title = find(["track name", "song title", "title", "track title", "track", "song", "name", "titre", "nom", "song name"])
-            artist = find(["artist name s", "artist names", "artist name", "artist", "artists", "artist s", "artiste", "artistes", "interprete"])
+            artist = find(["artist name s", "artist names", "artist name", "artist name 1", "artist", "artists", "artist s", "artiste", "artistes", "interprete"])
+            album = find(["album name", "album title", "album", "titre de l album"])
             isrc = find(["isrc"])
             if let ms = find(["duration ms", "track duration ms", "duration_ms"]) {
                 duration = ms
@@ -254,7 +340,8 @@ public enum ServiceExport {
         let n = TextNormalizer.normalize(name.replacingOccurrences(of: "_", with: " "))
         return ["liked songs", "liked music", "liked videos", "music library songs", "titres likes", "titres aimes",
                 "coups de coeur", "favorite songs", "favorites", "favoris", "loved", "your library",
-                "titres favoris", "morceaux favoris", "chansons favorites"].contains(n)
+                "titres favoris", "morceaux favoris", "chansons favorites", "morceaux preferes",
+                "titres preferes", "chansons preferees"].contains(n)
     }
 
     /// Takeout names playlist files « Name-videos.csv » (or « Name videos.csv »).
@@ -377,8 +464,11 @@ public enum ServiceExport {
         func named(_ t: WebTrack) -> WebTrack? {
             guard let id = videoId(t) else { return t }
             guard let song = titles[id] else { missing.insert(id); return nil }
-            var track = WebTrack(title: song.title, artists: song.artists, duration: song.duration, addedAt: t.addedAt)
+            // Not named now: kept under a plain title, played from its video.
+            var track = WebTrack(title: song.title.isEmpty ? "Vidéo YouTube" : song.title, artists: song.artists,
+                                 duration: song.duration, addedAt: t.addedAt)
             track.id = "yt:" + id
+            track.videoId = id
             return track
         }
         var out = export
@@ -426,12 +516,33 @@ public struct YouTubeTitles: Sendable {
         return out
     }
 
+    /// nil only for a video YouTube no longer has. A failed question is
+    /// asked again; a video whose embedding is off (oEmbed answers 401 though
+    /// it plays) is named from YouTube's search; one that cannot be named now
+    /// comes back untitled, kept all the same (it plays from its video).
     func title(of id: String) async -> ServiceTrack? {
         var c = URLComponents(string: "https://www.youtube.com/oembed")!
         c.queryItems = [URLQueryItem(name: "url", value: "https://www.youtube.com/watch?v=\(id)"),
                         URLQueryItem(name: "format", value: "json")]
-        guard let (data, status) = try? await transport.get(c.url!, headers: [:]), status == 200 else { return nil }
-        return Self.song(fromOEmbed: data)
+        for attempt in 0..<3 {
+            if attempt > 0 { try? await Task.sleep(nanoseconds: UInt64(attempt) * 1_500_000_000) }
+            guard let (data, status) = try? await transport.get(c.url!, headers: [:]) else { continue }
+            if status == 200, let song = Self.song(fromOEmbed: data) { return song }
+            // Removed, or a wrong id: nothing to name.
+            if status == 404 || status == 400 { return nil }
+            if status == 401 || status == 403 { break }
+        }
+        return await searched(id) ?? ServiceTrack(title: "", artists: [], videoId: id)
+    }
+
+    /// The video as YouTube's search shows it, searched by its id.
+    private func searched(_ id: String) async -> ServiceTrack? {
+        let request = YouTubeClient.web.searchRequest(query: id)
+        guard let (data, status) = try? await transport.post(request.url, body: request.body, headers: request.headers),
+              (200..<300).contains(status),
+              let hit = YouTubeSearch.parseWeb(data)?.results.first(where: { $0.videoId == id }) else { return nil }
+        let (song, artists) = ServicePages.videoTitle(hit.title, channel: hit.channel.isEmpty ? [] : [hit.channel])
+        return ServiceTrack(title: song, artists: artists.map(YouTubeSearch.artistName(ofChannel:)), duration: hit.duration, videoId: id)
     }
 
     /// `{"title": "Artist - Song (Official Video)", "author_name": "ArtistVEVO"}` →

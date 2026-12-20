@@ -449,12 +449,21 @@ final class PlayerController {
         isStartingRadio = true
         let catalog = self.catalog
         radioTask = Task { [weak self] in
-            let tracks = (try? await catalog.radio(artistId: artist.id)) ?? []
+            // An imported song's artist has no catalog id: found by name.
+            var artistId = artist.id
+            if artistId.isEmpty || artistId.contains(":") {
+                let exact = try? await catalog.matchArtist(name: artist.name)
+                let loose = exact == nil ? try? await catalog.matchArtistLoosely(name: artist.name) : nil
+                artistId = (exact ?? loose)?.id ?? ""
+            }
+            let tracks = artistId.isEmpty ? [] : ((try? await catalog.radio(artistId: artistId)) ?? [])
             guard let self, !Task.isCancelled else { return }
             self.isStartingRadio = false
             let lead = first.map { [$0] } ?? []
             let picked = Autoplay.pick(tracks, excluding: lead)
-            guard !(lead + picked).isEmpty else { return }
+            // No radio for this artist: a track asked for still plays; the queue
+            // playing is left as it is.
+            guard !picked.isEmpty || (first != nil && self.current?.id != first?.id) else { return }
             // A radio is in no particular order and never loops.
             if self.repeatMode != .off { self.repeatMode = .off }
             if self.isShuffled {
@@ -474,7 +483,7 @@ final class PlayerController {
             } else {
                 self.play(lead + picked)
             }
-            self.radioName = artist.name
+            self.radioName = picked.isEmpty ? nil : artist.name
         }
     }
 
@@ -738,6 +747,13 @@ final class PlayerController {
             phase = .buffering(0)
             guard let (url, codec) = await soundCloudMedia(id: id, track: track) else {
                 guard !Task.isCancelled, index == i else { return }
+                // Removed since, or kept for subscribers: YouTube may have it.
+                if SourceSettings.shared.youtubeFallback, let stream = await YouTubeSource.shared.stream(for: track),
+                   !Task.isCancelled, index == i {
+                    await playFromYouTube(stream, track: track, at: i)
+                    return
+                }
+                guard !Task.isCancelled, index == i else { return }
                 unavailable.insert(track.id)
                 phase = .failed("Ce titre n'est plus lisible sur SoundCloud (retiré, ou réservé aux abonnés).")
                 if !hasNext { endLoadingTask() }
@@ -870,7 +886,14 @@ final class PlayerController {
             if await youtubeOutcome(track, at: i, remember: noTorrent) { return }
             guard generation == g, index == i, !Task.isCancelled else { return }
             unavailable.insert(track.id)
-            phase = .failed(error.localizedDescription)
+            if track.releaseId == nil {
+                // An imported song the catalog lacks: YouTube is its source.
+                phase = .failed(SourceSettings.shared.youtubeFallback
+                                ? "Ce titre n'a pas été trouvé sur YouTube pour le moment."
+                                : "Ce titre se lit depuis YouTube : activez YouTube dans Réglages › Sources.")
+            } else {
+                phase = .failed(error.localizedDescription)
+            }
             if !hasNext { endLoadingTask() }
             // Skip to the next track after a moment, like a dead link in a playlist.
             try? await Task.sleep(nanoseconds: 1_500_000_000)

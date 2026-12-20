@@ -4,7 +4,8 @@ import EchoKit
 /// Brings music from elsewhere into `LibraryStore`: a library exported from
 /// Spotify, Apple Music, YouTube Music or the web version (files), or a
 /// playlist or album shared as a link. Every song is looked up in the
-/// catalog; nothing needs an account.
+/// catalog, else on YouTube or SoundCloud: none is left out. Nothing needs
+/// an account.
 @MainActor
 @Observable
 final class LibraryImporter {
@@ -23,6 +24,16 @@ final class LibraryImporter {
         var note: String?
         var missing: [String] = []
         var unreadable: [String] = []
+        /// Distinct songs by where they play from.
+        var sources: [WebLibraryImport.Source: Int] = [:]
+        /// Songs found nowhere yet, kept all the same.
+        var unverified: [String] = []
+        /// Playlists already there, brought up to date.
+        var updated = 0
+        /// Albums the catalog lacks, kept as playlists.
+        var albumsAsPlaylists = 0
+        /// The catalog stopped answering: nothing was added.
+        var catalogFailed = false
     }
 
     enum Phase: Equatable {
@@ -82,32 +93,73 @@ final class LibraryImporter {
         }
         var summary = await match(read.export)
         if missingVideos > 0 {
-            summary.missing.append(missingVideos == 1 ? "1 vidéo YouTube indisponible" : "\(missingVideos) vidéos YouTube indisponibles")
+            // Removed or private: YouTube no longer tells what they were.
+            summary.unreadable.append(missingVideos == 1 ? "1 vidéo YouTube supprimée ou privée" : "\(missingVideos) vidéos YouTube supprimées ou privées")
         }
-        summary.unreadable = read.unreadable
+        summary.unreadable = read.unreadable + summary.unreadable
         phase = .finished(summary)
     }
 
-    /// Looks the export up in the catalog, then adds what was found.
+    /// Looks the export up (catalog, then YouTube and SoundCloud), then adds
+    /// it: the playlists an earlier import added are brought up to date,
+    /// not added twice.
     private func match(_ export: WebLibraryExport) async -> Summary {
-        phase = .working("Recherche dans le catalogue", done: 0, total: 0)
-        let result = await WebLibraryImport.run(export, catalog: Catalog.shared) { done, total in
-            await MainActor.run { LibraryImporter.shared.phase = .working("Recherche dans le catalogue", done: done, total: total) }
+        let result = await lookUp(export)
+        guard !result.catalogFailed else { return Self.catalogFailed }
+        let (before, after, refreshed) = await apply(result)
+        // What is new (a like replaced, an album playlist giving way are not losses).
+        func added<T>(_ a: [T], _ b: [T], _ id: (T) -> String) -> Int { Set(a.map(id)).subtracting(b.map(id)).count }
+        return Summary(tracks: added(after.likedTracks, before.likedTracks) { $0.item.id },
+                       releases: added(after.savedReleases, before.savedReleases) { $0.item.id },
+                       artists: added(after.followedArtists, before.followedArtists) { $0.item.id },
+                       playlists: added(after.playlists, before.playlists) { $0.id.uuidString },
+                       folders: added(after.folders, before.folders) { $0.id.uuidString },
+                       missing: result.missing, sources: result.sources, unverified: result.unverified,
+                       updated: refreshed, albumsAsPlaylists: result.albumsAsPlaylists)
+    }
+
+    /// Every item looked up: the catalog, then YouTube and SoundCloud.
+    private func lookUp(_ export: WebLibraryExport) async -> WebLibraryImport {
+        phase = .working("Recherche des titres", done: 0, total: 0)
+        return await WebLibraryImport.run(export, catalog: Catalog.shared, fallback: ImportSources.fallback()) { done, total in
+            await MainActor.run { LibraryImporter.shared.phase = .working("Recherche des titres", done: done, total: total) }
         }
+    }
+
+    /// Its songs would be taken for songs it lacks: nothing is added.
+    private static let catalogFailed = Summary(title: "Le catalogue ne répond pas",
+                                               note: "Rien n'a été ajouté. Réessayez dans un moment.", catalogFailed: true)
+
+    /// Adds what an import found. A playlist an earlier import added is
+    /// brought up to date (only added to when changed in Echo since); an
+    /// album kept as a playlist that the catalog has now gives way to it,
+    /// unless it was changed in Echo. Returns the library before and after,
+    /// and how many playlists were updated.
+    @discardableResult
+    private func apply(_ found: WebLibraryImport) async -> (before: UserLibrary, after: UserLibrary, refreshed: Int) {
         let store = LibraryStore.shared
         let before = store.library
+        phase = .working("Ajout à la bibliothèque", done: 0, total: 0)
+        // Compared with a library of thousands of songs: away from the screen.
+        let (result, refreshes) = await Task.detached(priority: .userInitiated) {
+            var result = found
+            result.adoptEarlierCopies(in: before)
+            return (result, result.playlistsToRefresh(in: before))
+        }.value
+        var refreshed = 0
+        let offCatalog = Set(before.folders.first { $0.id == WebLibraryImport.offCatalogFolderId }?.playlistIds ?? [])
+        let outdated = result.outdatedAlbumPlaylists.filter { id in
+            offCatalog.contains(id) && before.playlists.contains { $0.id == id && !$0.isEditedSinceImport }
+        }
         store.update {
-            $0.merge(likedTracks: result.likedTracks, savedReleases: result.savedReleases, followedArtists: result.followedArtists,
+            $0.mergeImported(likedTracks: result.likedTracks)
+            $0.merge(savedReleases: result.savedReleases, followedArtists: result.followedArtists,
                      playlists: result.playlists, folders: result.folders)
+            for r in refreshes where $0.refreshImported(r.id, with: r.tracks, addingOnly: r.addingOnly) { refreshed += 1 }
+            for id in outdated { $0.deletePlaylist(id) }
         }
         store.flush()
-        let after = store.library
-        return Summary(tracks: after.likedTracks.count - before.likedTracks.count,
-                       releases: after.savedReleases.count - before.savedReleases.count,
-                       artists: after.followedArtists.count - before.followedArtists.count,
-                       playlists: after.playlists.count - before.playlists.count,
-                       folders: after.folders.count - before.folders.count,
-                       missing: result.missing)
+        return (before, store.library, refreshed)
     }
 
     // MARK: Apple Music on this device
@@ -194,35 +246,48 @@ final class LibraryImporter {
         } else if let declared = page.declaredCount, declared > page.tracks.count {
             note = "\(link.service.name) n'a montré que \(page.tracks.count) titres sur \(declared)."
         }
-        let tracks = page.tracks.map { WebTrack(title: $0.title, artists: $0.artists, duration: $0.duration) }
-
-        // An album: saved as one when the catalog has it.
-        if link.kind == .album, let artist = page.author ?? page.tracks.first?.artists.first {
-            phase = .working("Recherche dans le catalogue", done: 0, total: 0)
-            if let release = try? await Catalog.shared.matchRelease(title: page.name, artist: artist) { return save(release) }
+        let tracks = page.tracks.map { song -> WebTrack in
+            var track = WebTrack(title: song.title, artists: song.artists, duration: song.duration)
+            track.videoId = song.videoId
+            return track
         }
 
-        // A playlist (or an album the catalog does not have as one).
+        // An album: saved as one when the catalog has it, else kept as a
+        // playlist with the other albums it lacks.
+        if link.kind == .album, let artist = page.author ?? page.tracks.first?.artists.first {
+            let album = WebAlbum(id: "\(link.service.rawValue):\(link.id)", title: page.name, artistName: artist, tracks: tracks)
+            let result = await lookUp(WebLibraryExport(albums: [album]))
+            guard !result.catalogFailed else { return Self.catalogFailed }
+            if let release = result.savedReleases.first?.item {
+                // The songs the catalog's edition lacks are kept too.
+                // An earlier import's playlist of it gives way.
+                await apply(WebLibraryImport.only(playlistsOf: result))
+                return save(release)
+            }
+            guard let kept = result.playlists.first, !kept.tracks.isEmpty else {
+                return Summary(title: "Aucun titre de « \(page.name) » n'a été trouvé", found: 0, total: tracks.count, note: note)
+            }
+            let (before, _, refreshed) = await apply(result)
+            let existed = before.playlists.contains { $0.id == kept.id } || refreshed > 0
+            return Summary(title: existed ? "« \(page.name) » a été mis à jour" : "« \(page.name) » est dans vos albums hors catalogue",
+                           playlists: existed ? 0 : 1, found: kept.tracks.count, total: tracks.count, playlistId: kept.id,
+                           note: note, sources: result.sources, unverified: result.unverified)
+        }
+
+        // A playlist.
         let id = link.playlistId
         let export = WebLibraryExport(playlists: [WebPlaylist(id: id.uuidString, name: page.name, tracks: tracks,
                                                               notes: "Importée depuis \(link.service.name)")])
-        phase = .working("Recherche dans le catalogue", done: 0, total: tracks.count)
-        let result = await WebLibraryImport.run(export, catalog: Catalog.shared) { done, total in
-            await MainActor.run { LibraryImporter.shared.phase = .working("Recherche dans le catalogue", done: done, total: total) }
-        }
+        let result = await lookUp(export)
+        guard !result.catalogFailed else { return Self.catalogFailed }
         guard let found = result.playlists.first, !found.tracks.isEmpty else {
             return Summary(title: "Aucun titre de « \(page.name) » n'a été trouvé", found: 0, total: tracks.count,
                            note: note, missing: result.missing)
         }
-        let store = LibraryStore.shared
-        let existing = store.library.playlists.contains { $0.id == id }
-        store.update {
-            // Imported again: its tracks are brought up to date.
-            if existing { $0.replaceTracks(of: id, with: found.tracks) } else { $0.merge(playlists: [found]) }
-        }
-        store.flush()
+        let (before, _, _) = await apply(result)
+        let existing = before.playlists.contains { $0.id == id }
         return Summary(title: existing ? "« \(page.name) » a été mise à jour" : "« \(page.name) » est dans votre bibliothèque",
                        playlists: existing ? 0 : 1, found: found.tracks.count, total: tracks.count, playlistId: id,
-                       note: note, missing: result.missing)
+                       note: note, missing: result.missing, sources: result.sources, unverified: result.unverified)
     }
 }

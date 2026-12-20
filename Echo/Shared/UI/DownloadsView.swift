@@ -270,7 +270,12 @@ struct TracksDownloadButton: View {
     @State private var downloads = DownloadManager.shared
     @State private var confirmCancel = false
 
+    /// Those with an album to download from: an imported song the catalog
+    /// lacks plays from YouTube or SoundCloud, and is not kept.
+    private var downloadable: [Track] { tracks.filter { $0.releaseId != nil } }
+
     var body: some View {
+        let tracks = downloadable
         let status = downloads.status(of: tracks)
         let complete = !tracks.isEmpty && status.kept == tracks.count
         Button {
@@ -301,6 +306,7 @@ struct TracksDownloadButton: View {
     }
 
     private func accessibility(_ status: (kept: Int, pending: Int, failed: Bool), complete: Bool) -> String {
+        let tracks = downloadable
         if complete { return "Tous les titres sont téléchargés" }
         if status.pending > 0 { return "\(status.kept) titres sur \(tracks.count) téléchargés, arrêter" }
         return status.kept > 0 ? "\(status.kept) titres sur \(tracks.count) téléchargés, télécharger les autres" : "Télécharger"

@@ -181,11 +181,14 @@ final class ServiceExportTests: XCTestCase {
         }
         let plist: [String: Any] = [
             "Tracks": [
-                "1": track(1, "One More Time", album: "Discovery", loved: true),
-                "2": track(2, "Aerodynamic", album: "Discovery"),
-                "3": track(3, "Digital Love", album: "Discovery"),
+                "1": track(1, "One More Time", album: "Discovery", loved: true, extra: ["Track Number": 1]),
+                "2": track(2, "Aerodynamic", album: "Discovery", extra: ["Track Number": 2]),
+                "3": track(3, "Digital Love", album: "Discovery", extra: ["Track Number": 3]),
                 "4": track(4, "Around the World", album: "Homework"),
                 "5": track(5, "Episode 1", album: "Podcast", extra: ["Podcast": true]),
+                "6": track(6, "Teachers", album: "Homework"),
+                "7": track(7, "Around the World (Clip)", album: "", extra: ["Has Video": true, "Music Video": true]),
+                "8": track(8, "A Film", album: "", extra: ["Has Video": true, "Movie": true]),
             ],
             "Playlists": [
                 ["Name": "Bibliothèque", "Master": true, "Playlist Items": [["Track ID": 1]]],
@@ -199,9 +202,37 @@ final class ServiceExportTests: XCTestCase {
         XCTAssertEqual(r.service, .appleMusic)
         XCTAssertEqual(r.export.tracks.map(\.title), ["One More Time"], "loved tracks become liked ones")
         XCTAssertEqual(r.export.albums.map(\.title), ["Discovery"], "three tracks of it are in the library, one of Homework")
-        XCTAssertEqual(r.export.playlists.map(\.name), ["Matin"])
+        XCTAssertEqual(r.export.albums.first?.tracks.map(\.title), ["One More Time", "Aerodynamic", "Digital Love"],
+                       "its songs come along, in order: kept as a playlist if the catalog lacks the album")
+        XCTAssertEqual(r.export.playlists.map(\.name), ["Matin", "Autres titres d'Apple Music"])
         XCTAssertEqual(r.export.playlists.first?.tracks.map(\.title), ["Digital Love", "Around the World"], "podcasts are skipped")
         XCTAssertEqual(r.export.playlists.first?.tracks.first?.duration, 300)
+        XCTAssertEqual(Set(r.export.playlists.last?.tracks.map(\.title) ?? []), ["Teachers", "Around the World (Clip)"],
+                       "every other song is kept, music videos too, not films")
+        XCTAssertEqual(r.export.playlists.last?.id, WebLibraryImport.appleOtherSongsPlaylistId, "the same at each import")
+        XCTAssertEqual(r.export.followArtistsLovedAtLeast, 2)
+        let again = ServiceExport.read([.init(name: "Bibliothèque.xml", data: data)])
+        XCTAssertEqual(again.export.playlists.map(\.id), r.export.playlists.map(\.id))
+    }
+
+    func testSpotifyLocalFilesAreKept() throws {
+        let json = #"{"playlists":[{"name":"Mix","items":[{"track":null,"localTrack":{"uri":"spotify:local:Daft+Punk:Discovery:One+More+Time%21:320"}}]}]}"#
+        let r = ServiceExport.read([.init(name: "Playlist1.json", data: Data(json.utf8))])
+        let t = try XCTUnwrap(r.export.playlists.first?.tracks.first)
+        XCTAssertEqual(t.title, "One More Time!")
+        XCTAssertEqual(t.artistName, "Daft Punk")
+        XCTAssertEqual(t.duration, 320)
+        XCTAssertEqual(t.releaseTitle, "Discovery")
+    }
+
+    func testTakeoutLikedSongsKeepTheirVideo() throws {
+        let r = ServiceExport.read([file("music library songs.csv", """
+        Video ID,Song Title,Album Title,Artist Names
+        sNY_2TEmzho,luther,GNX,"Kendrick Lamar, SZA"
+        """)])
+        let t = try XCTUnwrap((r.export.tracks + r.export.playlists.flatMap(\.tracks)).first)
+        XCTAssertEqual(t.videoId, "sNY_2TEmzho")
+        XCTAssertEqual(t.releaseTitle, "GNX")
     }
 
     func testGoogleTakeout() {

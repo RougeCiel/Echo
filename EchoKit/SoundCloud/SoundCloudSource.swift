@@ -97,6 +97,21 @@ public actor SoundCloudSource {
         return (try? await searchTracks(query, limit: limit))?.map(\.track) ?? []
     }
 
+    /// The upload of a song the catalog lacks, by one of its artists, of the
+    /// same length (an unknown length is not enough to be sure). For an
+    /// import: asked whatever the setting (playing it ignores it too).
+    /// Throws when SoundCloud could not be asked.
+    public func find(_ song: Track) async throws -> SoundCloudTrack? {
+        guard song.duration > 0, let first = song.artists.first?.name else { return nil }
+        let title = TextNormalizer.strippingEditionNoise(song.title)
+        let results = try await searchTracks("\(first) \(title)", limit: 20)
+        guard let hit = Self.best(results.map(\.track), for: song, artists: song.artists.map(\.name)) else { return nil }
+        // The 500 px cover rather than the 100 px one.
+        let artwork = hit.artworkURL.flatMap { URL(string: $0.absoluteString.replacingOccurrences(of: "-large.", with: "-t500x500.")) }
+        return SoundCloudTrack(id: hit.id, title: hit.title, artist: hit.artist, uploader: hit.uploader,
+                               duration: hit.duration, artworkURL: artwork ?? hit.artworkURL, pageURL: hit.pageURL)
+    }
+
     /// The SoundCloud track id of `listed` when its artist put it there
     /// (searched once, remembered).
     public func match(for listed: Track, in release: Release) async -> String? {

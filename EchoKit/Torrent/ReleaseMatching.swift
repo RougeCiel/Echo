@@ -278,6 +278,9 @@ public enum TextNormalizer {
         let patterns = [
             #"\s*[\(\[][^\)\]]*(deluxe|edition|remaster|expanded|anniversary|bonus|version|feat\.?|featuring|with )[^\)\]]*[\)\]]"#,
             #"\s+-\s+(single|ep)$"#,
+            // "Say My Name EP", "EGO DEATH (EP)": the kind, not the title.
+            #"\s*[\(\[](single|ep)[\)\]]"#,
+            #"\s+ep$"#,
             // Soundtrack attribution: "[From GTAVI: Original Score]", "(From \"Jaws\")".
             #"\s*[\(\[]\s*from\s+[^\)\]]+[\)\]]"#,
         ]

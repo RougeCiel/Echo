@@ -46,7 +46,8 @@ public struct TopShelfSnapshot: Codable, Equatable, Sendable {
                                link: DeepLink.album(releaseId).url))
             if recent.count == perSection { break }
         }
-        let liked = library.likedTracks.prefix(perSection).map {
+        // Catalog songs: a deep link opens those only.
+        let liked = library.likedTracks.filter { !$0.item.id.contains(":") }.prefix(perSection).map {
             Item(id: $0.item.id, title: "\($0.item.title) · \($0.item.artistLine)", imageURL: $0.item.artworkURL,
                  link: DeepLink.track($0.item.id).url)
         }

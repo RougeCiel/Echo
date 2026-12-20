@@ -69,6 +69,13 @@ public struct Playlist: Codable, Hashable, Sendable, Identifiable {
     /// out when nil, and older builds ignore the key.
     public var notes: String?
 
+    /// When an import last wrote it (nil: never). Edited since: the
+    /// listener's, an import only adds to it.
+    public var importedAt: Date?
+    /// The songs its source had at the last import: a song the listener
+    /// removed since is not added back.
+    public var importedTrackIds: [String]?
+
     public init(id: UUID = UUID(), name: String, notes: String? = nil, tracks: [Track] = [], createdAt: Date = Date(),
                 source: PlaylistSource? = nil) {
         self.id = id
@@ -83,6 +90,8 @@ public struct Playlist: Codable, Hashable, Sendable, Identifiable {
     /// The catalog's cover of a saved catalog playlist; nil: show `artworkURLs`.
     public var coverURL: URL? { source?.pictureURL }
     public var isHandMade: Bool { source == nil }
+    /// Changed in Echo since its last import (or never imported).
+    public var isEditedSinceImport: Bool { importedAt.map { updatedAt.timeIntervalSince($0) > 1 } ?? true }
 
     /// The covers to show for it: the first distinct ones, up to four.
     public var artworkURLs: [URL] { Self.covers(of: tracks) }
@@ -333,6 +342,34 @@ public struct UserLibrary: Codable, Equatable, Sendable {
         edit(id, at: date) { $0.tracks = tracks }
     }
 
+    /// An import brings a playlist up to date: its songs replaced, or, when
+    /// the listener changed it since, only the new ones added.
+    /// Returns whether it changed.
+    @discardableResult
+    public mutating func refreshImported(_ id: UUID, with tracks: [Track], addingOnly: Bool, at date: Date = Date()) -> Bool {
+        guard let old = playlists.first(where: { $0.id == id }) else { return false }
+        if addingOnly {
+            // New in the source since the last import, and not in it already.
+            let skip = Set(old.tracks.map(\.id)).union(old.importedTrackIds ?? [])
+            var seen = Set<String>()
+            let added = tracks.filter { !skip.contains($0.id) && seen.insert($0.id).inserted }
+            guard !added.isEmpty else { return false }
+            // Still the listener's: its import date is left as it was.
+            edit(id, at: date) { p in
+                p.tracks += added
+                p.importedTrackIds = tracks.map(\.id)
+            }
+        } else {
+            guard tracks.map(\.id) != old.tracks.map(\.id) else { return false }
+            edit(id, at: date) { p in
+                p.tracks = tracks
+                p.importedAt = date
+                p.importedTrackIds = tracks.map(\.id)
+            }
+        }
+        return true
+    }
+
     /// « Playlist 1 », « Playlist 2 »… the first number not taken.
     public var defaultPlaylistName: String {
         let names = Set(playlists.map(\.name))
@@ -541,12 +578,69 @@ public struct UserLibrary: Codable, Equatable, Sendable {
             .sorted { $0.updatedAt > $1.updatedAt }
         var folderIds = Set(folders.map(\.id))
         var taken = Set(folders.flatMap(\.playlistIds))
-        for var folder in newFolders where folderIds.insert(folder.id).inserted {
+        for var folder in newFolders {
             // Only playlists that exist and are not filed elsewhere.
-            folder.playlistIds = folder.playlistIds.filter { playlistIds.contains($0) && taken.insert($0).inserted }
-            folders.append(folder)
+            let children = folder.playlistIds.filter { playlistIds.contains($0) && taken.insert($0).inserted }
+            if folderIds.insert(folder.id).inserted {
+                folder.playlistIds = children
+                folders.append(folder)
+            } else if !children.isEmpty, let i = folders.firstIndex(where: { $0.id == folder.id }) {
+                // Already there: its new playlists join it (a change other devices take).
+                folders[i].playlistIds += children
+                folders[i].updatedAt = Date()
+            }
         }
         folders.sort { $0.createdAt > $1.createdAt }
+    }
+
+    /// Liked songs an import found: one song stays one like when an import
+    /// finds it elsewhere than the last time (the catalog has it now, or
+    /// YouTube, or SoundCloud), the catalog's copy winning. Two catalog
+    /// songs are never taken for one.
+    public mutating func mergeImported(likedTracks newLiked: [Saved<Track>], at date: Date = Date()) {
+        func elsewhere(_ t: Track) -> Bool { t.id.contains(":") }
+        func titleKey(_ t: Track) -> String { TextNormalizer.songKey(title: t.title, artist: nil) }
+        let same = Track.isSameSong
+        var liked = likedTracks
+        var byTitle: [String: [Int]] = [:]
+        var byISRC: [String: [Int]] = [:]
+        func index(_ i: Int) {
+            byTitle[titleKey(liked[i].item), default: []].append(i)
+            if let isrc = liked[i].item.isrc, !isrc.isEmpty { byISRC[isrc.uppercased(), default: []].append(i) }
+        }
+        var dropped = IndexSet()
+        func twin(of t: Track, where ok: (Track) -> Bool) -> Int? {
+            let candidates = (byTitle[titleKey(t)] ?? []) + (t.isrc.flatMap { byISRC[$0.uppercased()] } ?? [])
+            return candidates.first { !dropped.contains($0) && liked[$0].item.id != t.id && ok(liked[$0].item) && same(liked[$0].item, t) }
+        }
+        liked.indices.forEach(index)
+        var ids = Set(liked.map(\.item.id))
+        for new in newLiked {
+            let t = new.item
+            if ids.contains(t.id) {
+                // Liked already: a copy of it from elsewhere goes.
+                if !elsewhere(t), let i = twin(of: t, where: elsewhere) {
+                    removed["track:\(liked[i].item.id)"] = date
+                    dropped.insert(i)
+                }
+                continue
+            }
+            if let i = twin(of: t, where: { elsewhere($0) || elsewhere(t) }) {
+                if elsewhere(liked[i].item), !elsewhere(t) {
+                    // The catalog's copy replaces the other, at the same place.
+                    removed["track:\(liked[i].item.id)"] = date
+                    ids.remove(liked[i].item.id)
+                    liked[i] = Saved(t, addedAt: liked[i].addedAt)
+                    ids.insert(t.id)
+                }
+                continue
+            }
+            liked.append(new)
+            ids.insert(t.id)
+            index(liked.count - 1)
+        }
+        likedTracks = liked.enumerated().filter { !dropped.contains($0.offset) }.map(\.element)
+            .sorted { $0.addedAt > $1.addedAt }
     }
 
     private mutating func edit(_ id: UUID, at date: Date, _ change: (inout Playlist) -> Void) {
@@ -694,5 +788,23 @@ extension UserLibrary {
         let folderIds = Set(out.folders.map(\.id))
         out.pinned = pins.pinned.filter { playlistIds.contains($0) || folderIds.contains($0) }
         return out
+    }
+}
+
+extension Track {
+    /// One song under two ids (the catalog's and one kept from elsewhere):
+    /// the same ISRC, or the same title, a shared artist ("Simon &
+    /// Garfunkel" / "Simon") and the same length; of unknown length, the
+    /// title must be written the same ("Song (Acoustic Version)" is another).
+    public static func isSameSong(_ a: Track, _ b: Track) -> Bool {
+        if let x = a.isrc, let y = b.isrc, !x.isEmpty, x.caseInsensitiveCompare(y) == .orderedSame { return true }
+        guard TextNormalizer.songKey(title: a.title, artist: nil) == TextNormalizer.songKey(title: b.title, artist: nil) else { return false }
+        if a.duration > 0, b.duration > 0 {
+            guard abs(a.duration - b.duration) <= 5 else { return false }
+        } else if TextNormalizer.normalize(a.title) != TextNormalizer.normalize(b.title) {
+            return false
+        }
+        func names(_ t: Track) -> [String] { t.artists.flatMap { WebLibraryImport.credits($0.name) } }
+        return names(a).contains { x in names(b).contains { y in DeezerCatalog.sameArtist(x, y) } }
     }
 }

@@ -112,9 +112,22 @@ public actor YouTubeSource {
         return known.allSatisfy { unplayable.contains($0.videoId) }
     }
 
+    /// The id of a song kept from a YouTube video ("youtube:<video id>").
+    public static let idPrefix = "youtube:"
+
+    /// The video a song kept from YouTube plays: the one it was imported from.
+    public static func videoId(of track: Track) -> String? {
+        track.id.hasPrefix(idPrefix) ? String(track.id.dropFirst(idPrefix.count)) : nil
+    }
+
     /// The track's acceptable results, best first (cached).
     private func candidates(for track: Track) async -> [YouTubeMatch] {
         if let known = matches[track.id] { return known }
+        // Its own video first; searched for only once that one does not play.
+        if let video = Self.videoId(of: track), !unplayable.contains(video) {
+            return [YouTubeMatch(videoId: video, title: track.title, channel: "",
+                                 duration: track.duration > 0 ? track.duration : nil, kind: .upload, score: 100)]
+        }
         if let running = matching[track.id] { return await running.value }
         let task = Task { await self.search(track) }
         matching[track.id] = task
@@ -136,8 +149,9 @@ public actor YouTubeSource {
 
     /// The same, with fresh URLs (after a 403 or an expired URL): the cached stream for this track is dropped first.
     public func refreshedStream(for track: Track) async -> YouTubeStream? {
-        // A site's track (a SoundCloud file being built): YouTube has nothing to refresh.
-        guard !track.isFromSite else { return nil }
+        // A site's track (a SoundCloud file being built): YouTube has nothing to
+        // refresh, unless it is playing from YouTube (its SoundCloud copy failed).
+        guard !track.isFromSite || matches[track.id] != nil else { return nil }
         dropStreams(of: track)
         if let running = resolving[track.id] {
             // Started before the refresh: it may answer the old URLs. Its own caller may
@@ -150,6 +164,7 @@ public actor YouTubeSource {
     }
 
     private func dropStreams(of track: Track) {
+        if let own = Self.videoId(of: track) { streams[own] = nil }
         for match in matches[track.id] ?? [] { streams[match.videoId] = nil }
     }
 
@@ -207,8 +222,11 @@ public actor YouTubeSource {
 
     /// The best match that plays: one both clients refuse is passed over for the next
     /// (and for good); a failure stops at that match (nil, nothing cached).
-    private func resolve(_ track: Track) async -> YouTubeStream? {
-        for match in await candidates(for: track) where !unplayable.contains(match.videoId) {
+    private func resolve(_ track: Track, again: Bool = true) async -> YouTubeStream? {
+        let found = await candidates(for: track)
+        let own = Self.videoId(of: track)
+        let triedOwn = own.map { o in found.contains { $0.videoId == o } } ?? false
+        for match in found where !unplayable.contains(match.videoId) {
             if let cached = streams[match.videoId], cached.expires.timeIntervalSinceNow > Self.expiryMargin { return cached }
             var refused = true
             for client in [YouTubeClient.iOSProducer, .visionOS] {
@@ -223,6 +241,10 @@ public actor YouTubeSource {
             guard refused else { return nil }
             log.notice("\(match.videoId, privacy: .public) does not play: the next match for \(track.id, privacy: .public)")
             unplayable.insert(match.videoId)
+        }
+        // Its own video removed or private: the song is searched for.
+        if again, triedOwn, let own, unplayable.contains(own), matches[track.id] == nil {
+            return await resolve(track, again: false)
         }
         return nil
     }
