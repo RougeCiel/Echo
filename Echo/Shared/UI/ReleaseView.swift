@@ -120,7 +120,7 @@ struct ReleaseView: View {
                 .font(MonoFont.body)
             let rest = [r.year.map(String.init),
                         (release?.tracks.count ?? r.trackCount).map(Format.titles),
-                        release.flatMap { Format.totalLength($0.tracks.reduce(0) { $0 + $1.duration }) }]
+                        release.flatMap(Self.length)]
                 .compactMap { $0 }
             if !rest.isEmpty {
                 Text(rest.joined(separator: " • "))
@@ -130,13 +130,27 @@ struct ReleaseView: View {
         }
     }
 
+    /// The release's length: in minutes, or a single's own (3:30, which
+    /// minutes rounded to « 4 min »).
+    private static func length(_ release: Release) -> String? {
+        let total = release.tracks.reduce(0) { $0 + $1.duration }
+        guard release.tracks.count == 1 else { return Format.totalLength(total) }
+        return total > 0 ? Format.duration(total) : nil
+    }
+
     private var actions: some View {
         HStack(spacing: 10 * Metrics.scale) {
             Button {
                 if !tracks.isEmpty { player.play(tracks) }
             } label: { Label("Lire", systemImage: "play.fill").lineLimit(1).fixedSize() }
                 .buttonStyle(MonoPrimaryButtonStyle())
+                #if os(tvOS)
+                // Focusable while the tracks load (the press waits for them),
+                // so that the page opens on it.
+                .initialFocus()
+                #else
                 .disabled(tracks.isEmpty)
+                #endif
             Button {
                 player.playShuffled(tracks)
             } label: {
@@ -242,13 +256,21 @@ struct ArtistLinks: View {
     let artists: [ArtistRef]
 
     var body: some View {
+        #if os(tvOS)
+        // The comma rides with the name before it, and the names stand apart
+        // by the room a focus plate needs: a comma of its own, padded clear
+        // of the plates, read « Showtek  ,  Suraya ».
+        HStack(spacing: 24) {
+            ForEach(Array(artists.enumerated()), id: \.offset) { i, artist in
+                name(artist, comma: i < artists.count - 1)
+            }
+        }
+        .lineLimit(1)
+        #else
         HStack(spacing: 0) {
             ForEach(Array(artists.enumerated()), id: \.offset) { i, artist in
                 if i > 0 {
                     Text(verbatim: ", ").foregroundStyle(Mono.mutedForeground)
-                        #if os(tvOS)
-                        .padding(.horizontal, 12) // clear of the focus plate
-                        #endif
                 }
                 if artist.id.isEmpty {
                     Text(artist.name).foregroundStyle(Mono.foreground)
@@ -263,7 +285,25 @@ struct ArtistLinks: View {
             }
         }
         .lineLimit(1)
+        #endif
     }
+
+    #if os(tvOS)
+    @ViewBuilder
+    private func name(_ artist: ArtistRef, comma: Bool) -> some View {
+        let separator = Text(verbatim: comma ? "," : "")
+        if artist.id.isEmpty {
+            (Text(artist.name) + separator).foregroundStyle(Mono.foreground)
+        } else {
+            NavigationLink(value: ArtistLink(id: artist.id)) {
+                (Text(artist.name) + separator)
+                    .fontWeight(.semibold)
+                    .monoLinkForeground(Mono.foreground)
+            }
+            .buttonStyle(MonoTextLinkButtonStyle())
+        }
+    }
+    #endif
 }
 
 /// Icon only on a phone's narrow header, icon and title elsewhere.

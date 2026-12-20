@@ -40,6 +40,14 @@ struct LibraryFilterBar: View {
                     .buttonStyle(MonoPillButtonStyle(selected: filter == f))
                     .accessibilityAddTraits(filter == f ? .isSelected : [])
                 }
+                #if os(tvOS)
+                // The library search, on a page of its own: the tab carries
+                // no search field on a TV.
+                NavigationLink(value: LibraryRoute.search) {
+                    Label("Rechercher", systemImage: "magnifyingglass")
+                }
+                .buttonStyle(MonoPillButtonStyle(selected: false))
+                #endif
             }
             .padding(.horizontal, Metrics.pagePadding)
             .padding(.vertical, 8 * Metrics.scale)
