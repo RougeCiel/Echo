@@ -884,6 +884,7 @@ final class PlayerController {
             // the first ready.
             if await playFromDirectSource(track, at: i) { return }
             if await youtubeOutcome(track, at: i, remember: noTorrent) { return }
+            let youtubeHasNone = youtubeMayPlay(track) ? await YouTubeSource.shared.knowsNoVideo(of: track) : false
             guard generation == g, index == i, !Task.isCancelled else { return }
             unavailable.insert(track.id)
             if track.releaseId == nil {
@@ -891,10 +892,19 @@ final class PlayerController {
                 phase = .failed(SourceSettings.shared.youtubeFallback
                                 ? "Ce titre n'a pas été trouvé sur YouTube pour le moment."
                                 : "Ce titre se lit depuis YouTube : activez YouTube dans Réglages › Sources.")
+            } else if youtubeMayPlay(track) {
+                // YouTube failed too: said so, the torrent's own error ("no peer") hid it.
+                phase = .failed(youtubeHasNone
+                                ? DownloadManager.DownloadFailure.nowhere(track.title).localizedDescription
+                                : "Aucune source pour « \(track.title) » : aucun torrent ne le lit et YouTube ne répond pas pour l'instant. Réessayez plus tard.")
             } else {
                 phase = .failed(error.localizedDescription)
             }
-            if !hasNext { endLoadingTask() }
+            // Nothing the listener asked for plays: the failure stays shown, autoplay does not
+            // follow with songs they did not ask for.
+            let stopHere = nothingAskedForPlays
+            if !hasNext || stopHere { endLoadingTask() }
+            if stopHere { return }
             // Skip to the next track after a moment, like a dead link in a playlist.
             try? await Task.sleep(nanoseconds: 1_500_000_000)
             if !Task.isCancelled, generation == g, index == i, hasNext { next() }
@@ -931,6 +941,7 @@ final class PlayerController {
             // the first one ready plays.
             let batch = session.canReuse(pool[next].infoHash)
                 ? [pool[next]] : Array(pool[next..<min(next + Self.raceWidth, pool.count)])
+            let metadataTimeout: TimeInterval = next == 0 ? 25 : Self.laterRaceMetadataTimeout
             next += batch.count
             // Shown while nothing plays; behind YouTube, the source line stays YouTube's.
             if race.winner == nil {
@@ -943,7 +954,7 @@ final class PlayerController {
                 var links: [(magnet: String, infoHash: String)] = []
                 for c in batch { links.append((await StreamCache.startLink(for: c), c.infoHash)) }
                 try Task.checkCancellation()
-                let result = try await session.race(links, matcher: matcher) { [weak self] status in
+                let result = try await session.race(links, matcher: matcher, metadataTimeout: metadataTimeout) { [weak self] status in
                     guard let self, self.generation == g else { return }
                     // Behind YouTube (modes 1 and 2): its progress, not the source's.
                     if self.isYouTube {
@@ -1010,6 +1021,11 @@ final class PlayerController {
             }
         }
         throw lastError
+    }
+
+    /// Whether every track the listener queued failed (autoplay's aside; a radio goes on).
+    private var nothingAskedForPlays: Bool {
+        radioName == nil && queue.allSatisfy { autoplayIds.contains($0.id) || unavailable.contains($0.id) }
     }
 
     /// The release's torrents, best first (the one picked earlier first), at most 6.
@@ -1439,6 +1455,10 @@ final class PlayerController {
 
     /// Torrents started at once for a track (the first one ready plays).
     nonisolated static let raceWidth = 3
+    /// How long the torrents raced after a first batch failed wait for their metadata
+    /// (the first batch: 25 s). Ranked lower, often dead (stale seeder counts): the full
+    /// wait only delayed the fallback (YouTube, the failure message) past 30 s.
+    nonisolated static let laterRaceMetadataTimeout: TimeInterval = 15
 
     /// A torrent that does not hold the release's track: not offered again.
     private func discard(_ candidate: TorrentCandidate, of release: Release) async {

@@ -116,6 +116,26 @@ final class ReleaseMatchingTests: XCTestCase {
         XCTAssertEqual(ranked.count, 1)
     }
 
+    func testAPackOlderThanANewSingleCannotHoldIt() {
+        let artist = [ArtistRef(id: "g", name: "David Guetta")]
+        let single = Release(id: "1", title: "Gimme That Shit Hard", artists: artist, kind: .single,
+                             releaseDate: Date(timeIntervalSince1970: 1_797_000_000)) // December 2026
+        func candidate(_ name: String, _ hash: String) -> TorrentCandidate {
+            TorrentCandidate(name: name, infoHash: String(repeating: hash, count: 40), size: 3_000_000_000, seeders: 20, leechers: 0, provider: "t")
+        }
+        let packs = [
+            candidate("David Guetta Discography (2002-2011) [FLAC]", "A"),
+            candidate("David Guetta - 2023 - EP's Collection [FLAC]", "B"),
+            candidate("DAVID GUETTA TRACKS COLLECTION.2026.FLAC.[16bit.44.1khz]-EICHBAUM", "C"),
+            candidate("David Guetta - Discography [FLAC]", "D"),
+        ]
+        XCTAssertEqual(Set(ReleaseMatching.rank(packs, for: single).map(\.candidate.infoHash.first)), ["C", "D"])
+        // An album's catalog year may be a reissue's: older packs may hold it.
+        let album = Release(id: "2", title: "Nothing But The Beat", artists: artist, kind: .album,
+                            releaseDate: Date(timeIntervalSince1970: 1_355_000_000)) // 2012 edition
+        XCTAssertEqual(ReleaseMatching.rank(packs, for: album).count, 4)
+    }
+
     func testMagnetCarriesHashNameAndTrackers() {
         let m = MagnetLink.make(infoHash: "805f621e868a4faf9856ccf7860a176aa0ec17b3", name: "Daft Punk - Discovery [FLAC]")
         XCTAssertTrue(m.hasPrefix("magnet:?xt=urn:btih:805F621E868A4FAF9856CCF7860A176AA0EC17B3&dn=Daft%20Punk"))
@@ -187,6 +207,32 @@ final class TrackFileMatcherTests: XCTestCase {
         XCTAssertEqual(index("Song (Live)", 2, disc: 2, discs: 2, in: files), 3)
         let prefixed = ["Album/1-01 Intro.flac", "Album/2-01 Reprise.flac"]
         XCTAssertEqual(index("Reprise", 1, disc: 2, discs: 2, in: prefixed), 1)
+    }
+
+    func testPacksOfTheArtistWithoutTheSongChooseNoFile() {
+        // Names from the packs tried for a 2026 single (the Apple TV QA run): it is in none of them.
+        let tracks = ["005 David Guetta .Titanium (feat. Sia).flac", "018 David Guetta .Play Hard (feat. Ne-Yo & Akon).flac",
+                      "058 David Guetta .Play Hard (feat. Ne-Yo & Akon) [New Edit].flac", "130 David Guetta & Avicii .Sunshine.flac"]
+        let eps = ["2023 - Party Till Sunrise (EP)/01. David Guetta, Becky Hill, Ella Henderson - Crazy What Love Can Do.flac",
+                   "2023 - Party Till Sunrise (EP)/04. David Guetta, Akon, Ne-Yo - Play Hard.flac",
+                   "2023 - Sunset (EP)/01. David Guetta, Kelly Rowland - When Love Takes Over.flac", "David Guetta - EP's Collection.m3u8"]
+        XCTAssertNil(index("Gimme That Shit Hard", 1, in: tracks))
+        XCTAssertNil(index("Gimme That Shit Hard", 1, in: eps))
+        XCTAssertEqual(index("Play Hard", 5, in: eps), 1)
+        XCTAssertEqual(index("Titanium (feat. Sia)", 1, in: tracks), 0)
+    }
+
+    func testTheDefaultVersionNeedNotBeNamed() {
+        // A single's catalog title names its version; the file of a one-song torrent often does not.
+        XCTAssertEqual(index("On The Floor (Radio Edit)", 1, in: ["Jennifer Lopez - On The Floor (Feat. Pitbull).mp3"]), 0)
+        XCTAssertEqual(index("Levels (Original Mix)", nil, in: ["Avicii - Levels.flac"]), 0)
+        XCTAssertEqual(index("Wonderwall (Remastered 2014)", nil, in: ["Oasis/03 - Wonderwall.flac"]), 0)
+        // Named, it still picks that version over another of the same song.
+        let versions = ["Single/01 - Song (Extended Mix).flac", "Single/02 - Song (Radio Edit).flac"]
+        XCTAssertEqual(index("Song (Radio Edit)", nil, in: versions), 1)
+        XCTAssertEqual(index("Song (Extended Mix)", nil, in: versions), 0)
+        // Another version is still not the song.
+        XCTAssertNil(index("Song (Radio Edit)", nil, in: ["Single/01 - Song (Live).flac"]))
     }
 
     func testNormalizer() {
