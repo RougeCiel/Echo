@@ -40,10 +40,15 @@ struct HeadphoneView: View {
             } header: {
                 header("Casque actuel")
             } footer: {
-                Text("La correction ramène la réponse du casque vers une courbe neutre, d'après les mesures publiées par le projet AutoEQ. Elle s'applique avant l'égaliseur, qui reste disponible pour vos goûts.")
-                    .foregroundStyle(Mono.mutedForeground)
+                SettingsFooter(Self.intro)
             }
+            .settingsHelp(Self.intro)
             Section {
+                #if os(tvOS)
+                // A row that opens the keyboard when clicked: a searchable page
+                // on Apple TV opens straight into the full-screen keyboard.
+                SettingsTextRow("Rechercher", text: $query, placeholder: "Marque ou modèle")
+                #endif
                 switch state {
                 case .loading:
                     HStack { ProgressView(); Text("Chargement de la liste…").foregroundStyle(Mono.mutedForeground) }
@@ -70,6 +75,9 @@ struct HeadphoneView: View {
             } header: {
                 header("Mesures AutoEQ")
             }
+            #if os(tvOS)
+            .settingsHelp("Cherchez votre casque par sa marque ou son modèle, par exemple « Sennheiser HD 600 » ou « AirPods Pro », puis choisissez-le dans la liste.")
+            #endif
         }
         .formStyle(.grouped)
         #if !os(tvOS)
@@ -78,32 +86,41 @@ struct HeadphoneView: View {
         .background(Mono.background.ignoresSafeArea())
         #if os(iOS)
         .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: Text("Sennheiser HD 600, AirPods Pro…"))
-        #else
+        #elseif os(macOS)
         .searchable(text: $query, prompt: Text("Sennheiser HD 600, AirPods Pro…"))
         #endif
-        .navigationTitle("Correction casque")
+        .settingsPage("Correction casque", symbol: "headphones", intro: Self.intro)
         .task { if entries.isEmpty { await load() } }
     }
+
+    private static let intro = "La correction ramène la réponse du casque vers une courbe neutre, d'après les mesures publiées par le projet AutoEQ. Elle s'applique avant l'égaliseur, qui reste disponible pour vos goûts."
 
     private var results: [AutoEQEntry] { AutoEQIndex.search(query, in: entries) }
 
     private func row(_ entry: AutoEQEntry) -> some View {
         HStack {
             VStack(alignment: .leading, spacing: 2) {
-                Text(entry.name).foregroundStyle(Mono.foreground)
+                Text(entry.name).foregroundStyle(Self.rowForeground)
                 Text([entry.source, entry.rig].compactMap { $0 }.joined(separator: " · "))
                     .font(MonoFont.secondary)
-                    .foregroundStyle(Mono.mutedForeground)
+                    .settingsValue()
             }
             Spacer()
             if applying == entry {
                 ProgressView()
             } else if audio.effects.headphone?.name == entry.name, audio.effects.headphone?.source == entry.source {
-                Image(systemName: "checkmark").foregroundStyle(Mono.foreground)
+                Image(systemName: "checkmark").foregroundStyle(Self.rowForeground)
             }
         }
         .contentShape(Rectangle())
     }
+
+    #if os(tvOS)
+    /// The system's: dark on the white platter of the focused row.
+    private static let rowForeground = HierarchicalShapeStyle.primary
+    #else
+    private static let rowForeground = Mono.foreground
+    #endif
 
     private func header(_ text: LocalizedStringKey) -> some View {
         Text(text).font(MonoFont.eyebrow).textCase(.uppercase).foregroundStyle(Mono.mutedForeground)

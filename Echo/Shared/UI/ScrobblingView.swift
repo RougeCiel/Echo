@@ -13,30 +13,41 @@ struct ScrobblingView: View {
             } header: {
                 header("ListenBrainz")
             } footer: {
-                Text("Colle le jeton de ton profil ListenBrainz (listenbrainz.org › Paramètres). Pour un serveur Maloja, indique son adresse suivie de /apis/listenbrainz et une clé d'API Maloja.")
-                    .foregroundStyle(Mono.mutedForeground)
+                SettingsFooter(Self.listenBrainzFooter)
             }
+            .settingsHelp(Self.listenBrainzFooter)
             Section {
                 AccountSection(kind: .lastFM)
             } header: {
                 header("Last.fm")
             } footer: {
-                Text("Last.fm demande une clé d'API propre à chaque application : crée-la sur last.fm/api/account/create, puis colle la clé et le secret ici avant de te connecter.")
-                    .foregroundStyle(Mono.mutedForeground)
+                SettingsFooter(Self.lastFMFooter)
             }
+            .settingsHelp(Self.lastFMFooter)
             Section {
                 AccountSection(kind: .libreFM)
             } header: {
                 header("Libre.fm")
             }
+            .settingsHelp("Connectez-vous avec le nom d'utilisateur et le mot de passe de votre compte libre.fm.")
         }
         .formStyle(.grouped)
         #if !os(tvOS)
         .scrollContentBackground(.hidden)
         #endif
         .background(Mono.background.ignoresSafeArea())
-        .navigationTitle("Scrobbling")
+        .settingsPage("Scrobbling", symbol: "music.note.list",
+                      intro: "Envoyez vos écoutes à ListenBrainz, Last.fm ou Libre.fm : votre historique y est gardé, avec ce que vous écoutez sur vos autres apps.")
     }
+
+    #if os(tvOS)
+    /// No pasting on Apple TV; an iPhone nearby offers its keyboard instead.
+    private static let listenBrainzFooter = "Saisissez le jeton de votre profil ListenBrainz (listenbrainz.org › Paramètres) ; le clavier de votre iPhone peut servir. Pour un serveur Maloja, indiquez son adresse suivie de /apis/listenbrainz et une clé d'API Maloja."
+    private static let lastFMFooter = "Last.fm demande une clé d'API propre à chaque application : créez-la sur last.fm/api/account/create, puis saisissez la clé et le secret ici avant de vous connecter."
+    #else
+    private static let listenBrainzFooter = "Collez le jeton de votre profil ListenBrainz (listenbrainz.org › Paramètres). Pour un serveur Maloja, indiquez son adresse suivie de /apis/listenbrainz et une clé d'API Maloja."
+    private static let lastFMFooter = "Last.fm demande une clé d'API propre à chaque application : créez-la sur last.fm/api/account/create, puis collez la clé et le secret ici avant de vous connecter."
+    #endif
 
     private func header(_ text: String) -> some View {
         Text(text).font(MonoFont.eyebrow).textCase(.uppercase).foregroundStyle(Mono.mutedForeground)
@@ -74,7 +85,17 @@ private struct AccountSection: View {
                     .monoRow()
             } else {
                 fields
+                #if os(tvOS)
+                // Above the button: nothing after the last row that takes the focus can be seen.
+                if let error {
+                    Label(error, systemImage: "exclamationmark.triangle")
+                        .foregroundStyle(Mono.warning)
+                }
+                #endif
                 Button {
+                    #if os(tvOS)
+                    guard canSignIn else { error = missingFields; return }
+                    #endif
                     Task { await signIn() }
                 } label: {
                     HStack {
@@ -82,13 +103,21 @@ private struct AccountSection: View {
                         if working { Spacer(); ProgressView() }
                     }
                 }
+                #if os(tvOS)
+                // Never disabled: a disabled button cannot take the focus;
+                // pressed too early, it says what is missing.
+                .disabled(working)
+                #else
                 .disabled(working || !canSignIn)
+                #endif
                 .monoRow()
+                #if !os(tvOS)
                 if let error {
                     Label(error, systemImage: "exclamationmark.triangle")
                         .foregroundStyle(Mono.warning)
                         .monoRow()
                 }
+                #endif
             }
         }
         .onAppear {
@@ -100,6 +129,21 @@ private struct AccountSection: View {
 
     @ViewBuilder
     private var fields: some View {
+        #if os(tvOS)
+        // Rows with their label and value: a TV text field loses its label once filled.
+        switch kind {
+        case .listenBrainz:
+            SettingsTextRow("Jeton", text: $token, secure: true)
+            SettingsTextRow("Serveur", text: $serverURL, placeholder: "Par défaut (api.listenbrainz.org)")
+        case .lastFM, .libreFM:
+            if kind == .lastFM {
+                SettingsTextRow("Clé d'API", text: $apiKey)
+                SettingsTextRow("Secret", text: $apiSecret, secure: true)
+            }
+            SettingsTextRow("Nom d'utilisateur", text: $username)
+            SettingsTextRow("Mot de passe", text: $password, secure: true)
+        }
+        #else
         switch kind {
         case .listenBrainz:
             SecureField("Jeton", text: $token).monoRow()
@@ -119,7 +163,18 @@ private struct AccountSection: View {
                 .textContentType(.password)
                 .monoRow()
         }
+        #endif
     }
+
+    #if os(tvOS)
+    private var missingFields: String {
+        switch kind {
+        case .listenBrainz: return "Saisissez d'abord votre jeton."
+        case .lastFM: return "Saisissez d'abord la clé d'API, le secret, le nom d'utilisateur et le mot de passe."
+        case .libreFM: return "Saisissez d'abord le nom d'utilisateur et le mot de passe."
+        }
+    }
+    #endif
 
     private var canSignIn: Bool {
         switch kind {

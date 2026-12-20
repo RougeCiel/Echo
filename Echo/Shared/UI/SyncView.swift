@@ -15,6 +15,11 @@ struct SyncView: View {
     @State private var typedCode = ""
     @State private var badCode = false
     @State private var copied = false
+    #if os(tvOS)
+    /// The device whose « Oublier » is being confirmed.
+    @State private var forgetting: SyncCenter.Device?
+    @FocusState private var wifiFocused: Bool
+    #endif
 
     var body: some View {
         Form {
@@ -26,6 +31,15 @@ struct SyncView: View {
             nearbySection
             if !center.devices.isEmpty { devicesSection }
         }
+        #if os(tvOS)
+        // The Wi-Fi switch is focused first, not the name.
+        .defaultFocus($wifiFocused, true)
+        .confirmationDialog("Oublier « \(forgetting?.name ?? "") » ?", isPresented: Binding(
+            get: { forgetting != nil }, set: { if !$0 { forgetting = nil } }
+        ), titleVisibility: .visible, presenting: forgetting) { device in
+            Button("Oublier cet appareil", role: .destructive) { center.forget(device) }
+        }
+        #endif
         .formStyle(.grouped)
         #if !os(tvOS)
         .scrollContentBackground(.hidden)
@@ -34,7 +48,7 @@ struct SyncView: View {
         }
         #endif
         .background(Mono.background.ignoresSafeArea())
-        .navigationTitle("Synchronisation")
+        .settingsPage("Synchronisation", symbol: "arrow.triangle.2.circlepath", intro: Self.intro)
         .alert("Code d'un autre appareil", isPresented: $enteringCode) {
             TextField("ABCD-EFGH-JKLM", text: $typedCode)
                 .autocorrectionDisabled()
@@ -85,10 +99,19 @@ struct SyncView: View {
                 .monoRow()
             }
         } footer: {
-            Text("Titres aimés, albums, artistes suivis, playlists et dossiers, historique d'écoute, récap et goûts. Sans serveur ni compte : vos appareils s'échangent directement leurs données. Les téléchargements et les réglages restent propres à chaque appareil.")
-                .foregroundStyle(Mono.mutedForeground)
+            SettingsFooter(Self.overviewFooter)
         }
+        .settingsHelp(Self.overviewFooter)
     }
+
+    #if os(tvOS)
+    /// Shown first, the Wi-Fi switch focused: how to pair this Apple TV.
+    private static let intro = "Titres aimés, albums, playlists, historique d'écoute, récap et goûts, sur tous vos appareils, sans serveur ni compte. Activez « Sur le même Wi-Fi » ici et sur votre iPhone, votre iPad ou votre Mac, puis saisissez-y le code de cette Apple TV : dès qu'ils sont ouverts sur le même réseau, ils se synchronisent."
+    #else
+    private static let intro = overviewFooter
+    #endif
+
+    private static let overviewFooter = "Titres aimés, albums, artistes suivis, playlists et dossiers, historique d'écoute, récap et goûts. Sans serveur ni compte : vos appareils s'échangent directement leurs données. Les téléchargements et les réglages restent propres à chaque appareil."
 
     @ViewBuilder
     private var statusLine: some View {
@@ -121,19 +144,25 @@ struct SyncView: View {
 
     private var thisDevice: some View {
         Section {
+            #if os(tvOS)
+            SettingsTextRow("Nom", text: $center.deviceName)
+            #else
             LabeledContent("Nom") {
                 TextField("Nom", text: $center.deviceName)
                     .multilineTextAlignment(.trailing)
                     .autocorrectionDisabled()
             }
             .monoRow()
+            #endif
         } header: {
             LibraryHeader("Cet appareil")
         } footer: {
-            Text("Le nom sous lequel vos autres appareils le voient.")
-                .foregroundStyle(Mono.mutedForeground)
+            SettingsFooter(Self.nameFooter)
         }
+        .settingsHelp(Self.nameFooter)
     }
+
+    private static let nameFooter = "Le nom sous lequel vos autres appareils le voient."
 
     // MARK: Shared folder
 
@@ -191,6 +220,9 @@ struct SyncView: View {
     private var nearbySection: some View {
         Section {
             Toggle("Sur le même Wi-Fi", isOn: $center.nearbyEnabled)
+                #if os(tvOS)
+                .focused($wifiFocused)
+                #endif
                 .monoRow()
             if center.nearbyEnabled {
                 VStack(alignment: .leading, spacing: 6) {
@@ -214,35 +246,49 @@ struct SyncView: View {
                 }
                 .monoRow()
                 #endif
+                #if os(tvOS)
+                // Above the button: after the last row that takes the focus,
+                // nothing can be scrolled into view on Apple TV.
+                nearbyNow
+                #endif
                 Button {
                     enteringCode = true
                 } label: {
                     Label("Saisir le code d'un autre appareil…", systemImage: "keyboard")
                 }
                 .monoRow()
-                if center.nearbyNow.isEmpty {
-                    HStack(spacing: 10) {
-                        ProgressView().controlSize(.small)
-                        Text("Recherche de vos appareils sur ce réseau…")
-                            .font(MonoFont.secondary).foregroundStyle(Mono.mutedForeground)
-                    }
-                    .monoRow()
-                } else {
-                    ForEach(center.nearbyNow.sorted { $0.value < $1.value }, id: \.key) { _, name in
-                        HStack(spacing: 10) {
-                            Circle().fill(Color.green).frame(width: 8, height: 8)
-                            Text(name)
-                            Spacer()
-                            Text("À proximité").font(MonoFont.secondary).foregroundStyle(Mono.mutedForeground)
-                        }
-                        .monoRow()
-                    }
-                }
+                #if !os(tvOS)
+                nearbyNow
+                #endif
             }
         } header: {
             LibraryHeader("Wi-Fi")
         } footer: {
-            Text(Self.nearbyFooter).foregroundStyle(Mono.mutedForeground)
+            SettingsFooter(Self.nearbyFooter)
+        }
+        .settingsHelp(Self.nearbyFooter)
+    }
+
+    /// The devices of this code on the network right now, or the search.
+    @ViewBuilder
+    private var nearbyNow: some View {
+        if center.nearbyNow.isEmpty {
+            HStack(spacing: 10) {
+                ProgressView().controlSize(.small)
+                Text("Recherche de vos appareils sur ce réseau…")
+                    .font(MonoFont.secondary).foregroundStyle(Mono.mutedForeground)
+            }
+            .monoRow()
+        } else {
+            ForEach(center.nearbyNow.sorted { $0.value < $1.value }, id: \.key) { _, name in
+                HStack(spacing: 10) {
+                    Circle().fill(Color.green).frame(width: 8, height: 8)
+                    Text(name)
+                    Spacer()
+                    Text("À proximité").font(MonoFont.secondary).foregroundStyle(Mono.mutedForeground)
+                }
+                .monoRow()
+            }
         }
     }
 
@@ -257,33 +303,49 @@ struct SyncView: View {
     private var devicesSection: some View {
         Section {
             ForEach(center.devices) { device in
-                HStack(spacing: 12) {
-                    Image(systemName: device.symbol)
-                        .frame(width: 28)
-                        .foregroundStyle(Mono.mutedForeground)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(device.name)
-                        TimelineView(.periodic(from: .now, by: 30)) { context in
-                            Text(center.nearbyNow[device.id] != nil ? "À proximité" : "Vu \(Self.relative(device.seenAt, now: context.date))")
-                                .font(MonoFont.secondary)
-                                .foregroundStyle(Mono.mutedForeground)
+                #if os(tvOS)
+                // A row of text cannot take the focus on Apple TV, nor open
+                // a context menu: a button asks to forget the device.
+                Button { forgetting = device } label: { deviceRow(device) }
+                #else
+                deviceRow(device)
+                    .contextMenu {
+                        Button(role: .destructive) { center.forget(device) } label: {
+                            Label("Oublier cet appareil", systemImage: "trash")
                         }
                     }
-                }
-                .accessibilityElement(children: .combine)
-                .contextMenu {
-                    Button(role: .destructive) { center.forget(device) } label: {
-                        Label("Oublier cet appareil", systemImage: "trash")
-                    }
-                }
-                .monoRow()
+                    .monoRow()
+                #endif
             }
         } header: {
             LibraryHeader("Vos autres appareils")
         } footer: {
-            Text("Leurs écoutes s'ajoutent à votre récap.")
-                .foregroundStyle(Mono.mutedForeground)
+            SettingsFooter(Self.devicesFooter)
         }
+        .settingsHelp(Self.devicesFooter)
+    }
+
+    #if os(tvOS)
+    private static let devicesFooter = "Leurs écoutes s'ajoutent à votre récap. Cliquez sur un appareil pour l'oublier."
+    #else
+    private static let devicesFooter = "Leurs écoutes s'ajoutent à votre récap."
+    #endif
+
+    private func deviceRow(_ device: SyncCenter.Device) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: device.symbol)
+                .frame(width: 28 * Metrics.scale)
+                .settingsValue()
+            VStack(alignment: .leading, spacing: 2) {
+                Text(device.name)
+                TimelineView(.periodic(from: .now, by: 30)) { context in
+                    Text(center.nearbyNow[device.id] != nil ? "À proximité" : "Vu \(Self.relative(device.seenAt, now: context.date))")
+                        .font(MonoFont.secondary)
+                        .settingsValue()
+                }
+            }
+        }
+        .accessibilityElement(children: .combine)
     }
 
     // MARK: Helpers

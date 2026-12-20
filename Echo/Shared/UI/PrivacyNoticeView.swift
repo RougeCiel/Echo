@@ -18,13 +18,19 @@ enum PrivacyNotice {
 struct PrivacyNoticeView: View {
     /// Shown as the first-launch sheet: a button closes it.
     var onAccept: (() -> Void)?
+    #if os(tvOS)
+    @Environment(\.dismiss) private var dismiss
+    #endif
 
     var body: some View {
         #if os(tvOS)
+        // In the settings too: a page with nothing focusable can neither
+        // scroll nor hand the Menu button to the navigation, which then
+        // quits the app. « OK » goes back, as Menu does.
         if let onAccept {
-            tvSheet(onAccept)
+            tvSheet("J'ai compris", action: onAccept)
         } else {
-            page
+            tvSheet("OK") { dismiss() }
         }
         #else
         page
@@ -34,8 +40,8 @@ struct PrivacyNoticeView: View {
     #if os(tvOS)
     /// On Apple TV the text cannot scroll (nothing in it takes the focus):
     /// the whole screen, the text in full and the button always in reach,
-    /// focused from the start. The Menu button accepts too.
-    private func tvSheet(_ onAccept: @escaping () -> Void) -> some View {
+    /// focused from the start.
+    private func tvSheet(_ button: String, action: @escaping () -> Void) -> some View {
         VStack(alignment: .leading, spacing: 28) {
             Label(PrivacyNotice.title, systemImage: "network.badge.shield.half.filled")
                 .font(.title3.weight(.semibold))
@@ -46,8 +52,8 @@ struct PrivacyNoticeView: View {
                     .foregroundStyle(Mono.foreground)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            Button(action: onAccept) {
-                Text("J'ai compris").frame(minWidth: 400)
+            Button(action: action) {
+                Text(button).frame(minWidth: 400)
             }
             .prefersDefaultFocus(true, in: namespace)
             .frame(maxWidth: .infinity)
@@ -57,7 +63,6 @@ struct PrivacyNoticeView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .focusScope(namespace)
         .background(Mono.background.ignoresSafeArea())
-        .onExitCommand(perform: onAccept)
     }
     #endif
 
@@ -106,9 +111,13 @@ private struct PrivacyNoticeOnFirstLaunch: ViewModifier {
 
     func body(content: Content) -> some View {
         #if os(tvOS)
-        // A sheet is too short on a TV for the whole notice.
+        // A sheet is too short on a TV for the whole notice. Only « J'ai
+        // compris » closes it: Menu would close it without saving, and the
+        // notice would come back at every launch.
         content.fullScreenCover(isPresented: Binding(get: { !accepted }, set: { _ in })) {
             PrivacyNoticeView { accepted = true }
+                .interactiveDismissDisabled()
+                .onExitCommand {}
                 .preferredColorScheme(.dark)
         }
         #else
