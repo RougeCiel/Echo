@@ -349,6 +349,16 @@ private struct TVRoot: View {
             }
         }
         .background(Mono.background.ignoresSafeArea())
+        // The remote's Play/Pause, wherever the focus is.
+        .onPlayPauseCommand {
+            if player.current != nil { player.togglePlayPause() }
+        }
+        // A track that cannot play says why on every tab, not only on À l'écoute.
+        .onChange(of: player.phase) { _, phase in
+            if case .failed(let message) = phase {
+                ToastCenter.shared.show(message, symbol: "exclamationmark.triangle")
+            }
+        }
         .onOpenURL { url in
             guard let link = DeepLink(url: url) else { return }
             section = .search

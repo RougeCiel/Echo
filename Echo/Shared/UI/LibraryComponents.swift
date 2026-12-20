@@ -196,10 +196,14 @@ struct CoverMosaic: View {
 
     var body: some View {
         if urls.count >= 4 {
-            Grid(horizontalSpacing: 0, verticalSpacing: 0) {
-                GridRow { tile(urls[0]); tile(urls[1]) }
-                GridRow { tile(urls[2]); tile(urls[3]) }
+            // In a square of its own: the tiles never widen the cover.
+            Color.clear.aspectRatio(1, contentMode: .fit).overlay {
+                Grid(horizontalSpacing: 0, verticalSpacing: 0) {
+                    GridRow { tile(urls[0]); tile(urls[1]) }
+                    GridRow { tile(urls[2]); tile(urls[3]) }
+                }
             }
+            .clipped()
         } else {
             tile(urls.first)
         }
@@ -816,12 +820,17 @@ struct LibraryPlaylistsPage: View {
 
     var body: some View {
         ScrollView {
+            #if os(tvOS)
+            PlaylistsSection(naming: $naming, showsTitle: true)
+                .padding(.vertical, 12 * Metrics.scale)
+            #else
             PlaylistsSection(naming: $naming, showsTitle: false)
                 .padding(.vertical, 12 * Metrics.scale)
+            #endif
         }
         .scrollIndicators(.hidden)
         .background(Mono.background.ignoresSafeArea())
-        .navigationTitle("Playlists")
+        .monoNavigationTitle("Playlists")
         .playlistNaming($naming) { created = $0 }
         .navigationDestination(item: $created) { PlaylistView(id: $0) }
     }

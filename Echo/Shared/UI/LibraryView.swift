@@ -932,6 +932,7 @@ private struct TrackListPage<Empty: View>: View {
         let tracks = shown
         ScrollView {
             VStack(alignment: .leading, spacing: 16 * Metrics.scale) {
+                TVPageTitle(title)
                 if self.tracks.isEmpty {
                     empty.padding(.top, 60)
                 } else if tracks.isEmpty {
@@ -962,7 +963,7 @@ private struct TrackListPage<Empty: View>: View {
         }
         .scrollIndicators(.hidden)
         .background(Mono.background.ignoresSafeArea())
-        .navigationTitle(title)
+        .monoNavigationTitle(title)
         .modifier(LibraryPageControls(query: $query, order: self.tracks.isEmpty ? nil : order,
                                       prompt: "Titre, artiste ou album"))
     }

@@ -32,6 +32,7 @@ struct DiscographyView: View {
         let sections = Discography.sections(releases, filter: filter, sort: sort)
         ScrollView {
             VStack(alignment: .leading, spacing: 8 * Metrics.scale) {
+                TVPageTitle("Discographie")
                 controls
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: Metrics.cardWidth), spacing: 16 * Metrics.scale, alignment: .top)],
                           alignment: .leading, spacing: 20 * Metrics.scale, pinnedViews: pinned) {
@@ -52,7 +53,7 @@ struct DiscographyView: View {
         }
         .scrollIndicators(.hidden)
         .background(Mono.background.ignoresSafeArea())
-        .navigationTitle("Discographie")
+        .monoNavigationTitle("Discographie")
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         #endif

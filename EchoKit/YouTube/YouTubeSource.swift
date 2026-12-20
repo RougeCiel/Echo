@@ -216,8 +216,11 @@ public actor YouTubeSource {
         case stream(YouTubeStream)
         /// The video does not play (unavailable, sign-in, no HLS).
         case refused
-        /// The network, an HTTP error, a bot check: maybe not next time.
+        /// The network, an HTTP error: maybe not next time.
         case failed
+        /// "Confirm you're not a bot" for this video: YouTube asks it of some
+        /// videos only, so the next match may play; this one, maybe later.
+        case botCheck
     }
 
     /// The best match that plays: one both clients refuse is passed over for the next
@@ -229,16 +232,23 @@ public actor YouTubeSource {
         for match in found where !unplayable.contains(match.videoId) {
             if let cached = streams[match.videoId], cached.expires.timeIntervalSinceNow > Self.expiryMargin { return cached }
             var refused = true
+            var botChecked = false
             for client in [YouTubeClient.iOSProducer, .visionOS] {
                 switch await stream(match, client: client) {
                 case .stream(let stream):
                     streams[match.videoId] = stream
                     return stream
                 case .refused: continue
+                case .botCheck: botChecked = true
                 case .failed: refused = false
                 }
             }
             guard refused else { return nil }
+            if botChecked {
+                // Not for good: the next match now, this one again another time.
+                log.notice("\(match.videoId, privacy: .public) asks for a bot check: the next match for \(track.id, privacy: .public)")
+                continue
+            }
             log.notice("\(match.videoId, privacy: .public) does not play: the next match for \(track.id, privacy: .public)")
             unplayable.insert(match.videoId)
         }
@@ -268,6 +278,7 @@ public actor YouTubeSource {
             log.notice("player \(client.label, privacy: .public) \(id, privacy: .public): \(String(describing: outcome), privacy: .public)")
             switch outcome {
             case .signInRequired, .unavailable, .noHLS: return .refused
+            case .botCheck: return .botCheck
             default: return .failed
             }
         }

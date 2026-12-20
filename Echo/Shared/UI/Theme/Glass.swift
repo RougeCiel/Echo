@@ -474,3 +474,22 @@ extension View {
         #endif
     }
 }
+
+/// On Apple TV, a page's title at the top of its content (the bar's title
+/// would float, faded, over the page). Nothing elsewhere: the bar shows it.
+struct TVPageTitle: View {
+    let title: String
+
+    init(_ title: String) { self.title = title }
+
+    var body: some View {
+        #if os(tvOS)
+        Text(title)
+            .font(MonoFont.pageTitle)
+            .foregroundStyle(Mono.foreground)
+            .lineLimit(1)
+            .padding(.horizontal, Metrics.pagePadding)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        #endif
+    }
+}
