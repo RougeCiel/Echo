@@ -654,6 +654,60 @@ final class YouTubeSourceTests: XCTestCase {
         XCTAssertEqual(match?.videoId, "botChecked1", "not passed over for good: it may play another time")
     }
 
+    func testABotCheckOfEveryVideoStopsAfterTwoMatchesForAWhile() async {
+        // The whole IP is asked to confirm « not a bot »: two matches are enough to tell.
+        func video(_ id: String, _ channel: String) -> String {
+            #"{"videoRenderer": {"videoId": "\#(id)", "title": {"runs": [{"text": "Labrinth - Jealous"}]}, "#
+                + #""ownerText": {"runs": [{"text": "\#(channel)"}]}, "lengthText": {"simpleText": "4:46"}}}"#
+        }
+        let web = #"{"contents": [\#(video("botChecked1", "Labrinth - Topic")), \#(video("botChecked2", "LabrinthVEVO")), "#
+            + #"\#(video("botChecked3", "Labrinth"))]}"#
+        let transport = InnerTubeTransport { call in
+            switch call.kind {
+            case "music": return ("music-search-isrc.json", 200)
+            case "web": return (web, 200)
+            default: return call.url.path.hasSuffix("/player") ? ("player-login-required.json", 200) : InnerTubeTransport.labrinth(call)
+            }
+        }
+        let source = YouTubeSource(transport: transport)
+        let stream = await source.stream(for: jealous)
+        XCTAssertNil(stream)
+        XCTAssertEqual(transport.calls.map(\.kind), ["music", "music", "web", "IOS_PRODUCER", "VISIONOS", "IOS_PRODUCER", "VISIONOS"],
+                       "the third match is not asked")
+        let again = await source.refreshedStream(for: jealous)
+        XCTAssertNil(again)
+        XCTAssertEqual(transport.calls.count, 7, "the player is not asked again for a while")
+        let none = await source.knowsNoVideo(of: jealous)
+        XCTAssertFalse(none, "maybe later: YouTube does not answer")
+    }
+
+    func testBotChecksApartStillTryTheNextMatch() async throws {
+        // A bot-checked video, a refused one, a bot-checked one: not two in a row.
+        func video(_ id: String, _ channel: String) -> String {
+            #"{"videoRenderer": {"videoId": "\#(id)", "title": {"runs": [{"text": "Labrinth - Jealous"}]}, "#
+                + #""ownerText": {"runs": [{"text": "\#(channel)"}]}, "lengthText": {"simpleText": "4:46"}}}"#
+        }
+        let web = #"{"contents": [\#(video("botChecked1", "Labrinth - Topic")), \#(video("deadVideo01", "LabrinthVEVO")), "#
+            + #"\#(video("botChecked2", "Labrinth")), \#(video("fineVideo01", "Labrinth"))]}"#
+        let transport = InnerTubeTransport { call in
+            switch call.kind {
+            case "music": return ("music-search-isrc.json", 200)
+            case "web": return (web, 200)
+            default:
+                switch call.body?["videoId"] as? String {
+                case "botChecked1", "botChecked2": return ("player-login-required.json", 200)
+                case "deadVideo01": return ("player-unavailable.json", 200)
+                default: return InnerTubeTransport.labrinth(call)
+                }
+            }
+        }
+        let source = YouTubeSource(transport: transport)
+        let all = YouTubeMatching.ranked(try XCTUnwrap(YouTubeSearch.parseWeb(Data(web.utf8))).results, for: jealous)
+        XCTAssertEqual(all.map(\.videoId), ["botChecked1", "deadVideo01", "botChecked2", "fineVideo01"])
+        let stream = try await XCTUnwrapAsync(await source.stream(for: jealous))
+        XCTAssertEqual(stream.videoId, "fineVideo01")
+    }
+
     func testAFailedPlayerRequestKeepsTheMatch() async {
         var failing = true
         let transport = InnerTubeTransport { call in

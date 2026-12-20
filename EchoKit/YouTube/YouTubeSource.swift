@@ -94,6 +94,12 @@ public actor YouTubeSource {
     private var streams: [String: YouTubeStream] = [:]
     private var matching: [String: Task<[YouTubeMatch], Never>] = [:]
     private var resolving: [String: Task<YouTubeStream?, Never>] = [:]
+    /// Until then the player is not asked: YouTube wanted a bot check for two matches in a
+    /// row, so it is likely asking it of every video (the whole IP). Asking again only adds
+    /// requests (two per match, per track) that can keep the IP flagged.
+    private var botCheckedUntil: Date?
+    /// How long a bot check of the whole IP is assumed to last.
+    static let botCheckPause: TimeInterval = 5 * 60
 
     public init(transport: HTTPTransport = URLSessionTransport(timeout: 10)) {
         self.transport = transport
@@ -224,13 +230,16 @@ public actor YouTubeSource {
     }
 
     /// The best match that plays: one both clients refuse is passed over for the next
-    /// (and for good); a failure stops at that match (nil, nothing cached).
+    /// (and for good); a failure stops at that match (nil, nothing cached), and so do
+    /// two bot checks in a row (see `botCheckedUntil`).
     private func resolve(_ track: Track, again: Bool = true) async -> YouTubeStream? {
         let found = await candidates(for: track)
         let own = Self.videoId(of: track)
         let triedOwn = own.map { o in found.contains { $0.videoId == o } } ?? false
+        var botCheckedInARow = 0
         for match in found where !unplayable.contains(match.videoId) {
             if let cached = streams[match.videoId], cached.expires.timeIntervalSinceNow > Self.expiryMargin { return cached }
+            if let until = botCheckedUntil, until > Date() { return nil }
             var refused = true
             var botChecked = false
             for client in [YouTubeClient.iOSProducer, .visionOS] {
@@ -245,10 +254,17 @@ public actor YouTubeSource {
             }
             guard refused else { return nil }
             if botChecked {
+                botCheckedInARow += 1
+                if botCheckedInARow >= 2 {
+                    log.notice("bot check for two matches in a row: YouTube is not asked for \(Int(Self.botCheckPause / 60), privacy: .public) min")
+                    botCheckedUntil = Date().addingTimeInterval(Self.botCheckPause)
+                    return nil
+                }
                 // Not for good: the next match now, this one again another time.
                 log.notice("\(match.videoId, privacy: .public) asks for a bot check: the next match for \(track.id, privacy: .public)")
                 continue
             }
+            botCheckedInARow = 0
             log.notice("\(match.videoId, privacy: .public) does not play: the next match for \(track.id, privacy: .public)")
             unplayable.insert(match.videoId)
         }

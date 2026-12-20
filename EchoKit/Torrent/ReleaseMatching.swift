@@ -106,11 +106,16 @@ public enum ReleaseMatching {
             if y == ty { score += 10 } else if !parsed.isCollection { score -= 15 }
         }
         // A pack made before a single or EP came out cannot hold it ("Discography (2002-2011)"
-        // for a 2026 single): tried, it only delays the track. Not for an album, whose catalog
-        // year may be a reissue's.
-        if parsed.isCollection, release.kind == .single || release.kind == .ep, let y = release.year,
-           let latest = latestYear(in: c.name), latest < y {
-            return -.infinity
+        // for a 2026 single): tried, it only delays the track. Only when it names its span and
+        // ends more than a year before (the catalog may date a single by a later re-release);
+        // a pack dated by one year ("2023 - EP's Collection") is only tried after the others.
+        // Not for an album, whose catalog year may be a reissue's.
+        if parsed.isCollection, release.kind == .single || release.kind == .ep, let y = release.year {
+            if let end = yearRangeEnd(in: c.name) {
+                if y > end + 1 { return -.infinity }
+            } else if let year = latestYear(in: c.name), y > year + 1 {
+                score -= 30
+            }
         }
 
         // Format.
@@ -136,12 +141,27 @@ public enum ReleaseMatching {
 }
 
 extension ReleaseMatching {
-    /// The latest year a torrent name mentions (the end of "(2002-2011)"), nil when none.
+    /// A year: not part of a longer number, nor a decade ("2000s", "90's"), nor a "best of" ("Best of 2000").
+    private static let yearPattern = try? NSRegularExpression(
+        pattern: #"(?i)(?<!\d)(?<!\bof )(19[5-9]\d|20[0-4]\d)(?!\d|'?s\b)"#)
+    /// A span of years: "(2002-2011)", "1997 – 2013".
+    private static let yearRangePattern = try? NSRegularExpression(
+        pattern: #"(?<!\d)(?:19[5-9]\d|20[0-4]\d)\s*[-–—]\s*(19[5-9]\d|20[0-4]\d)(?!\d)"#)
+
+    /// The latest year a torrent name mentions, nil when none.
     static func latestYear(in name: String) -> Int? {
-        guard let re = try? NSRegularExpression(pattern: #"(?<!\d)(19[5-9]\d|20[0-4]\d)(?!\d)"#) else { return nil }
+        years(yearPattern, in: name).max()
+    }
+
+    /// The end of the latest span of years a torrent name gives ("(2002-2011)" → 2011), nil when none.
+    static func yearRangeEnd(in name: String) -> Int? {
+        years(yearRangePattern, in: name).max()
+    }
+
+    private static func years(_ re: NSRegularExpression?, in name: String) -> [Int] {
+        guard let re else { return [] }
         return re.matches(in: name, range: NSRange(name.startIndex..., in: name))
             .compactMap { Range($0.range(at: 1), in: name).flatMap { Int(name[$0]) } }
-            .max()
     }
 
     /// Points for the encoding, by how close it is to the target. The spread

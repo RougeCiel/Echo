@@ -179,8 +179,11 @@ public struct TrackFileMatcher: Sendable {
         let titleWords = TextNormalizer.words(title)
         let wantedDisc = wanted.discNumber ?? 1
         let normalizedTitle = TextNormalizer.normalize(wanted.title)
-        // Versions the track is not ("Song (Live)" for "Song").
-        let otherVersions = Self.versionWords.filter { !TextNormalizer.words(normalizedTitle).contains($0) }
+        // Versions the track is not ("Song (Live)" for "Song", "Song (Extended Mix)" for
+        // "Song (Radio Edit)"): the default version's own words are not the track's.
+        let wantedWords = TextNormalizer.words(TextNormalizer.strippingDefaultVersion(normalizedTitle))
+        let otherVersions = Self.versionWords.filter { !wantedWords.contains($0) }
+        let wantedDefault = Self.defaultVersion(in: normalizedTitle)
         // The release's folder, when the torrent has several (a discography pack).
         let releaseWords = wanted.release.map {
             TextNormalizer.words(TextNormalizer.normalize(TextNormalizer.strippingEditionNoise($0)))
@@ -201,14 +204,23 @@ public struct TrackFileMatcher: Sendable {
             // A short word only as a whole word ("a" is in every name).
             func has(_ word: String) -> Bool { word.count < 4 ? fileTokens.contains(word) : name.contains(word) }
             // Title.
-            if !title.isEmpty, (" " + name + " ").contains(" " + title + " ") || (title.count >= 4 && name.contains(title)) {
+            let padded = " " + name + " "
+            let titleRange = title.isEmpty ? nil
+                : padded.range(of: " " + title + " ") ?? (title.count >= 4 ? padded.range(of: title) : nil)
+            if titleRange != nil {
                 score += 100
             } else if !titleWords.isEmpty {
                 let found = titleWords.filter(has).count
                 score += 60 * Double(found) / Double(titleWords.count)
             }
-            if title != namedTitle, (" " + name + " ").contains(" " + namedTitle + " ") { score += 10 }
-            if otherVersions.contains(where: { fileTokens.contains($0) }) { score -= 100 }
+            if title != namedTitle, padded.contains(" " + namedTitle + " ") { score += 10 }
+            // The version is named after the title: "Club" in "Two Door Cinema Club - Song" is not one.
+            let tail = titleRange.map { TextNormalizer.normalize(String(padded[$0.upperBound...])) } ?? name
+            let tailTokens = Set(TextNormalizer.strippingDefaultVersion(tail).split(separator: " ").map(String.init))
+            if otherVersions.contains(where: tailTokens.contains) { score -= 100 }
+            // Default versions stand in for a title that names none, not for each other
+            // ("Song (Radio Edit)" is not "Song (Original Mix)").
+            if let wantedDefault, let fileDefault = Self.defaultVersion(in: tail), fileDefault != wantedDefault { score -= 100 }
             if inReleaseFolder(f.path) { score += 30 }
             // Track number (and disc when the release has several).
             if let n = wanted.trackNumber, let fn = f.number, n == fn {
@@ -227,7 +239,20 @@ public struct TrackFileMatcher: Sendable {
     }
 
     /// Words naming another version of a song.
-    static let versionWords: Set<String> = ["live", "remix", "instrumental", "acoustic", "demo", "karaoke", "rehearsal", "unplugged"]
+    static let versionWords: Set<String> = [
+        "live", "remix", "remixed", "instrumental", "acoustic", "demo", "karaoke", "rehearsal", "unplugged", "acapella",
+        "extended", "club", "dub", "vip", "mix", "edit", "rework", "bootleg", "mashup", "reprise",
+    ]
+
+    /// The default version a normalized name names, by kind ("radio edit" and "single version"
+    /// are the short one), nil when none. A remaster is the same recording, not a version.
+    static func defaultVersion(in normalized: String) -> String? {
+        let padded = " " + normalized + " "
+        if [" radio edit ", " radio version ", " single version "].contains(where: padded.contains) { return "short" }
+        if padded.contains(" original mix ") { return "original" }
+        if padded.contains(" album version ") { return "album" }
+        return nil
+    }
 
     /// Runs of three or more one-letter words joined ("d a n c e" → "dance").
     static func collapsingAcronyms(_ normalized: String) -> String {

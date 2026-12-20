@@ -129,11 +129,48 @@ final class ReleaseMatchingTests: XCTestCase {
             candidate("DAVID GUETTA TRACKS COLLECTION.2026.FLAC.[16bit.44.1khz]-EICHBAUM", "C"),
             candidate("David Guetta - Discography [FLAC]", "D"),
         ]
-        XCTAssertEqual(Set(ReleaseMatching.rank(packs, for: single).map(\.candidate.infoHash.first)), ["C", "D"])
+        // The 2002-2011 pack is ruled out; the one dated 2023 is only tried last (the catalog may
+        // date an older single by a re-release).
+        XCTAssertEqual(ReleaseMatching.rank(packs, for: single).map(\.candidate.infoHash.first), ["C", "D", "B"])
         // An album's catalog year may be a reissue's: older packs may hold it.
         let album = Release(id: "2", title: "Nothing But The Beat", artists: artist, kind: .album,
                             releaseDate: Date(timeIntervalSince1970: 1_355_000_000)) // 2012 edition
         XCTAssertEqual(ReleaseMatching.rank(packs, for: album).count, 4)
+    }
+
+    func testOnlyAPackSpanEndingWellBeforeTheSingleRulesItOut() {
+        let artist = [ArtistRef(id: "g", name: "David Guetta")]
+        func single(_ year: Int) -> Release {
+            var date = DateComponents()
+            date.year = year; date.month = 6; date.day = 1
+            return Release(id: "1", title: "Titanium", artists: artist, kind: .single,
+                           releaseDate: Calendar(identifier: .gregorian).date(from: date))
+        }
+        let pack = TorrentCandidate(name: "David Guetta Discography (2002-2011) [FLAC]", infoHash: String(repeating: "A", count: 40),
+                                    size: 3_000_000_000, seeders: 20, leechers: 0, provider: "t")
+        XCTAssertEqual(ReleaseMatching.rank([pack], for: single(2012)).count, 1, "a year's slack for the catalog's date")
+        XCTAssertTrue(ReleaseMatching.rank([pack], for: single(2014)).isEmpty)
+        // Decades and "best of" a year are not the pack's date.
+        for name in ["David Guetta - Best Of 2000s Collection [FLAC]", "David Guetta - Best of 2000 Collection [FLAC]",
+                     "David Guetta - 1990's Collection [FLAC]"] {
+            let decade = TorrentCandidate(name: name, infoHash: String(repeating: "B", count: 40),
+                                          size: 3_000_000_000, seeders: 20, leechers: 0, provider: "t")
+            let score = ReleaseMatching.score(decade, for: single(2014))
+            XCTAssertGreaterThanOrEqual(score, ReleaseMatching.threshold, name)
+            XCTAssertEqual(score, ReleaseMatching.score(decade, for: single(2001)), name)
+        }
+    }
+
+    func testPackYears() {
+        XCTAssertEqual(ReleaseMatching.yearRangeEnd(in: "David Guetta Discography (2002-2011) [FLAC]"), 2011)
+        XCTAssertEqual(ReleaseMatching.yearRangeEnd(in: "Daft Punk - Discography 1997 – 2013"), 2013)
+        XCTAssertNil(ReleaseMatching.yearRangeEnd(in: "David Guetta - 2023 - EP's Collection [FLAC]"))
+        XCTAssertEqual(ReleaseMatching.latestYear(in: "David Guetta - 2023 - EP's Collection [FLAC]"), 2023)
+        XCTAssertEqual(ReleaseMatching.latestYear(in: "TRACKS COLLECTION.2026.FLAC.[16bit.44.1khz]"), 2026)
+        XCTAssertNil(ReleaseMatching.latestYear(in: "Hits of the 2000s"))
+        XCTAssertNil(ReleaseMatching.latestYear(in: "Best Of 2000"))
+        XCTAssertNil(ReleaseMatching.latestYear(in: "1990's Collection"))
+        XCTAssertNil(ReleaseMatching.latestYear(in: "Album 320 kbps 44100"))
     }
 
     func testMagnetCarriesHashNameAndTrackers() {
@@ -233,6 +270,25 @@ final class TrackFileMatcherTests: XCTestCase {
         XCTAssertEqual(index("Song (Extended Mix)", nil, in: versions), 0)
         // Another version is still not the song.
         XCTAssertNil(index("Song (Radio Edit)", nil, in: ["Single/01 - Song (Live).flac"]))
+    }
+
+    func testAnotherVersionIsNotTheDefaultOne() {
+        for other in ["Extended Mix", "Club Mix", "Dub", "VIP Mix", "Tiësto Remix", "Original Mix", "Album Version", "Edit"] {
+            XCTAssertNil(index("Song (Radio Edit)", nil, in: ["Single/01 - Song (\(other)).flac"]), other)
+        }
+        XCTAssertNil(index("Song", 1, in: ["Single/01 - Song (Extended Mix).flac"]), "a mix the title does not name")
+        // Neither the radio edit nor the extended mix is the original mix.
+        let versions = ["Single/01 - Song (Radio Edit).flac", "Single/02 - Song (Extended Mix).flac"]
+        XCTAssertNil(index("Song (Original Mix)", nil, in: versions))
+        XCTAssertEqual(index("Song (Original Mix)", nil, in: versions + ["Single/03 - Song.flac"]), 2)
+        XCTAssertEqual(index("Song (Original Mix)", nil, in: versions + ["Single/03 - Song (Original Mix).flac"]), 2)
+        // Short versions stand in for each other, and any default one for a title that names none.
+        XCTAssertEqual(index("Song (Single Version)", nil, in: ["Single/01 - Song (Radio Edit).flac"]), 0)
+        XCTAssertEqual(index("Song", nil, in: ["Single/01 - Song (Radio Edit).flac"]), 0)
+        XCTAssertEqual(index("Song (Radio Edit)", nil, in: ["Single/01 - Song (Remastered 2011).flac"]), 0)
+        // A version word before the title is the artist's name.
+        XCTAssertEqual(index("What You Know", 2, in: ["Two Door Cinema Club - 02 - What You Know.flac"]), 0)
+        XCTAssertEqual(index("Song (Extended Mix)", nil, in: ["Culture Club - Song (Extended Mix).flac"]), 0)
     }
 
     func testNormalizer() {
