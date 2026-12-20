@@ -208,15 +208,19 @@ struct MixWishSheet: View {
     var body: some View {
         NavigationStack {
             form
-                .navigationTitle("J'ai envie de…")
+                .monoNavigationTitle("J'ai envie de…")
                 #if os(iOS)
                 .navigationBarTitleDisplayMode(.inline)
                 #endif
+                #if !os(tvOS)
+                // Apple TV: the remote's BACK closes the cover; « Annuler »
+                // floated over the choices as they scrolled.
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) {
                         Button("Annuler") { wish.close() }
                     }
                 }
+                #endif
                 .navigationDestination(isPresented: $wish.showsResult) { MixView(content: .wish) }
         }
         // The root's picker and toasts are under the sheet.
@@ -227,8 +231,10 @@ struct MixWishSheet: View {
         #endif
         #if !os(tvOS)
         .toggleStyle(MonoSwitchToggleStyle())
-        #endif
+        // Not on Apple TV: white system buttons there are white on their
+        // white focus.
         .tint(Mono.foreground)
+        #endif
         .preferredColorScheme(.dark)
         .task {
             if home.genres.isEmpty { await home.loadGenres() }
@@ -246,8 +252,9 @@ struct MixWishSheet: View {
     private var form: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 28 * Metrics.scale) {
-                #if os(macOS)
-                // A sheet on the Mac shows no navigation title.
+                #if os(macOS) || os(tvOS)
+                // A sheet on the Mac shows no navigation title, nor does the
+                // cover on Apple TV (see `monoNavigationTitle`).
                 Text("J'ai envie de…")
                     .font(MonoFont.pageTitle)
                     .foregroundStyle(Mono.foreground)
@@ -323,9 +330,10 @@ struct MixWishSheet: View {
                 }
                 .padding(12 * Metrics.scale)
                 .glassPanel(cornerRadius: 16 * Metrics.scale)
+                .modifier(FocusRing(cornerRadius: 16 * Metrics.scale))
                 .contentShape(Rectangle())
             }
-            .buttonStyle(MonoCardButtonStyle())
+            .buttonStyle(MonoTileButtonStyle(focusScale: HomeMetrics.panelFocusScale))
         }
     }
 
@@ -425,13 +433,8 @@ struct MixWishSheet: View {
                         Label(showsAllStyles ? "Moins de styles" : "Plus de styles",
                               systemImage: showsAllStyles ? "chevron.up" : "chevron.down")
                             .font(MonoFont.secondary.weight(.semibold))
-                            .foregroundStyle(Mono.mutedForeground)
                     }
-                    #if os(tvOS)
-                    .buttonStyle(.bordered)
-                    #else
-                    .buttonStyle(.plain)
-                    #endif
+                    .monoInlineActionStyle()
                 }
             }
         }
@@ -486,11 +489,14 @@ struct MixWishSheet: View {
                         .rotationEffect(.degrees(showsOptions ? 180 : 0))
                 }
                 .font(MonoFont.body.weight(.semibold))
+                #if !os(tvOS)
                 .foregroundStyle(Mono.foreground)
+                #endif
                 .contentShape(Rectangle())
             }
             #if os(tvOS)
-            .buttonStyle(.bordered)
+            // Its focus colours the label (white on white otherwise).
+            .monoSecondaryButtonStyle()
             #else
             .buttonStyle(.plain)
             #endif
@@ -516,11 +522,23 @@ struct MixWishSheet: View {
                                 }
                             }
                         }
+                        #if os(tvOS)
+                        .focusSection()
+                        #endif
                     }
                 }
+                #if os(tvOS)
+                // A switch on Apple TV is a full-width plate saying « Off »:
+                // a pill like the other choices, a check when it is on.
+                let noExplicit = wish.request.noExplicit
+                pill("Sans titres explicites", symbol: noExplicit ? "checkmark" : nil, selected: noExplicit) {
+                    wish.request.noExplicit.toggle()
+                }
+                #else
                 Toggle("Sans titres explicites", isOn: $wish.request.noExplicit)
                     .font(MonoFont.body)
                     .foregroundStyle(Mono.foreground)
+                #endif
             }
         }
     }
@@ -528,47 +546,79 @@ struct MixWishSheet: View {
     // MARK: Footer
 
     private var footer: some View {
-        VStack(spacing: 12 * Metrics.scale) {
-            if wish.creating {
-                HStack(spacing: 8 * Metrics.scale) {
-                    ProgressView().controlSize(.small)
-                    Text("Je cherche des titres…")
-                }
-                .font(MonoFont.secondary)
-                .foregroundStyle(Mono.mutedForeground)
-                .transition(.opacity)
-            } else if let failure = wish.failure {
-                VStack(spacing: 8 * Metrics.scale) {
-                    Label(failure.message, systemImage: failure.symbol)
-                        .font(MonoFont.secondary)
-                        .foregroundStyle(Mono.mutedForeground)
-                        .multilineTextAlignment(.center)
-                        .fixedSize(horizontal: false, vertical: true)
-                    if failure == .network {
-                        Button("Réessayer") { wish.create() }
-                            .monoSecondaryButtonStyle()
-                    }
-                }
-                .transition(.opacity)
-            }
-            HStack(spacing: 10 * Metrics.scale) {
-                Button("Réinitialiser") {
-                    withAnimation(.easeOut(duration: 0.15)) { wish.reset() }
-                }
-                .monoSecondaryButtonStyle()
-                .disabled(wish.request == MixRequest())
-                // Always enabled: a new tap starts again from the choices as they are.
-                Button { wish.create() } label: {
-                    Label("Créer le mix", systemImage: "wand.and.stars")
-                        .labelStyle(.titleAndIcon)
-                        .lineLimit(1)
-                        .frame(maxWidth: .infinity)
-                }
-                .buttonStyle(MonoPrimaryButtonStyle())
-            }
+        #if os(tvOS)
+        // Side by side on Apple TV: « Je cherche des titres… » never pushes
+        // the buttons, and the focus on them, down off the screen.
+        HStack(spacing: 40) {
+            footerButtons
+            status.frame(maxWidth: .infinity, alignment: .leading)
         }
         .animation(.easeInOut(duration: 0.2), value: wish.creating)
         .animation(.easeInOut(duration: 0.2), value: wish.failure)
+        #else
+        VStack(spacing: 12 * Metrics.scale) {
+            status
+            footerButtons
+        }
+        .animation(.easeInOut(duration: 0.2), value: wish.creating)
+        .animation(.easeInOut(duration: 0.2), value: wish.failure)
+        #endif
+    }
+
+    @ViewBuilder
+    private var status: some View {
+        if wish.creating {
+            HStack(spacing: 8 * Metrics.scale) {
+                ProgressView().controlSize(.small)
+                Text("Je cherche des titres…")
+            }
+            .font(MonoFont.secondary)
+            .foregroundStyle(Mono.mutedForeground)
+            .transition(.opacity)
+        } else if let failure = wish.failure {
+            VStack(spacing: 8 * Metrics.scale) {
+                Label(failure.message, systemImage: failure.symbol)
+                    .font(MonoFont.secondary)
+                    .foregroundStyle(Mono.mutedForeground)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+                if failure == .network {
+                    Button("Réessayer") { wish.create() }
+                        .monoSecondaryButtonStyle()
+                }
+            }
+            .transition(.opacity)
+        }
+    }
+
+    private var footerButtons: some View {
+        #if os(tvOS)
+        // Room for the focused button to grow without covering its neighbour.
+        let spacing: CGFloat = 40
+        #else
+        let spacing = 10 * Metrics.scale
+        #endif
+        return HStack(spacing: spacing) {
+            Button("Réinitialiser") {
+                withAnimation(.easeOut(duration: 0.15)) { wish.reset() }
+            }
+            .monoSecondaryButtonStyle()
+            #if !os(tvOS)
+            // On Apple TV a button disabled under the focus throws the focus
+            // elsewhere: it stays, and does nothing with nothing to reset.
+            .disabled(wish.request == MixRequest())
+            #endif
+            // Always enabled: a new tap starts again from the choices as they are.
+            Button { wish.create() } label: {
+                Label("Créer le mix", systemImage: "wand.and.stars")
+                    .labelStyle(.titleAndIcon)
+                    .lineLimit(1)
+                    #if !os(tvOS)
+                    .frame(maxWidth: .infinity)
+                    #endif
+            }
+            .buttonStyle(MonoPrimaryButtonStyle())
+        }
     }
 
     // MARK: Loading

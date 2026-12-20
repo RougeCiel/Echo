@@ -137,12 +137,7 @@ struct GenreView: View {
                             withAnimation(.easeInOut(duration: 0.25)) { showsAll.toggle() }
                         }
                         .font(MonoFont.secondary.weight(.semibold))
-                        .foregroundStyle(Mono.mutedForeground)
-                        #if os(tvOS)
-                        .monoSecondaryButtonStyle()
-                        #else
-                        .buttonStyle(.plain)
-                        #endif
+                        .monoInlineActionStyle()
                     }
                 }
                 .padding(.horizontal, 12 * Metrics.scale)

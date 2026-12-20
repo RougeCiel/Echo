@@ -42,21 +42,18 @@ struct Shelf<Item: Identifiable, Card: View>: View {
                 SectionHeader(title: title) {
                     if let seeAll {
                         NavigationLink { seeAll } label: { seeAllLabel }
-                        #if os(tvOS)
-                        .buttonStyle(.bordered)
-                        #else
-                        .buttonStyle(.plain)
-                        #endif
+                            .monoInlineActionStyle()
                     } else if let onSeeAll {
                         Button(action: onSeeAll) { seeAllLabel }
-                        #if os(tvOS)
-                        .buttonStyle(.bordered)
-                        #else
-                        .buttonStyle(.plain)
-                        #endif
+                            .monoInlineActionStyle()
                     }
                 }
                 .padding(.horizontal, Metrics.pagePadding)
+                #if os(tvOS)
+                // The header's whole width leads to « Tout afficher »: up from
+                // a card scrolled far right lands on it, not on the shelf above.
+                .focusSection()
+                #endif
                 ScrollView(.horizontal, showsIndicators: false) {
                     LazyHStack(alignment: .top, spacing: 16 * Metrics.scale) {
                         ForEach(items) { card($0) }
@@ -67,16 +64,18 @@ struct Shelf<Item: Identifiable, Card: View>: View {
                 }
                 #if os(tvOS)
                 .scrollClipDisabled()
+                .focusSection()
                 #endif
             }
         }
     }
 }
 
+/// No colour of its own: `monoInlineActionStyle` gives it (on Apple TV the
+/// focused button turns it dark).
 private var seeAllLabel: some View {
     Text("Tout afficher")
         .font(MonoFont.secondary.weight(.semibold))
-        .foregroundStyle(Mono.mutedForeground)
 }
 
 extension Release.Kind {

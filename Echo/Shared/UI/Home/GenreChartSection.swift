@@ -17,16 +17,14 @@ struct GenreChartSection: View {
                         NavigationLink(value: genre) {
                             Text("Tout afficher")
                                 .font(MonoFont.secondary.weight(.semibold))
-                                .foregroundStyle(Mono.mutedForeground)
                         }
-                        #if os(tvOS)
-                        .buttonStyle(.bordered)
-                        #else
-                        .buttonStyle(.plain)
-                        #endif
+                        .monoInlineActionStyle()
                     }
                 }
                 .padding(.horizontal, Metrics.pagePadding)
+                #if os(tvOS)
+                .focusSection()
+                #endif
                 pills
                 if let genre {
                     banner(genre)
@@ -59,6 +57,8 @@ struct GenreChartSection: View {
             }
             #if os(tvOS)
             .scrollClipDisabled()
+            // Up and down from the charts land on the pills, whichever column.
+            .focusSection()
             #endif
             .onChange(of: genre?.id) { _, id in
                 withAnimation(.easeInOut(duration: 0.3)) { reader.scrollTo(id, anchor: .center) }

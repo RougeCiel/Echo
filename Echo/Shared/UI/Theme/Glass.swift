@@ -261,7 +261,14 @@ struct MonoPillButtonStyle: ButtonStyle {
         @Environment(\.isEnabled) private var isEnabled
 
         var body: some View {
+            #if os(tvOS)
+            // On Apple TV the white fill is the focus: a choice made is a
+            // light wash and a ring around the pill instead, so a chosen pill
+            // and the focused one never look alike.
+            let filled = isFocused
+            #else
             let filled = selected || isFocused
+            #endif
             configuration.label
                 .font(MonoFont.secondary.weight(.semibold))
                 .padding(.horizontal, 16 * Metrics.scale)
@@ -272,14 +279,28 @@ struct MonoPillButtonStyle: ButtonStyle {
                     // selection: the white fill fades in over it.
                     ZStack {
                         Color.clear.glassSurface(Capsule())
+                        #if os(tvOS)
+                        Capsule().fill(Mono.foreground.opacity(0.22)).opacity(selected ? 1 : 0)
+                        #endif
                         Capsule().fill(Mono.foreground).opacity(filled ? 1 : 0)
                     }
                 }
+                #if os(tvOS)
+                .overlay {
+                    Capsule().strokeBorder(Mono.foreground, lineWidth: 3)
+                        .padding(-7)
+                        .opacity(selected ? 1 : 0)
+                }
+                #endif
                 .contentShape(Capsule())
                 // A choice out of reach (« Style » once 3 are picked) says so.
                 .opacity(isEnabled ? 1 : 0.4)
                 .scaleEffect(configuration.isPressed ? 0.96 : (isFocused ? 1.08 : 1))
+                #if os(tvOS)
+                .shadow(color: .black.opacity(isFocused ? 0.4 : 0), radius: 14, y: 8)
+                #endif
                 .animation(.easeOut(duration: 0.15), value: filled)
+                .animation(.easeOut(duration: 0.15), value: selected)
         }
     }
 }
@@ -352,7 +373,9 @@ struct MonoSwitchToggleStyle: ToggleStyle {
 
 /// The page's name in the navigation bar only once its header, which shows
 /// it in large type, has scrolled away (Apple Music's album and artist pages).
-/// iOS 18 and later; the title stays in the bar before, and on Mac and TV.
+/// iOS 18 and later; the title stays in the bar before, and on the Mac. None
+/// on Apple TV: its bar draws the title big and faded over the page, which
+/// scrolls under it, and the header already shows the name.
 struct ScrollRevealedTitle: ViewModifier {
     let title: String
     /// How far the page scrolls before the title shows: the header's height.
@@ -372,8 +395,82 @@ struct ScrollRevealedTitle: ViewModifier {
         } else {
             content.navigationTitle(title)
         }
+        #elseif os(tvOS)
+        content
         #else
         content.navigationTitle(title)
+        #endif
+    }
+}
+
+extension View {
+    /// The page's title in the navigation bar, except on Apple TV, whose bar
+    /// draws it big and faded over the content (the page shows its own).
+    @ViewBuilder
+    func monoNavigationTitle(_ title: String) -> some View {
+        #if os(tvOS)
+        self
+        #else
+        navigationTitle(title)
+        #endif
+    }
+}
+
+// MARK: - Small actions beside a title
+
+private struct InlineActionStyleModifier: ViewModifier {
+    func body(content: Content) -> some View {
+        #if os(tvOS)
+        // A bare text shows no focus on Apple TV: the secondary button,
+        // whose focus colours its label.
+        content.monoSecondaryButtonStyle()
+        #else
+        content.buttonStyle(.plain).foregroundStyle(Mono.mutedForeground)
+        #endif
+    }
+}
+
+extension View {
+    /// « Tout afficher », « Plus de styles »…: muted text on iOS and the Mac,
+    /// the secondary button on Apple TV. The label sets no colour of its own.
+    func monoInlineActionStyle() -> some View {
+        modifier(InlineActionStyleModifier())
+    }
+}
+
+// MARK: - Blocks to read (tvOS)
+
+#if os(tvOS)
+/// A block with nothing to press (charts, bars, an introduction) that the
+/// remote can still reach: a ScrollView only scrolls as the focus moves, so
+/// what sits above the first button or below the last is never shown
+/// otherwise. A white ring marks it while focused.
+private struct ReadableBlock: ViewModifier {
+    @FocusState private var focused: Bool
+
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: Mono.radiusLarge, style: .continuous)
+        content
+            .padding(20)
+            .background(shape.fill(Mono.foreground.opacity(focused ? 0.06 : 0)))
+            .overlay(shape.strokeBorder(Mono.foreground, lineWidth: 4).opacity(focused ? 1 : 0))
+            .padding(-20)
+            .focusable()
+            .focused($focused)
+            .animation(.easeOut(duration: 0.15), value: focused)
+    }
+}
+#endif
+
+extension View {
+    /// tvOS: reachable with the remote, so the page scrolls to it (see
+    /// `ReadableBlock`). Nothing elsewhere.
+    @ViewBuilder
+    func monoReadableBlock() -> some View {
+        #if os(tvOS)
+        modifier(ReadableBlock())
+        #else
+        self
         #endif
     }
 }

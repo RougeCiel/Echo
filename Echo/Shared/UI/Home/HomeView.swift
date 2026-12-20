@@ -106,6 +106,11 @@ struct HomeView: View {
                     ForYouShelf()
                     HomeSkeleton()
                 }
+                #if os(tvOS)
+                // The other platforms open « Vos goûts » from the title bar,
+                // which Apple TV does not show.
+                TasteEntry()
+                #endif
             }
             .padding(.top, 4 * Metrics.scale)
             .padding(.bottom, 32 * Metrics.scale)
@@ -201,14 +206,17 @@ struct HomeView: View {
             NavigationLink(value: release) { PosterCard(release: release) }
                 .buttonStyle(MonoTileButtonStyle())
         }
-        if let seed = profile.topArtists(3).first(where: { !(model.related[$0.id] ?? []).isEmpty }) {
-            let hidden = Set(taste.settings.hiddenArtists.map(\.id))
-            Shelf(title: "Parce que vous écoutez \(seed.name)",
-                  items: (model.related[seed.id] ?? []).filter { !hidden.contains($0.id) }) { artist in
+        let hidden = Set(taste.settings.hiddenArtists.map(\.id))
+        let seed = profile.topArtists(3).first { !(model.related[$0.id] ?? []).isEmpty }
+        let related = seed.map { (model.related[$0.id] ?? []).filter { !hidden.contains($0.id) } } ?? []
+        if let seed {
+            Shelf(title: "Parce que vous écoutez \(seed.name)", items: related) { artist in
                 artistCard(artist)
             }
         }
-        Shelf(title: "Artistes à découvrir", items: model.recommended) { artist in
+        // Not the artists the shelf above just showed.
+        let shown = Set(related.map(\.id))
+        Shelf(title: "Artistes à découvrir", items: model.recommended.filter { !shown.contains($0.id) }) { artist in
             artistCard(artist)
         }
     }
@@ -298,6 +306,31 @@ struct HomeView: View {
         }
     }
 }
+
+#if os(tvOS)
+/// The way to « Vos goûts » at the end of the page (Apple TV).
+private struct TasteEntry: View {
+    var body: some View {
+        HStack(spacing: 24 * Metrics.scale) {
+            VStack(alignment: .leading, spacing: 4 * Metrics.scale) {
+                Text("Vos goûts")
+                    .font(MonoFont.body.weight(.bold))
+                    .foregroundStyle(Mono.foreground)
+                Text("Les genres et les artistes d'après lesquels Echo fait cet accueil.")
+                    .font(MonoFont.secondary)
+                    .foregroundStyle(Mono.mutedForeground)
+            }
+            Spacer(minLength: 0)
+            NavigationLink(value: TasteRoute.profile) {
+                Label("Modifier vos goûts", systemImage: "person.crop.circle")
+            }
+            .monoSecondaryButtonStyle()
+        }
+        .padding(.horizontal, Metrics.pagePadding)
+        .focusSection()
+    }
+}
+#endif
 
 /// "Bonsoir" and the date: under the title on iOS 26 and the Mac, at the top
 /// of the page before (and on Apple TV).

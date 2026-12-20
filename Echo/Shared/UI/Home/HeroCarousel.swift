@@ -92,6 +92,12 @@ struct HeroCarousel: View {
             #endif
         }
         .onAppear { if current == nil { current = slides.first?.id } }
+        // The listener's slides (their artists' new releases, the top of their
+        // genre) come in after the feed, in front: the carousel starts over on
+        // them, unless the listener has moved on from the first slide.
+        .onChange(of: slides.first?.id) { old, new in
+            if current == nil || current == old { current = new }
+        }
         .task(id: "\(current ?? "")|\(interacting)") { await advanceLater() }
     }
 
@@ -137,6 +143,7 @@ struct HeroSlideView: View {
                         RoundedRectangle(cornerRadius: HomeMetrics.heroRadius, style: .continuous)
                             .strokeBorder(.white.opacity(0.08), lineWidth: 1)
                     }
+                    .modifier(FocusRing(cornerRadius: HomeMetrics.heroRadius))
                     .shadow(color: tint.shade(0.4).opacity(0.55), radius: 22, y: 12)
                 }
                 .buttonStyle(MonoTileButtonStyle(focusScale: 1.04))
