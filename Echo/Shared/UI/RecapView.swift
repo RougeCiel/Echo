@@ -21,6 +21,14 @@ struct RecapView: View {
         let summary = store.stats.summary(period)
         ScrollView {
             VStack(alignment: .leading, spacing: Metrics.sectionSpacing) {
+                #if os(tvOS)
+                // The page's title, which Apple TV's bar would draw faded over it.
+                Text("Récap d'écoute")
+                    .font(MonoFont.pageTitle)
+                    .foregroundStyle(Mono.foreground)
+                    .accessibilityAddTraits(.isHeader)
+                    .padding(.horizontal, Metrics.pagePadding)
+                #endif
                 periodPicker
                 if summary.isEmpty {
                     MonoMessage(symbol: "chart.bar", title: "Rien à compter pour l'instant",
@@ -35,13 +43,19 @@ struct RecapView: View {
                     months(summary)
                     dayParts(summary)
                     footnote
+                    #if os(tvOS)
+                    // The bar's « … » menu is not on Apple TV.
+                    Button("Effacer le récap", systemImage: "trash", role: .destructive) { confirmReset = true }
+                        .monoSecondaryButtonStyle()
+                        .padding(.horizontal, Metrics.pagePadding)
+                    #endif
                 }
             }
             .padding(.vertical, 16 * Metrics.scale)
         }
         .scrollIndicators(.hidden)
         .background(Mono.background.ignoresSafeArea())
-        .navigationTitle("Récap d'écoute")
+        .monoNavigationTitle("Récap d'écoute")
         #if !os(tvOS)
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
@@ -319,6 +333,8 @@ struct RecapView: View {
                     .accessibilityElement(children: .combine)
                 }
             }
+            // Below the last track, nothing to press: reachable on Apple TV.
+            .monoReadableBlock()
             .padding(.horizontal, Metrics.pagePadding)
         }
     }
@@ -353,6 +369,7 @@ struct RecapView: View {
                 }
                 .frame(height: 150 * Metrics.scale, alignment: .bottom)
             }
+            .monoReadableBlock()
             .padding(.horizontal, Metrics.pagePadding)
         }
     }
@@ -386,6 +403,7 @@ struct RecapView: View {
                     .accessibilityElement(children: .combine)
                 }
             }
+            .monoReadableBlock()
             .padding(.horizontal, Metrics.pagePadding)
         }
     }
@@ -483,14 +501,15 @@ struct RecapCard: View {
                     }
                     Spacer(minLength: 0)
                     Image(systemName: "chevron.right")
-                        .font(.system(size: 13, weight: .semibold))
+                        .font(.system(size: 13 * Metrics.scale, weight: .semibold))
                         .foregroundStyle(Mono.mutedForeground)
                 }
                 .padding(14 * Metrics.scale)
                 .glassPanel(cornerRadius: 18 * Metrics.scale)
+                .modifier(FocusRing(cornerRadius: 18 * Metrics.scale))
                 .contentShape(Rectangle())
             }
-            .buttonStyle(MonoCardButtonStyle())
+            .buttonStyle(MonoTileButtonStyle(focusScale: HomeMetrics.panelFocusScale))
             .padding(.horizontal, Metrics.pagePadding)
         }
     }

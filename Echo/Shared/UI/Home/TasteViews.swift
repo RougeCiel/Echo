@@ -93,9 +93,12 @@ struct MixCover: View {
                                        .init(color: color, location: 1)],
                                startPoint: .top, endPoint: .bottom)
                 if let symbol, artworkURL == nil {
+                    // Decoration: VoiceOver would read the symbol's name
+                    // (« Ajouter À Calendrier » for Nouveautés).
                     Image(systemName: symbol)
                         .font(.system(size: side * 0.42, weight: .bold))
                         .foregroundStyle(.white.opacity(0.22))
+                        .accessibilityHidden(true)
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
                         .padding(.top, side * 0.14)
                         .padding(.trailing, side * 0.1)
@@ -144,6 +147,7 @@ struct MixCover: View {
                         .font(.system(size: 17 * Metrics.scale, weight: .bold))
                         .foregroundStyle(.white.opacity(0.92))
                         .shadow(color: .black.opacity(0.3), radius: 4)
+                        .accessibilityHidden(true)
                 }
             }
             Spacer(minLength: 0)
@@ -191,10 +195,17 @@ struct TasteSetupCard: View {
                     .font(MonoFont.secondary)
                     .foregroundStyle(Mono.mutedForeground)
                     .fixedSize(horizontal: false, vertical: true)
-                NavigationLink(value: TasteRoute.profile) {
-                    Text("Choisir mes goûts")
+                HStack(spacing: 16 * Metrics.scale) {
+                    NavigationLink(value: TasteRoute.profile) {
+                        Text("Choisir mes goûts")
+                    }
+                    .buttonStyle(MonoPrimaryButtonStyle())
+                    #if os(tvOS)
+                    // The corner's « × » is not on Apple TV.
+                    Button("Plus tard") { withAnimation { taste.finishSetup() } }
+                        .monoSecondaryButtonStyle()
+                    #endif
                 }
-                .buttonStyle(MonoPrimaryButtonStyle())
                 .padding(.top, 6 * Metrics.scale)
             }
             Spacer(minLength: 0)
@@ -270,8 +281,21 @@ struct TasteView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: Metrics.sectionSpacing) {
-                intro
-                if !profile.genres.isEmpty { genreShares }
+                // On Apple TV the page's title is in the page (none in the
+                // bar), and the block, with nothing to press, is made
+                // reachable: up from the artists brings the top back.
+                VStack(alignment: .leading, spacing: Metrics.sectionSpacing) {
+                    #if os(tvOS)
+                    Text("Vos goûts")
+                        .font(MonoFont.pageTitle)
+                        .foregroundStyle(Mono.foreground)
+                        .accessibilityAddTraits(.isHeader)
+                    #endif
+                    intro
+                    if !profile.genres.isEmpty { genreShares }
+                }
+                .monoReadableBlock()
+                .padding(.horizontal, Metrics.pagePadding)
                 if !profile.artists.isEmpty { topArtists }
                 genrePicker
                 artistPicker
@@ -282,7 +306,7 @@ struct TasteView: View {
         }
         .scrollIndicators(.hidden)
         .background(Mono.background.ignoresSafeArea())
-        .navigationTitle("Vos goûts")
+        .monoNavigationTitle("Vos goûts")
         #if os(iOS)
         .navigationBarTitleDisplayMode(.large)
         #endif
@@ -305,7 +329,6 @@ struct TasteView: View {
             .font(MonoFont.secondary)
             .foregroundStyle(Mono.mutedForeground)
             .fixedSize(horizontal: false, vertical: true)
-            .padding(.horizontal, Metrics.pagePadding)
     }
 
     /// The favourite genres as bars, in each genre's colour.
@@ -341,7 +364,6 @@ struct TasteView: View {
                 .accessibilityElement(children: .combine)
             }
         }
-        .padding(.horizontal, Metrics.pagePadding)
     }
 
     private var topArtists: some View {
@@ -376,6 +398,10 @@ struct TasteView: View {
                         .accessibilityAddTraits(picked ? .isSelected : [])
                     }
                 }
+                #if os(tvOS)
+                // Down from the artists above lands in the pills, whichever column.
+                .focusSection()
+                #endif
             }
         }
         .padding(.horizontal, Metrics.pagePadding)
@@ -403,6 +429,9 @@ struct TasteView: View {
                         }
                     }
                 }
+                #if os(tvOS)
+                .focusSection()
+                #endif
             }
         }
         .padding(.horizontal, Metrics.pagePadding)
@@ -417,12 +446,7 @@ struct TasteView: View {
                     Spacer()
                     Button("Recommander à nouveau") { withAnimation { taste.unhide(artist.id) } }
                         .font(MonoFont.secondary.weight(.semibold))
-                        #if os(tvOS)
-                        .buttonStyle(.bordered)
-                        #else
-                        .buttonStyle(.plain)
-                        .foregroundStyle(Mono.mutedForeground)
-                        #endif
+                        .monoInlineActionStyle()
                 }
                 .padding(.vertical, 4 * Metrics.scale)
             }
@@ -436,6 +460,11 @@ struct TasteView: View {
         }
         .monoSecondaryButtonStyle()
         .frame(maxWidth: .infinity)
+        #if os(tvOS)
+        // The full width leads to the button: down from any column of the
+        // artists reaches it.
+        .focusSection()
+        #endif
     }
 
     // MARK: Loading
@@ -486,31 +515,7 @@ struct ArtistBubble: View {
 
     var body: some View {
         Button(action: toggle) {
-            VStack(spacing: 6 * Metrics.scale) {
-                ArtworkView(url: artist.avatarURL, circle: true, placeholderSymbol: placeholderSymbol)
-                    .frame(width: 84 * Metrics.scale, height: 84 * Metrics.scale)
-                    .overlay {
-                        Circle().stroke(Mono.foreground, lineWidth: picked ? 3 : 0)
-                    }
-                    .overlay(alignment: .bottomTrailing) {
-                        if picked {
-                            Image(systemName: "checkmark")
-                                .font(.system(size: 12 * Metrics.scale, weight: .bold))
-                                .foregroundStyle(Mono.primaryForeground)
-                                .frame(width: 26 * Metrics.scale, height: 26 * Metrics.scale)
-                                .background(Circle().fill(Mono.foreground))
-                                .transition(.scale.combined(with: .opacity))
-                        }
-                    }
-                    .scaleEffect(picked ? 1.04 : 1)
-                Text(artist.name)
-                    .font(MonoFont.caption)
-                    .foregroundStyle(picked ? Mono.foreground : Mono.mutedForeground)
-                    .lineLimit(2)
-                    .multilineTextAlignment(.center)
-            }
-            .frame(maxWidth: .infinity)
-            .contentShape(Rectangle())
+            BubbleFace(artist: artist, picked: picked, placeholderSymbol: placeholderSymbol)
         }
         .buttonStyle(MonoTileButtonStyle(focusScale: 1.06))
         #if os(iOS)
@@ -518,6 +523,49 @@ struct ArtistBubble: View {
         #endif
         .accessibilityLabel(artist.name)
         .accessibilityAddTraits(picked ? [.isSelected, .isButton] : .isButton)
+    }
+}
+
+/// The bubble's picture and name, read from inside the button: on Apple TV a
+/// white ring away from the picture marks the focus (the ring on the picture
+/// marks a pick), and the name brightens.
+private struct BubbleFace: View {
+    @Environment(\.monoFocused) private var focused
+    let artist: ArtistSummary
+    let picked: Bool
+    let placeholderSymbol: String
+
+    var body: some View {
+        VStack(spacing: 6 * Metrics.scale) {
+            ArtworkView(url: artist.avatarURL, circle: true, placeholderSymbol: placeholderSymbol)
+                .frame(width: 84 * Metrics.scale, height: 84 * Metrics.scale)
+                .overlay {
+                    Circle().stroke(Mono.foreground, lineWidth: picked ? 3 : 0)
+                }
+                .overlay {
+                    if focused {
+                        Circle().stroke(Mono.foreground, lineWidth: 4).padding(-10)
+                    }
+                }
+                .overlay(alignment: .bottomTrailing) {
+                    if picked {
+                        Image(systemName: "checkmark")
+                            .font(.system(size: 12 * Metrics.scale, weight: .bold))
+                            .foregroundStyle(Mono.primaryForeground)
+                            .frame(width: 26 * Metrics.scale, height: 26 * Metrics.scale)
+                            .background(Circle().fill(Mono.foreground))
+                            .transition(.scale.combined(with: .opacity))
+                    }
+                }
+                .scaleEffect(picked ? 1.04 : 1)
+            Text(artist.name)
+                .font(MonoFont.caption)
+                .foregroundStyle(picked || focused ? Mono.foreground : Mono.mutedForeground)
+                .lineLimit(2)
+                .multilineTextAlignment(.center)
+        }
+        .frame(maxWidth: .infinity)
+        .contentShape(Rectangle())
     }
 }
 

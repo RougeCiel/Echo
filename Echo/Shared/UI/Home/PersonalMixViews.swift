@@ -259,7 +259,7 @@ struct MixView: View {
             }
         }
         .background { backdrop }
-        .navigationTitle(kind?.title ?? mix?.title ?? "J'ai envie de…")
+        .monoNavigationTitle(kind?.title ?? mix?.title ?? "J'ai envie de…")
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         #endif
@@ -272,6 +272,11 @@ struct MixView: View {
                 }
             }
         }
+        #endif
+        #if os(tvOS)
+        // BACK from a « J'ai envie de… » result goes back to the choices,
+        // not out of the cover.
+        .onExitCommand(perform: content == .wish ? { wish.showsResult = false } : nil)
         #endif
         .playlistNaming($naming) { _ in
             if content == .wish { wish.markSaved(store.lastWish) }
@@ -303,6 +308,25 @@ struct MixView: View {
     // MARK: Page
 
     private func page(_ mix: GeneratedMix) -> some View {
+        #if os(tvOS)
+        // A ScrollView, as on the album pages: in a List the rows kept the
+        // system's own focus plate, and one stayed lit after the focus left.
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 2 * Metrics.scale) {
+                header(mix)
+                    .padding(.bottom, 20 * Metrics.scale)
+                ForEach(Array(mix.tracks.enumerated()), id: \.element.id) { i, track in
+                    let removal = TrackRemoval(title: removalTitle) { remove(track) }
+                    Button { store.play(mix, startAt: i) } label: { TrackRow(track: track, removal: removal) }
+                        .buttonStyle(MonoRowButtonStyle())
+                        .trackMenu(track, removal: removal)
+                }
+            }
+            .padding(.horizontal, Metrics.pagePadding)
+            .padding(.vertical, 16 * Metrics.scale)
+        }
+        .scrollIndicators(.hidden)
+        #else
         List {
             Section { header(mix).listRowBackground(Color.clear) }
             Section {
@@ -310,20 +334,13 @@ struct MixView: View {
                     Button { store.play(mix, startAt: i) } label: {
                         TrackRow(track: track, removal: TrackRemoval(title: removalTitle) { remove(track) })
                     }
-                    #if os(tvOS)
-                    .buttonStyle(MonoRowButtonStyle())
-                    .trackMenu(track, removal: TrackRemoval(title: removalTitle) { remove(track) })
-                    #else
                     .buttonStyle(.plain)
-                    #endif
                     .listRowInsets(EdgeInsets(top: 0, leading: 4, bottom: 0, trailing: 4))
-                    #if !os(tvOS)
                     .swipeActions {
                         Button(role: .destructive) { remove(track) } label: {
                             Label(removalTitle, systemImage: "minus.circle")
                         }
                     }
-                    #endif
                     .monoRow()
                 }
             } footer: {
@@ -335,7 +352,6 @@ struct MixView: View {
                 }
             }
         }
-        #if !os(tvOS)
         .scrollContentBackground(.hidden)
         #endif
     }
@@ -393,6 +409,15 @@ struct MixView: View {
                     ProgressView().controlSize(.small)
                 }
             }
+            #if os(tvOS)
+            // Under the last track (the List's footer elsewhere) it could
+            // never be scrolled to.
+            if let kind {
+                Text(kind.renewal)
+                    .font(MonoFont.caption)
+                    .foregroundStyle(Mono.mutedForeground)
+            }
+            #endif
             if let kind {
                 personalActions(mix, kind: kind)
             } else {
@@ -472,7 +497,7 @@ struct MixView: View {
                 .disabled(mix.tracks.isEmpty)
             shuffleButton { wish.play(mix, shuffled: true) }
                 .disabled(mix.tracks.count < 2)
-            Button { wish.regenerate() } label: {
+            Button { if !wish.regenerating { wish.regenerate() } } label: {
                 if wish.regenerating {
                     ProgressView().controlSize(.small).frame(minWidth: 20 * Metrics.scale, minHeight: 22 * Metrics.scale)
                 } else {
@@ -481,14 +506,22 @@ struct MixView: View {
                 }
             }
             .monoSecondaryButtonStyle()
+            #if !os(tvOS)
+            // On Apple TV a button disabled under the focus throws the focus
+            // elsewhere: these stay, and do nothing while busy or done.
             .disabled(wish.regenerating)
+            #endif
             .accessibilityLabel("Régénérer")
-            Button { naming = .mix(mix) } label: {
+            Button { if !saved { naming = .mix(mix) } } label: {
                 Label(saved ? "Enregistrée" : "Enregistrer", systemImage: saved ? "checkmark" : "music.note.list")
                     .labelStyle(CompactLabelStyle(iconOnly: compact))
             }
             .monoSecondaryButtonStyle()
+            #if os(tvOS)
+            .disabled(mix.tracks.isEmpty)
+            #else
             .disabled(saved || mix.tracks.isEmpty)
+            #endif
             .accessibilityLabel(saved ? "Enregistrée" : "Enregistrer comme playlist")
         }
         .buttonStyle(.borderless)

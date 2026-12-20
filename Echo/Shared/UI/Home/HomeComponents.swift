@@ -12,8 +12,11 @@ enum HomeMetrics {
     static let heroWideHeight: CGFloat = 440
     static let quickPickArtwork: CGFloat = 96
     static let quickPickColumns = 4
-    static let rankedColumnMax: CGFloat = 900
+    /// Two columns of a chart on show, the third peeking in.
+    static let rankedColumnMax: CGFloat = 760
     static let browseTileMinimum: CGFloat = 360
+    /// Full-width panels (Récap, Reprendre) barely grow when focused: their ring says it.
+    static let panelFocusScale: CGFloat = 1.02
     #elseif os(macOS)
     static let poster: CGFloat = Metrics.cardWidth
     static let largePoster: CGFloat = 230
@@ -25,6 +28,7 @@ enum HomeMetrics {
     static let quickPickColumns = 4
     static let rankedColumnMax: CGFloat = 440
     static let browseTileMinimum: CGFloat = 200
+    static let panelFocusScale: CGFloat = 1.08
     #else
     static let poster: CGFloat = Metrics.cardWidth
     static let largePoster: CGFloat = 210
@@ -36,6 +40,7 @@ enum HomeMetrics {
     static let quickPickColumns = 2
     static let rankedColumnMax: CGFloat = 440
     static let browseTileMinimum: CGFloat = 150
+    static let panelFocusScale: CGFloat = 1.08
     #endif
 }
 
@@ -236,7 +241,8 @@ struct RankedTrackColumns: View {
                 ForEach(Array(stride(from: 0, to: tracks.count, by: rows)), id: \.self) { start in
                     column(from: start)
                         .containerRelativeFrame(.horizontal) { length, _ in
-                            min(length * 0.9, HomeMetrics.rankedColumnMax * Metrics.scale)
+                            // HomeMetrics are per platform already: not scaled again.
+                            min(length * 0.9, HomeMetrics.rankedColumnMax)
                         }
                 }
             }
@@ -247,6 +253,7 @@ struct RankedTrackColumns: View {
         .scrollTargetBehavior(.viewAligned)
         #if os(tvOS)
         .scrollClipDisabled()
+        .focusSection()
         #endif
     }
 
