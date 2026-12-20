@@ -109,6 +109,10 @@ struct HomeView: View {
             }
             .padding(.top, 4 * Metrics.scale)
             .padding(.bottom, 32 * Metrics.scale)
+            #if os(tvOS)
+            // The TV's safe margins, inside the page: its colour reaches the edges.
+            .padding(.horizontal, 80)
+            #endif
             // Behind the content, reaching up under the title bar: it
             // scrolls away with the top of the page.
             .background(alignment: .top) {
@@ -119,6 +123,9 @@ struct HomeView: View {
             }
         }
         .scrollIndicators(.hidden)
+        #if os(tvOS)
+        .ignoresSafeArea(.container, edges: .horizontal)
+        #endif
         .background(Mono.background.ignoresSafeArea())
         .modifier(HomeTitle())
         #if !os(tvOS)

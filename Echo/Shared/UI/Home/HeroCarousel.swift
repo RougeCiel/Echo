@@ -194,6 +194,12 @@ struct HeroSlideView: View {
     private func wide(_ tint: ArtworkColor) -> some View {
         let height = HomeMetrics.heroWideHeight
         let inset = 24 * Metrics.scale
+        #if os(tvOS)
+        // Two slides share the TV's width: a smaller cover leaves the title room.
+        let cover = (height - 2 * inset) * 0.8
+        #else
+        let cover = height - 2 * inset
+        #endif
         return ZStack {
             LinearGradient(colors: [tint.color, tint.shade(0.5)], startPoint: .topLeading, endPoint: .bottomTrailing)
             if let url = slide.artworkURL {
@@ -207,15 +213,23 @@ struct HeroSlideView: View {
             }
             HStack(alignment: .center, spacing: inset) {
                 ArtworkView(url: slide.artworkURL, cornerRadius: HomeMetrics.posterRadius)
-                    .frame(width: height - 2 * inset, height: height - 2 * inset)
+                    .frame(width: cover, height: cover)
                     .shadow(color: .black.opacity(0.45), radius: 18, y: 10)
                     .scrollTransition(axis: .horizontal) { content, phase in
                         content.offset(x: phase.value * -18)
                     }
+                #if os(tvOS)
+                // No play disc to leave room for; a title of section size, so
+                // that it reads whole beside the cover.
+                caption(titleFont: MonoFont.sectionTitle)
+                    .frame(maxHeight: .infinity, alignment: .bottomLeading)
+                    .padding(.bottom, 4)
+                #else
                 caption(titleFont: MonoFont.pageTitle)
                     .frame(maxHeight: .infinity, alignment: .bottomLeading)
                     .padding(.bottom, 4)
                     .padding(.trailing, 56 * Metrics.scale)
+                #endif
                 Spacer(minLength: 0)
             }
             .padding(inset)

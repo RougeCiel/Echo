@@ -20,6 +20,52 @@ struct PrivacyNoticeView: View {
     var onAccept: (() -> Void)?
 
     var body: some View {
+        #if os(tvOS)
+        if let onAccept {
+            tvSheet(onAccept)
+        } else {
+            page
+        }
+        #else
+        page
+        #endif
+    }
+
+    #if os(tvOS)
+    /// On Apple TV the text cannot scroll (nothing in it takes the focus):
+    /// the whole screen, the text in full and the button always in reach,
+    /// focused from the start. The Menu button accepts too.
+    private func tvSheet(_ onAccept: @escaping () -> Void) -> some View {
+        VStack(alignment: .leading, spacing: 28) {
+            Label(PrivacyNotice.title, systemImage: "network.badge.shield.half.filled")
+                .font(.title3.weight(.semibold))
+                .foregroundStyle(Mono.warning)
+            ForEach(PrivacyNotice.paragraphs, id: \.self) { paragraph in
+                Text(paragraph)
+                    .font(.callout)
+                    .foregroundStyle(Mono.foreground)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Button(action: onAccept) {
+                Text("J'ai compris").frame(minWidth: 400)
+            }
+            .prefersDefaultFocus(true, in: namespace)
+            .frame(maxWidth: .infinity)
+            .padding(.top, 20)
+        }
+        .frame(maxWidth: 1300)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .focusScope(namespace)
+        .background(Mono.background.ignoresSafeArea())
+        .onExitCommand(perform: onAccept)
+    }
+    #endif
+
+    #if os(tvOS)
+    @Namespace private var namespace
+    #endif
+
+    private var page: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16 * Metrics.scale) {
                 Label(PrivacyNotice.title, systemImage: "network.badge.shield.half.filled")
@@ -59,6 +105,13 @@ private struct PrivacyNoticeOnFirstLaunch: ViewModifier {
     @AppStorage(PrivacyNotice.acceptedKey) private var accepted = false
 
     func body(content: Content) -> some View {
+        #if os(tvOS)
+        // A sheet is too short on a TV for the whole notice.
+        content.fullScreenCover(isPresented: Binding(get: { !accepted }, set: { _ in })) {
+            PrivacyNoticeView { accepted = true }
+                .preferredColorScheme(.dark)
+        }
+        #else
         content.sheet(isPresented: Binding(get: { !accepted }, set: { _ in })) {
             PrivacyNoticeView { accepted = true }
                 .interactiveDismissDisabled()
@@ -67,5 +120,6 @@ private struct PrivacyNoticeOnFirstLaunch: ViewModifier {
                 #endif
                 .preferredColorScheme(.dark)
         }
+        #endif
     }
 }
