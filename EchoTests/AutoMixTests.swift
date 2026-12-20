@@ -418,4 +418,91 @@ final class AutoMixFileTests: XCTestCase {
         XCTAssertEqual(result.analysis.start, max(0, result.duration - 1), accuracy: 0.01)
         XCTAssertFalse(result.analysis.loudness.isEmpty)
     }
+
+    // MARK: Tempo curve (baked into the incoming item)
+
+    /// The plan logged for the transition whose glide dropped out.
+    private let logged = AutoMixPlan(style: .beatmatched(beats: 32), exit: 164.363773, entry: 0.04644, length: 11.635342,
+                                     rate: 1.051026, recovery: 6.5, bassSwap: 0.5)
+
+    func testTempoSegmentsCoverTheOverlapThenTheGlide() {
+        let plan = logged
+        let segments = plan.tempoSegments()
+        XCTAssertEqual(segments.count, 1 + AutoMixPlan.glideSlices)
+        XCTAssertEqual(plan.tempoSegments(slices: 24).count, 25)
+        XCTAssertEqual(segments[0], TempoSegment(fileStart: plan.entry, fileLength: plan.length * plan.rate, rate: plan.rate))
+        for (a, b) in zip(segments, segments.dropFirst()) {
+            // Contiguous in the file, rates falling towards 1 in small steps.
+            XCTAssertEqual(a.fileStart + a.fileLength, b.fileStart, accuracy: 1e-9)
+            XCTAssertLessThan(b.rate, a.rate)
+            XCTAssertGreaterThan(b.rate, 1)
+            XCTAssertLessThanOrEqual(a.rate - b.rate, 0.005)
+        }
+        for (a, b) in zip(plan.tempoSegments(slices: 24), plan.tempoSegments(slices: 24).dropFirst()) {
+            XCTAssertLessThanOrEqual(a.rate - b.rate, 0.004)
+        }
+        // Played, they last the overlap and the glide.
+        XCTAssertEqual(segments.reduce(0) { $0 + $1.itemLength }, plan.length + plan.recovery, accuracy: 1e-9)
+        // Even at the largest stretch, a step stays under 0.75 %.
+        var widest = plan
+        widest.rate = 1 + AutoMixPlanner.maxStretch
+        let steps = zip(widest.tempoSegments(), widest.tempoSegments().dropFirst()).map { $0.rate - $1.rate }
+        XCTAssertLessThanOrEqual(steps.max() ?? 1, 0.0075)
+    }
+
+    func testTempoLeadAlignsItemAndFileAfterTheGlide() {
+        let plan = logged
+        XCTAssertEqual(plan.tempoLead, 0.7595, accuracy: 1e-3)
+        XCTAssertEqual(plan.tempoEnd, 18.94, accuracy: 0.01)
+        XCTAssertEqual(plan.itemTime(forFile: plan.entry), plan.tempoLead + plan.entry, accuracy: 1e-9)
+        for f in stride(from: plan.tempoEnd, through: 300, by: 0.37) {
+            XCTAssertEqual(plan.itemTime(forFile: f), f)
+            XCTAssertEqual(plan.fileTime(forItem: f), f)
+        }
+        // Before the entry: the file shifted by the lead.
+        XCTAssertEqual(plan.fileTime(forItem: 0), -plan.tempoLead, accuracy: 1e-9)
+        // At the glide's end both mappings meet the identity.
+        XCTAssertEqual(plan.itemTime(forFile: plan.tempoEnd - 1e-9), plan.tempoEnd, accuracy: 1e-6)
+    }
+
+    func testTempoMappingsRoundTrip() {
+        let plan = logged
+        var last = -Double.infinity
+        for f in stride(from: 0, through: 40, by: 0.01) {
+            let c = plan.itemTime(forFile: f)
+            XCTAssertEqual(plan.fileTime(forItem: c), f, accuracy: 1e-9)
+            XCTAssertGreaterThan(c, last)
+            last = c
+        }
+    }
+
+    func testTheOverlapKeepsTheBeatsAtTheMatchedTempo() {
+        // The incoming beats land on the outgoing ones: x seconds of file take x / rate.
+        let plan = logged
+        let start = plan.itemTime(forFile: plan.entry)
+        for x in stride(from: 0, to: plan.length * plan.rate, by: 0.25) {
+            XCTAssertEqual(plan.itemTime(forFile: plan.entry + x) - start, x / plan.rate, accuracy: 1e-9)
+        }
+        // The overlap ends on the wall clock where the plan says.
+        XCTAssertEqual(plan.itemTime(forFile: plan.entry + plan.length * plan.rate) - start, plan.length, accuracy: 1e-9)
+    }
+
+    func testNoStretchNoTempoCurve() {
+        var plan = logged
+        plan.rate = 1
+        XCTAssertEqual(plan.tempoSegments(), [])
+        XCTAssertEqual(plan.tempoLead, 0)
+        XCTAssertEqual(plan.tempoEnd, plan.entry)
+        XCTAssertNil(plan.tempoCurve.end)
+        for c in [0, 0.5, 12, 100.0] {
+            XCTAssertEqual(plan.fileTime(forItem: c), c)
+            XCTAssertEqual(plan.itemTime(forFile: c), c)
+        }
+        // No glide: the overlap alone is stretched (never a rate set while playing).
+        plan = logged
+        plan.recovery = 0
+        XCTAssertEqual(plan.tempoSegments(), [TempoSegment(fileStart: plan.entry, fileLength: plan.length * plan.rate, rate: plan.rate)])
+        XCTAssertEqual(plan.tempoLead, plan.length * plan.rate - plan.length, accuracy: 1e-9)
+        XCTAssertEqual(plan.tempoEnd, plan.entry + plan.length * plan.rate, accuracy: 1e-9)
+    }
 }

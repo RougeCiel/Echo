@@ -87,6 +87,41 @@ public struct AutoMixPlan: Equatable, Sendable {
         return rate + (1 - rate) * Self.smooth(glide)
     }
 
+    /// Constant-rate slices the glide back to rate 1 is played in. Each is
+    /// a seam of the time-stretch: 16 keep every tempo step under 0.5 % at
+    /// this stretch (0.75 % at the largest, `AutoMixPlanner.maxStretch`),
+    /// far below what is heard, with fewer seams than finer slices.
+    public static let glideSlices = 16
+
+    /// The incoming track's tempo curve as constant-rate spans of its file,
+    /// from the entry: the overlap at `rate`, then the glide in `slices`.
+    /// Baked into the item (`TempoCurve`), never set on the player while it
+    /// plays: each rate change drops some 170 ms of audio. Empty without a
+    /// stretch.
+    public func tempoSegments(slices: Int = glideSlices) -> [TempoSegment] {
+        guard rate != 1, rate > 0, length > 0 else { return [] }
+        var out = [TempoSegment(fileStart: entry, fileLength: length * rate, rate: rate)]
+        var file = entry + length * rate
+        guard recovery > 0, slices > 0 else { return out }
+        for k in 0..<slices {
+            let a = length + recovery * Double(k) / Double(slices)
+            let b = length + recovery * Double(k + 1) / Double(slices)
+            let r = incomingRate(after: (a + b) / 2)
+            out.append(TempoSegment(fileStart: file, fileLength: (b - a) * r, rate: r))
+            file += (b - a) * r
+        }
+        return out
+    }
+
+    /// The tempo curve, with its mappings between item and file time.
+    public var tempoCurve: TempoCurve { TempoCurve(segments: tempoSegments()) }
+    /// Empty seconds before the file, so that item time is file time after the glide.
+    public var tempoLead: Double { tempoCurve.lead }
+    /// File time where the glide ends (the entry without a stretch).
+    public var tempoEnd: Double { tempoCurve.end ?? entry }
+    public func fileTime(forItem seconds: Double) -> Double { tempoCurve.fileTime(forItem: seconds) }
+    public func itemTime(forFile seconds: Double) -> Double { tempoCurve.itemTime(forFile: seconds) }
+
     public static let bassCut: Double = -26
     /// The outgoing track's high-pass sweep in a blend, from the swap to the end.
     public static let highPassFrom: Double = 120
@@ -95,6 +130,64 @@ public struct AutoMixPlan: Equatable, Sendable {
     static func smooth(_ x: Double) -> Double {
         let t = min(1, max(0, x))
         return t * t * (3 - 2 * t)
+    }
+}
+
+/// One constant-rate span of the incoming file in AutoMix's tempo curve.
+public struct TempoSegment: Equatable, Sendable {
+    /// Where it starts in the file, and how many seconds of the file it holds.
+    public var fileStart: Double
+    public var fileLength: Double
+    public var rate: Double
+    /// Seconds it lasts once stretched (item time, the wall clock).
+    public var itemLength: Double { fileLength / rate }
+
+    public init(fileStart: Double, fileLength: Double, rate: Double) {
+        self.fileStart = fileStart
+        self.fileLength = fileLength
+        self.rate = rate
+    }
+}
+
+/// The incoming track's tempo curve as played from a composition: `lead`
+/// empty seconds, then the file with its segments scaled. The lead is what
+/// the stretch saves, so item time is file time again after the glide (and
+/// the item lasts as long as the file): only the glide needs mapping.
+public struct TempoCurve: Equatable, Sendable {
+    public var segments: [TempoSegment]
+    public var lead: Double
+
+    public init(segments: [TempoSegment]) {
+        self.segments = segments
+        lead = segments.reduce(0) { $0 + $1.fileLength - $1.itemLength }
+    }
+
+    /// File time where the glide ends; nil without segments.
+    public var end: Double? { segments.last.map { $0.fileStart + $0.fileLength } }
+
+    /// The file's time at `seconds` of the item.
+    public func fileTime(forItem seconds: Double) -> Double {
+        guard let first = segments.first else { return seconds }
+        var position = lead + first.fileStart
+        // Before the entry: the file shifted by the lead.
+        if seconds < position { return seconds - lead }
+        for s in segments {
+            if seconds < position + s.itemLength { return s.fileStart + (seconds - position) * s.rate }
+            position += s.itemLength
+        }
+        return seconds
+    }
+
+    /// The item's time at `seconds` of the file.
+    public func itemTime(forFile seconds: Double) -> Double {
+        guard let first = segments.first else { return seconds }
+        if seconds < first.fileStart { return seconds + lead }
+        var position = lead + first.fileStart
+        for s in segments {
+            if seconds < s.fileStart + s.fileLength { return position + (seconds - s.fileStart) / s.rate }
+            position += s.itemLength
+        }
+        return seconds
     }
 }
 
