@@ -122,7 +122,13 @@ private struct SyncedLines: View {
                 // Room to centre the first and last lines.
                 .padding(.vertical, 120 * Metrics.scale)
                 .animation(.easeOut(duration: 0.3), value: current)
+                #if os(tvOS)
+                .lyricPlateRoom()
+                #endif
             }
+            #if os(tvOS)
+            .lyricPlateRoom(outside: true)
+            #endif
             .scrollIndicators(.hidden)
             .mask(LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.12),
                                          .init(color: .black, location: 0.88), .init(color: .clear, location: 1)],
@@ -171,6 +177,10 @@ private struct LineText: View {
 /// Lyric lines on a TV: a white plate under the focused line (`.plain`
 /// only lifts it, too faintly to follow).
 private struct LyricLineButtonStyle: ButtonStyle {
+    /// How far the plate reaches past the text on each side; the text stays
+    /// where the lines at rest are.
+    static let inset: CGFloat = 20 * Metrics.scale
+
     func makeBody(configuration: Configuration) -> some View {
         FocusBody(configuration: configuration)
     }
@@ -183,14 +193,24 @@ private struct LyricLineButtonStyle: ButtonStyle {
             let shape = RoundedRectangle(cornerRadius: Mono.radius, style: .continuous)
             configuration.label
                 .environment(\.monoFocused, isFocused)
-                .padding(.horizontal, 16)
+                .padding(.horizontal, LyricLineButtonStyle.inset)
                 .padding(.vertical, 6)
                 .background { shape.fill(isFocused ? Mono.foreground : .clear) }
-                .padding(.horizontal, -16)
+                .padding(.horizontal, -LyricLineButtonStyle.inset)
                 .scaleEffect(isFocused ? 1.02 : 1, anchor: .leading)
                 .shadow(color: .black.opacity(isFocused ? 0.4 : 0), radius: 16, y: 8)
                 .animation(.easeOut(duration: 0.15), value: isFocused)
         }
+    }
+}
+
+private extension View {
+    /// The scroll view clips its content at its edges, the focus plate's
+    /// overhang too (the plate began right at the first letter): the lines
+    /// are inset by it inside, and the scroll view reaches as far past its
+    /// place outside (`outside`), so the text does not move.
+    func lyricPlateRoom(outside: Bool = false) -> some View {
+        padding(.horizontal, outside ? -LyricLineButtonStyle.inset : LyricLineButtonStyle.inset)
     }
 }
 
@@ -216,7 +236,9 @@ private struct PlainLines: View {
                 }
             }
             .padding(.vertical, 24)
+            .lyricPlateRoom()
         }
+        .lyricPlateRoom(outside: true)
         .scrollIndicators(.hidden)
     }
 }

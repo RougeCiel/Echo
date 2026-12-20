@@ -251,6 +251,11 @@ struct PlayerToolButton: View {
 
     var body: some View {
         Button(action: action) {
+            #if os(tvOS)
+            // The style draws on and focused apart (the white disc is the focus there).
+            Image(systemName: symbol)
+                .font(.system(size: 18 * Metrics.scale, weight: .semibold))
+            #else
             Image(systemName: symbol)
                 .font(.system(size: 18 * Metrics.scale, weight: .semibold))
                 .foregroundStyle(active ? Mono.primaryForeground : Color.white.opacity(0.6))
@@ -258,9 +263,10 @@ struct PlayerToolButton: View {
                 .background { Circle().fill(Color.white.opacity(active ? 0.9 : 0)) }
                 .contentShape(Circle())
                 .animation(.easeOut(duration: 0.15), value: active)
+            #endif
         }
         #if os(tvOS)
-        .buttonStyle(MonoIconButtonStyle(diameter: 52 * Metrics.scale))
+        .buttonStyle(PlayerToggleButtonStyle(selected: active, diameter: 52 * Metrics.scale))
         #else
         .buttonStyle(.plain)
         #endif
@@ -268,6 +274,52 @@ struct PlayerToolButton: View {
         .accessibilityAddTraits(active ? .isSelected : [])
     }
 }
+
+#if os(tvOS)
+/// The player's on / off buttons on a TV (lyrics, queue, shuffle, repeat,
+/// autoplay): white only while focused, as everywhere on Apple TV; on but
+/// not focused, a muted grey fill and a bright glyph, so a button left on
+/// never looks like the one the remote is on.
+struct PlayerToggleButtonStyle: ButtonStyle {
+    let selected: Bool
+    /// A disc this wide; nil: a glass pill around the label.
+    var diameter: CGFloat?
+
+    func makeBody(configuration: Configuration) -> some View {
+        ToggleBody(configuration: configuration, selected: selected, diameter: diameter)
+    }
+
+    private struct ToggleBody: View {
+        let configuration: ButtonStyleConfiguration
+        let selected: Bool
+        let diameter: CGFloat?
+        @Environment(\.isFocused) private var isFocused
+        @Environment(\.isEnabled) private var isEnabled
+
+        var body: some View {
+            let shape = diameter == nil ? AnyShape(Capsule()) : AnyShape(Circle())
+            configuration.label
+                .foregroundStyle(isFocused ? Mono.primaryForeground : Color.white.opacity(selected ? 1 : 0.6))
+                .frame(width: diameter, height: diameter)
+                .padding(.horizontal, diameter == nil ? 16 * Metrics.scale : 0)
+                .padding(.vertical, diameter == nil ? 8 * Metrics.scale : 0)
+                .background {
+                    ZStack {
+                        if diameter == nil { Color.clear.glassSurface(Capsule()) }
+                        shape.fill(Color.white.opacity(0.28)).opacity(selected ? 1 : 0)
+                        shape.fill(Mono.foreground).opacity(isFocused ? 1 : 0)
+                    }
+                }
+                .contentShape(shape)
+                .opacity(isEnabled ? 1 : 0.35)
+                .scaleEffect(configuration.isPressed ? 0.94 : (isFocused ? 1.08 : 1))
+                .shadow(color: .black.opacity(isFocused ? 0.4 : 0), radius: 14, y: 8)
+                .animation(.easeOut(duration: 0.15), value: isFocused)
+                .animation(.easeOut(duration: 0.15), value: selected)
+        }
+    }
+}
+#endif
 
 // MARK: - Queue
 
@@ -340,7 +392,7 @@ struct QueuePanel: View {
             if player.radioName == nil {
                 Button { player.autoplay.toggle() } label: {
                     #if os(tvOS)
-                    // A pill: white when on, and when focused (`.plain` barely shows the focus).
+                    // A pill: grey when on, white only when focused (`.plain` barely shows the focus).
                     Image(systemName: "infinity")
                         .font(.system(size: 14 * Metrics.scale, weight: .bold))
                     #else
@@ -352,7 +404,7 @@ struct QueuePanel: View {
                     #endif
                 }
                 #if os(tvOS)
-                .buttonStyle(MonoPillButtonStyle(selected: player.autoplay))
+                .buttonStyle(PlayerToggleButtonStyle(selected: player.autoplay))
                 #else
                 .buttonStyle(.plain)
                 #endif
@@ -362,10 +414,12 @@ struct QueuePanel: View {
             if !empty {
                 Button("Effacer") { withAnimation { player.clearUpcoming() } }
                     .font(MonoFont.secondary.weight(.semibold))
-                    .foregroundStyle(Mono.mutedForeground)
                     #if os(tvOS)
+                    // No colour of its own: the style's turns dark on the light
+                    // focus plate (a muted grey stayed, unreadable).
                     .monoSecondaryButtonStyle()
                     #else
+                    .foregroundStyle(Mono.mutedForeground)
                     .buttonStyle(.plain)
                     #endif
                     .accessibilityLabel("Effacer la file")
