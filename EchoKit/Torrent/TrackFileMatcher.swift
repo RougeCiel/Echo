@@ -169,9 +169,13 @@ public struct TrackFileMatcher: Sendable {
             .filter { Self.playableExtensions.contains($0.ext) }
         guard !files.isEmpty else { return nil }
 
-        var title = TextNormalizer.normalize(TextNormalizer.strippingEditionNoise(wanted.title))
         // An acronym ("D.A.N.C.E." → "d a n c e") is one word: "dance".
-        title = Self.collapsingAcronyms(title)
+        let namedTitle = Self.collapsingAcronyms(TextNormalizer.normalize(TextNormalizer.strippingEditionNoise(wanted.title)))
+        // The version a song is known by ("Radio Edit", "Original Mix", "Remastered 2011") is
+        // often left out of file names: a one-song torrent's file of "On The Floor (Radio Edit)"
+        // is "On The Floor". Where it is named, it decides between versions (below).
+        let defaultVersion = TextNormalizer.strippingDefaultVersion(namedTitle)
+        let title = defaultVersion.isEmpty ? namedTitle : defaultVersion
         let titleWords = TextNormalizer.words(title)
         let wantedDisc = wanted.discNumber ?? 1
         let normalizedTitle = TextNormalizer.normalize(wanted.title)
@@ -203,6 +207,7 @@ public struct TrackFileMatcher: Sendable {
                 let found = titleWords.filter(has).count
                 score += 60 * Double(found) / Double(titleWords.count)
             }
+            if title != namedTitle, (" " + name + " ").contains(" " + namedTitle + " ") { score += 10 }
             if otherVersions.contains(where: { fileTokens.contains($0) }) { score -= 100 }
             if inReleaseFolder(f.path) { score += 30 }
             // Track number (and disc when the release has several).

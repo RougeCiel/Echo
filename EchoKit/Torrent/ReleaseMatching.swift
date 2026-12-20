@@ -105,6 +105,13 @@ public enum ReleaseMatching {
         if let y = release.year, let ty = parsed.year {
             if y == ty { score += 10 } else if !parsed.isCollection { score -= 15 }
         }
+        // A pack made before a single or EP came out cannot hold it ("Discography (2002-2011)"
+        // for a 2026 single): tried, it only delays the track. Not for an album, whose catalog
+        // year may be a reissue's.
+        if parsed.isCollection, release.kind == .single || release.kind == .ep, let y = release.year,
+           let latest = latestYear(in: c.name), latest < y {
+            return -.infinity
+        }
 
         // Format.
         guard parsed.format.isNativelyPlayable else { return -.infinity }
@@ -129,6 +136,14 @@ public enum ReleaseMatching {
 }
 
 extension ReleaseMatching {
+    /// The latest year a torrent name mentions (the end of "(2002-2011)"), nil when none.
+    static func latestYear(in name: String) -> Int? {
+        guard let re = try? NSRegularExpression(pattern: #"(?<!\d)(19[5-9]\d|20[0-4]\d)(?!\d)"#) else { return nil }
+        return re.matches(in: name, range: NSRange(name.startIndex..., in: name))
+            .compactMap { Range($0.range(at: 1), in: name).flatMap { Int(name[$0]) } }
+            .max()
+    }
+
     /// Points for the encoding, by how close it is to the target. The spread
     /// (up to 40) outweighs health differences between decent sources but not
     /// a dead torrent against a healthy one.
@@ -265,11 +280,18 @@ public enum TextNormalizer {
     /// "Radio Edit", "Original Mix" or "Remastered" ("Starlight (Radio Edit)"
     /// on the single = "Starlight" on the album).
     public static func songKey(title: String, artist: String?) -> String {
-        let t = normalize(strippingEditionNoise(title))
+        let t = strippingDefaultVersion(normalize(strippingEditionNoise(title)))
+        return "\(normalize(artist ?? ""))|\(t)"
+    }
+
+    /// A normalized title without the words naming the version a song is known by
+    /// ("radio edit", "original mix", "remastered 2011"): other releases and file
+    /// names often leave them out.
+    public static func strippingDefaultVersion(_ normalized: String) -> String {
+        normalized
             .replacingOccurrences(of: #"\b(radio edit|radio version|original mix|single version|album version|remaster(ed)?( \d{4})?)\b"#,
                                   with: "", options: .regularExpression)
             .split(separator: " ").joined(separator: " ")
-        return "\(normalize(artist ?? ""))|\(t)"
     }
 
     /// Drops "(Deluxe Edition)", "[Remastered 2011]", "(feat. X)", "- Single", "[From X]"… for matching.
