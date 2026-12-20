@@ -109,6 +109,15 @@ struct SearchView: View {
                         }
                         .buttonStyle(MonoRowButtonStyle())
                         .accessibilityHint("Relance cette recherche")
+                        #if os(tvOS)
+                        // A cross would be a second, tiny focus target on a TV: a long press
+                        // removes the search instead.
+                        .contextMenu {
+                            Button(role: .destructive) { withAnimation { model.forget(q) } } label: {
+                                Label("Retirer des recherches récentes", systemImage: "xmark")
+                            }
+                        }
+                        #endif
                         #if !os(tvOS)
                         Button { withAnimation { model.forget(q) } } label: {
                             Image(systemName: "xmark")
@@ -262,6 +271,9 @@ struct SearchView: View {
         }
         // Back on the page with the same query: keep what is shown.
         guard q != model.searchedQuery else { return }
+        // A new query: the last one's failure no longer stands (the spinner
+        // shows instead, then this one's answer).
+        model.error = nil
         try? await Task.sleep(nanoseconds: 350_000_000) // debounce
         guard !Task.isCancelled else { return }
         model.isSearching = true

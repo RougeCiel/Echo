@@ -14,6 +14,12 @@ struct DownloadsView: View {
     @State private var exportError: String?
     #endif
 
+    #if os(tvOS)
+    private static let emptyMessage = "Aucun album sur l'appareil. Sur la page d'un album, sélectionnez Télécharger pour l'écouter sans réseau."
+    #else
+    private static let emptyMessage = "Aucun album sur l'appareil. Sur la page d'un album, touchez Télécharger pour l'écouter sans réseau."
+    #endif
+
     var body: some View {
             List {
                 if !downloads.jobs.isEmpty {
@@ -26,7 +32,7 @@ struct DownloadsView: View {
                 }
                 Section {
                     if downloads.library.releases.isEmpty {
-                        Text("Aucun album sur l'appareil. Sur la page d'un album, touche Télécharger pour l'écouter sans réseau.")
+                        Text(Self.emptyMessage)
                             .foregroundStyle(Mono.mutedForeground)
                             .monoRow()
                     }

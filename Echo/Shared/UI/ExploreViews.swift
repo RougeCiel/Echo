@@ -39,6 +39,7 @@ struct CatalogPlaylistView: View {
                     HStack(spacing: 10) {
                         Button { player.play(tracks) } label: { Label("Lire", systemImage: "play.fill") }
                             .buttonStyle(MonoPrimaryButtonStyle())
+                            .initialFocus()
                         // A narrow phone has no room for every title, with the heart.
                         Button { player.playShuffled(tracks) } label: {
                             Label("Aléatoire", systemImage: "shuffle").labelStyle(CompactLabelStyle(iconOnly: compact))

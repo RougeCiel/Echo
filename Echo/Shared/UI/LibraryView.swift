@@ -8,6 +8,10 @@ enum LibraryRoute: Hashable {
     case playlists
     case playlist(UUID)
     case folder(UUID)
+    #if os(tvOS)
+    /// The library search, on a page of its own (`LibrarySearchPage`).
+    case search
+    #endif
 }
 
 /// A Bibliothèque page, wherever it is opened from (the tab, Home).
@@ -23,6 +27,9 @@ struct LibraryDestination: View {
         case .playlists: LibraryPlaylistsPage()
         case .playlist(let id): PlaylistView(id: id)
         case .folder(let id): FolderView(id: id)
+        #if os(tvOS)
+        case .search: LibrarySearchPage()
+        #endif
         }
     }
 }
@@ -59,12 +66,11 @@ struct LibraryView: View {
             }
             .background(Mono.background.ignoresSafeArea())
             .navigationTitle("Bibliothèque")
+            // tvOS: a search field and its keyboard above the library would
+            // come first, and take the focus; « Rechercher » in the chips
+            // opens the search on a page of its own (LibrarySearchPage).
+            #if !os(tvOS)
             .searchable(text: $query, prompt: "Dans la bibliothèque")
-            #if os(tvOS)
-            .searchScopes($scope) {
-                ForEach(LibraryScope.allCases) { Text($0.rawValue).tag($0) }
-            }
-            #else
             .searchScopes($scope, activation: .onSearchPresentation) {
                 ForEach(LibraryScope.allCases) { Text($0.rawValue).tag($0) }
             }
@@ -206,6 +212,29 @@ enum LibraryScope: String, CaseIterable, Identifiable {
     var id: Self { self }
 }
 
+#if os(tvOS)
+/// The library search on tvOS: the search field, its keyboard and scopes,
+/// then the matches.
+private struct LibrarySearchPage: View {
+    @State private var store = LibraryStore.shared
+    @State private var query = ""
+    @State private var scope: LibraryScope = .all
+
+    var body: some View {
+        List {
+            if !query.trimmingCharacters(in: .whitespaces).isEmpty {
+                LibrarySearchResults(results: LibrarySearch.search(query, in: store.library), scope: $scope)
+            }
+        }
+        .background(Mono.background.ignoresSafeArea())
+        .searchable(text: $query, prompt: "Dans la bibliothèque")
+        .searchScopes($scope) {
+            ForEach(LibraryScope.allCases) { Text($0.rawValue).tag($0) }
+        }
+    }
+}
+#endif
+
 /// The library's matches for the search, by kind.
 private struct LibrarySearchResults: View {
     let results: LibrarySearch.Results
@@ -297,9 +326,13 @@ private struct LibraryPageControls: ViewModifier {
     var titleLabel = "Titre"
 
     func body(content: Content) -> some View {
+        #if os(tvOS)
+        // No search field (a keyboard atop the list), nor toolbar: the page
+        // shows its order menu itself (TrackListPage).
+        content
+        #else
         content
             .searchable(text: $query, prompt: prompt)
-            #if !os(tvOS)
             .toolbar {
                 if let order {
                     ToolbarItem(placement: .primaryAction) {
@@ -314,7 +347,7 @@ private struct LibraryPageControls: ViewModifier {
                     }
                 }
             }
-            #endif
+        #endif
     }
 
     private func label(_ order: LibrarySearch.Order) -> String {
@@ -375,9 +408,12 @@ private struct FolderView: View {
         if let folder = store.library.folder(id: id) {
             let playlists = UserLibrary.sorted(store.library.playlists(in: id), by: order)
             ScrollView {
+                #if os(tvOS)
+                header(folder)
+                #endif
                 if playlists.isEmpty {
                     MonoMessage(symbol: "folder", title: "Dossier vide",
-                                message: "Touchez longuement une playlist, puis Déplacer vers.")
+                                message: Self.emptyMessage)
                         .padding(.top, 60)
                 } else {
                     PlaylistGrid(entries: playlists.map(LibraryEntry.playlist), asList: asList, naming: $naming)
@@ -386,6 +422,7 @@ private struct FolderView: View {
             }
             .scrollIndicators(.hidden)
             .background(Mono.background.ignoresSafeArea())
+            #if !os(tvOS)
             .navigationTitle(folder.name)
             .toolbar {
                 ToolbarItem(placement: .primaryAction) {
@@ -397,6 +434,7 @@ private struct FolderView: View {
                     .accessibilityLabel("Plus")
                 }
             }
+            #endif
             .playlistNaming($naming)
             .confirmationDialog("Supprimer le dossier « \(folder.name) » ?", isPresented: $confirmDelete, titleVisibility: .visible) {
                 Button("Supprimer le dossier", role: .destructive) {
@@ -410,6 +448,33 @@ private struct FolderView: View {
             MonoMessage(symbol: "folder", title: "Dossier supprimé")
         }
     }
+
+    #if os(tvOS)
+    private static let emptyMessage = "Dans la Bibliothèque, appuyez longuement sur une playlist, puis choisissez Déplacer vers."
+
+    /// The name and the folder's actions, in the page: tvOS shows neither the
+    /// title nor the toolbar of a pushed page in a usable way.
+    private func header(_ folder: PlaylistFolder) -> some View {
+        VStack(alignment: .leading, spacing: 14 * Metrics.scale) {
+            Text(folder.name)
+                .font(MonoFont.pageTitle)
+                .foregroundStyle(Mono.foreground)
+                .lineLimit(2)
+                .accessibilityAddTraits(.isHeader)
+            Menu {
+                FolderActions(folder: folder, naming: $naming, onDelete: { confirmDelete = true })
+            } label: {
+                Label("Options", systemImage: "ellipsis")
+            }
+            .monoSecondaryButtonStyle()
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, Metrics.pagePadding)
+        .padding(.top, 16 * Metrics.scale)
+    }
+    #else
+    private static let emptyMessage = "Touchez longuement une playlist, puis Déplacer vers."
+    #endif
 }
 
 /// A playlist: cover, name, Play / Shuffle, then its tracks (reorder and
@@ -495,7 +560,11 @@ struct PlaylistView: View {
             .scrollContentBackground(.hidden)
             #endif
             .background(Mono.background.ignoresSafeArea())
+            // tvOS: the header shows the name; the bar's would float, faded,
+            // over the page.
+            #if !os(tvOS)
             .navigationTitle(playlist.name)
+            #endif
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -564,6 +633,7 @@ struct PlaylistView: View {
                 Label("Ajouter des titres", systemImage: "plus").lineLimit(1).fixedSize()
             }
             .buttonStyle(MonoPrimaryButtonStyle())
+            .initialFocus()
             .padding(.top, 4 * Metrics.scale)
         }
         .frame(maxWidth: .infinity)
@@ -607,6 +677,8 @@ struct PlaylistView: View {
                 Button { player.play(playlist.tracks) } label: { Label("Lire", systemImage: "play.fill").labelStyle(.titleAndIcon).lineLimit(1).fixedSize() }
                     .buttonStyle(MonoPrimaryButtonStyle())
                     .disabled(playlist.tracks.isEmpty)
+                    // Empty, the page opens on « Ajouter des titres ».
+                    .initialFocus(!playlist.tracks.isEmpty)
                 Button { player.playShuffled(playlist.tracks) } label: {
                     Label("Aléatoire", systemImage: "shuffle").labelStyle(CompactLabelStyle(iconOnly: compact))
                 }
@@ -872,6 +944,12 @@ private struct TrackListPage<Empty: View>: View {
                         Button { player.playShuffled(tracks) } label: { Label("Aléatoire", systemImage: "shuffle") }
                             .monoSecondaryButtonStyle()
                             .disabled(tracks.count < 2)
+                        #if os(tvOS)
+                        // The order menu sits in the toolbar elsewhere.
+                        if let order {
+                            LibrarySortMenu(selection: order, options: [(.recent, "Ajout récent"), (.title, "Titre"), (.artist, "Artiste")])
+                        }
+                        #endif
                         Spacer()
                         trailing
                     }
@@ -898,9 +976,15 @@ private struct LikedTracksView: View {
         let tracks = store.library.likedTracks.map(\.item)
         TrackListPage(title: "Titres aimés", tracks: tracks, empty: {
             MonoMessage(symbol: "heart", title: "Aucun titre aimé",
-                        message: "Touchez le cœur sur l'écran de lecture, ou touchez longuement un titre.")
+                        message: Self.emptyMessage)
         }, trailing: AnyView(TracksDownloadButton(tracks: tracks)), order: $order)
     }
+
+    #if os(tvOS)
+    private static let emptyMessage = "Sélectionnez le cœur dans À l'écoute, ou appuyez longuement sur un titre, puis J'aime."
+    #else
+    private static let emptyMessage = "Touchez le cœur sur l'écran de lecture, ou touchez longuement un titre."
+    #endif
 }
 
 private struct HistoryView: View {
@@ -937,7 +1021,7 @@ private struct SavedReleasesGrid: View {
             .padding(.horizontal, Metrics.pagePadding)
             if all.isEmpty {
                 MonoMessage(symbol: "square.stack", title: "Aucun album",
-                            message: "Touchez le cœur sur la page d'un album pour l'ajouter ici.")
+                            message: Self.emptyMessage)
                     .padding(.top, 20)
             } else {
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: Metrics.cardWidth), spacing: 16 * Metrics.scale, alignment: .top)],
@@ -951,6 +1035,12 @@ private struct SavedReleasesGrid: View {
             }
         }
     }
+
+    #if os(tvOS)
+    private static let emptyMessage = "Sélectionnez le cœur sur la page d'un album pour l'ajouter ici."
+    #else
+    private static let emptyMessage = "Touchez le cœur sur la page d'un album pour l'ajouter ici."
+    #endif
 }
 
 /// The followed artists, as round photos (the « Artistes » chip).
@@ -970,7 +1060,7 @@ private struct FollowedArtistsGrid: View {
             .padding(.horizontal, Metrics.pagePadding)
             if all.isEmpty {
                 MonoMessage(symbol: "music.mic", title: "Aucun artiste suivi",
-                            message: "Touchez Suivre sur la page d'un artiste.")
+                            message: Self.emptyMessage)
                     .padding(.top, 20)
             } else {
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: Metrics.artistCardWidth), spacing: 16 * Metrics.scale, alignment: .top)],
@@ -986,6 +1076,12 @@ private struct FollowedArtistsGrid: View {
             }
         }
     }
+
+    #if os(tvOS)
+    private static let emptyMessage = "Sélectionnez Suivre sur la page d'un artiste."
+    #else
+    private static let emptyMessage = "Touchez Suivre sur la page d'un artiste."
+    #endif
 }
 
 

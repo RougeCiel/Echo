@@ -31,19 +31,22 @@ struct ArtistView: View {
                 if let a = artist {
                     VStack(alignment: .leading, spacing: 16 * Metrics.scale) {
                         hero(a)
-                        info(a).padding(.horizontal, Metrics.pagePadding)
+                        info(a).padding(.horizontal, Metrics.pagePadding + Self.sideInset)
                     }
-                    popular(a)
-                    releasesShelf("Albums", a.albums, artist: a, filter: .albums)
-                    releasesShelf("Singles et EP", a.singles, artist: a, filter: .singles)
-                    releasesShelf("Compilations", a.compilations, artist: a, filter: .compilations)
-                    Shelf(title: "Sets et lives · hearthis.at", items: sets) { set in
-                        SetCard(set: set, shelf: sets)
+                    Group {
+                        popular(a)
+                        releasesShelf("Albums", a.albums, artist: a, filter: .albums)
+                        releasesShelf("Singles et EP", a.singles, artist: a, filter: .singles)
+                        releasesShelf("Compilations", a.compilations, artist: a, filter: .compilations)
+                        Shelf(title: "Sets et lives · hearthis.at", items: sets) { set in
+                            SetCard(set: set, shelf: sets)
+                        }
+                        Shelf(title: "Artistes similaires", items: related) { artist in
+                            NavigationLink(value: ArtistLink(id: artist.id)) { ArtistCard(name: artist.name, avatarURL: artist.avatarURL) }
+                                .buttonStyle(MonoCardButtonStyle())
+                        }
                     }
-                    Shelf(title: "Artistes similaires", items: related) { artist in
-                        NavigationLink(value: ArtistLink(id: artist.id)) { ArtistCard(name: artist.name, avatarURL: artist.avatarURL) }
-                            .buttonStyle(MonoCardButtonStyle())
-                    }
+                    .padding(.horizontal, Self.sideInset)
                 } else if let error {
                     MonoMessage(symbol: "exclamationmark.triangle", title: "Artiste indisponible", message: error)
                         .padding(.top, 120)
@@ -54,10 +57,19 @@ struct ArtistView: View {
             .padding(.bottom, 32 * Metrics.scale)
         }
         .scrollIndicators(.hidden)
-        // The photo runs up under the navigation bar.
+        // The photo runs up under the navigation bar (and, on a TV, to the
+        // screen's sides: `sideInset` keeps the rest within the safe area).
+        #if os(tvOS)
+        .ignoresSafeArea(edges: [.top, .horizontal])
+        #else
         .ignoresSafeArea(edges: .top)
+        #endif
         .onGeometryChange(for: CGSize.self) { $0.size } action: { pageSize = $0 }
         .background { Mono.background.ignoresSafeArea() }
+        // The whole discography, pushed as a value: a page pushed by a
+        // destination link drops out of the stack when the album opened
+        // from it is pushed by value, and Back skipped it.
+        .navigationDestination(for: DiscographyLink.self) { DiscographyView(artist: $0.artist, filter: $0.filter) }
         .modifier(ScrollRevealedTitle(title: artist?.name ?? "", after: heroHeight - 90))
         #if !os(tvOS)
         .toolbar {
@@ -83,6 +95,14 @@ struct ArtistView: View {
             related = await similar ?? []
         }
     }
+
+    /// The TV's horizontal safe area, which the page ignores for the photo
+    /// to run edge to edge; everything else keeps clear of it.
+    #if os(tvOS)
+    private static let sideInset: CGFloat = 80
+    #else
+    private static let sideInset: CGFloat = 0
+    #endif
 
     // MARK: Header
 
@@ -169,7 +189,7 @@ struct ArtistView: View {
             .disabled(a.topTracks.isEmpty)
             .accessibilityLabel("Lire")
         }
-        .padding(.horizontal, Metrics.pagePadding)
+        .padding(.horizontal, Metrics.pagePadding + Self.sideInset)
     }
 
     private func info(_ a: Artist) -> some View {
@@ -191,19 +211,24 @@ struct ArtistView: View {
     }
 
     private func actions(_ a: Artist, iconOnly: Bool) -> some View {
-        HStack(spacing: 10 * Metrics.scale) {
+        // The page opens on the first of them (tvOS), Radio when there is
+        // nothing to shuffle.
+        let canShuffle = a.topTracks.count >= 2
+        return HStack(spacing: 10 * Metrics.scale) {
             Button { player.playShuffled(a.topTracks) } label: {
                 Label("Aléatoire", systemImage: "shuffle").labelStyle(CompactLabelStyle(iconOnly: iconOnly))
             }
             .monoSecondaryButtonStyle()
             .accessibilityLabel("Aléatoire")
-            .disabled(a.topTracks.count < 2)
+            .disabled(!canShuffle)
+            .initialFocus(canShuffle)
             Button { player.startRadio(artist: ArtistRef(id: a.id, name: a.name)) } label: {
                 Label("Radio", systemImage: "dot.radiowaves.left.and.right").labelStyle(CompactLabelStyle(iconOnly: iconOnly))
             }
             .monoSecondaryButtonStyle()
             .accessibilityLabel("Radio")
             .disabled(player.isStartingRadio)
+            .initialFocus(!canShuffle)
             let following = library.library.isFollowing(a.id)
             Button {
                 library.update { $0.toggleFollow(FollowedArtist(id: a.id, name: a.name, avatarURL: a.avatarURL)) }
@@ -277,10 +302,57 @@ struct ArtistView: View {
 
     private func releasesShelf(_ title: String, _ releases: [Release], artist: Artist, filter: Discography.Filter) -> some View {
         // A shelf longer than a screen gets the full, sortable page.
-        let seeAll = releases.count > 6 ? AnyView(DiscographyView(artist: artist, filter: filter)) : nil
-        return Shelf(title: title, items: releases, seeAll: seeAll) { r in
-            NavigationLink(value: r) { ReleaseCard(release: r, showsArtist: false) }
-                .buttonStyle(MonoCardButtonStyle())
+        ReleasesShelf(title: title, releases: releases,
+                      seeAll: releases.count > 6 ? DiscographyLink(artist: artist, filter: filter) : nil)
+    }
+}
+
+/// Navigation value for an artist's whole discography (`DiscographyView`).
+struct DiscographyLink: Hashable {
+    let artist: Artist
+    let filter: Discography.Filter
+}
+
+/// A `Shelf` of releases whose « Tout afficher » pushes the discography as a
+/// value (`Shelf` pushes its page by destination).
+private struct ReleasesShelf: View {
+    let title: String
+    let releases: [Release]
+    let seeAll: DiscographyLink?
+
+    var body: some View {
+        if !releases.isEmpty {
+            VStack(alignment: .leading, spacing: 14 * Metrics.scale) {
+                SectionHeader(title: title) {
+                    if let seeAll {
+                        NavigationLink(value: seeAll) {
+                            Text("Tout afficher")
+                                .font(MonoFont.secondary.weight(.semibold))
+                                .foregroundStyle(Mono.mutedForeground)
+                        }
+                        #if os(tvOS)
+                        .monoSecondaryButtonStyle()
+                        #else
+                        .buttonStyle(.plain)
+                        #endif
+                    }
+                }
+                .padding(.horizontal, Metrics.pagePadding)
+                ScrollView(.horizontal, showsIndicators: false) {
+                    LazyHStack(alignment: .top, spacing: 16 * Metrics.scale) {
+                        ForEach(releases) { r in
+                            NavigationLink(value: r) { ReleaseCard(release: r, showsArtist: false) }
+                                .buttonStyle(MonoCardButtonStyle())
+                        }
+                    }
+                    .padding(.horizontal, Metrics.pagePadding)
+                    // Room for the hover lift / focus scale and shadows.
+                    .padding(.vertical, 14 * Metrics.scale)
+                }
+                #if os(tvOS)
+                .scrollClipDisabled()
+                #endif
+            }
         }
     }
 }
