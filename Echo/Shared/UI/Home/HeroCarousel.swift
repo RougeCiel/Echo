@@ -48,17 +48,24 @@ struct HeroCarousel: View {
     /// The slide on show (its colour tints the page).
     @Binding var current: HeroSlide.ID?
     @State private var interacting = false
+    /// The carousel's width, page margins included (nil until measured).
+    @State private var width: CGFloat?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     #if os(iOS)
     @Environment(\.horizontalSizeClass) private var sizeClass
-    private var compact: Bool { sizeClass == .compact }
-    #else
-    private let compact = false
     #endif
 
     private static let interval: Duration = .seconds(7)
-    private var perPage: Int { compact ? 1 : 2 }
-    private var spacing: CGFloat { 12 * Metrics.scale }
+    private var layout: HeroLayout {
+        #if os(iOS)
+        HeroLayout(width: width, compactClass: sizeClass == .compact)
+        #else
+        HeroLayout(width: width, compactClass: false)
+        #endif
+    }
+    private var compact: Bool { layout.tall }
+    private var perPage: Int { layout.perPage }
+    private var spacing: CGFloat { HeroLayout.spacing }
     private var index: Int { slides.firstIndex { $0.id == current } ?? 0 }
 
     var body: some View {
@@ -66,7 +73,7 @@ struct HeroCarousel: View {
             ScrollView(.horizontal, showsIndicators: false) {
                 LazyHStack(spacing: spacing) {
                     ForEach(slides) { slide in
-                        HeroSlideView(slide: slide, compact: compact)
+                        HeroSlideView(slide: slide, compact: compact, width: layout.slideWidth)
                             .containerRelativeFrame(.horizontal, count: perPage, spacing: spacing)
                     }
                 }
@@ -77,7 +84,14 @@ struct HeroCarousel: View {
             }
             .contentMargins(.horizontal, Metrics.pagePadding, for: .scrollContent)
             .scrollTargetBehavior(.viewAligned(limitBehavior: .always))
+            #if os(tvOS)
             .scrollPosition(id: $current)
+            #else
+            // The slide on show is the one at the leading edge: without an
+            // anchor, the next slide of a pair counts as already in place, and
+            // turning to it leaves the carousel stuck mid-scroll.
+            .scrollPosition(id: $current, anchor: .leading)
+            #endif
             .modifier(ScrollInteraction(interacting: $interacting))
             #if os(tvOS)
             .scrollClipDisabled()
@@ -91,6 +105,9 @@ struct HeroCarousel: View {
             }
             #endif
         }
+        // The layout follows the room the page gives the carousel (an iPad
+        // in portrait, Split View, a Mac window), not the size class alone.
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         .onAppear { if current == nil { current = slides.first?.id } }
         // The listener's slides (their artists' new releases, the top of their
         // genre) come in after the feed, in front: on Apple TV the carousel
@@ -115,6 +132,61 @@ struct HeroCarousel: View {
     }
 }
 
+/// How the hero shares its width: the iPhone's tall slide where the page is
+/// narrow, one wide slide (cover and text side by side) on an iPad in
+/// portrait or a half screen, two where each still has room for its title.
+struct HeroLayout {
+    var tall: Bool
+    var perPage: Int
+    /// The width of a slide, when the carousel's is known.
+    var slideWidth: CGFloat?
+
+    static var spacing: CGFloat { 12 * Metrics.scale }
+    /// Below it, a wide slide's text has too little room beside its cover.
+    static let minWideSlide: CGFloat = 520
+    /// Two slides a page from this width each: the same smallest wide slide
+    /// as alone, so an iPad mini in landscape (about 540 pt each) pairs them
+    /// like an iPad Air does (about 564), with room to spare.
+    static let minPairedSlide: CGFloat = 520
+    /// Below this room beside the cover (narrow pairs, Split View halves),
+    /// a wide slide's title takes a smaller size, so that it reads whole.
+    static let minLargeTitleCaption: CGFloat = 240
+    /// The most of a wide slide its cover takes.
+    static let maxCoverShare: CGFloat = 0.42
+
+    init(width: CGFloat?, compactClass: Bool) {
+        #if os(tvOS)
+        // The TV's width is known: two slides, as ever.
+        tall = false
+        perPage = 2
+        slideWidth = nil
+        #else
+        guard let width, width > 0 else {
+            // Not measured yet: the size class guesses.
+            tall = compactClass
+            perPage = compactClass ? 1 : 2
+            slideWidth = nil
+            return
+        }
+        let room = width - 2 * Metrics.pagePadding
+        let paired = (room - Self.spacing) / 2
+        if paired >= Self.minPairedSlide {
+            tall = false
+            perPage = 2
+            slideWidth = paired
+        } else {
+            #if os(iOS)
+            tall = room < Self.minWideSlide
+            #else
+            tall = false
+            #endif
+            perPage = 1
+            slideWidth = room
+        }
+        #endif
+    }
+}
+
 /// Pauses the carousel while a finger is on it (iOS 18 and later know when).
 private struct ScrollInteraction: ViewModifier {
     @Binding var interacting: Bool
@@ -133,6 +205,9 @@ private struct ScrollInteraction: ViewModifier {
 struct HeroSlideView: View {
     let slide: HeroSlide
     let compact: Bool
+    /// The slide's width, when known: the cover of a wide slide leaves its
+    /// text room in it.
+    var width: CGFloat? = nil
 
     var body: some View {
         ArtworkTinted(url: slide.artworkURL) { tint in
@@ -153,6 +228,12 @@ struct HeroSlideView: View {
                 #if !os(tvOS)
                 play
                     .padding(compact ? 18 : 22 * Metrics.scale)
+                    // A neighbour peeking into the page margins (wide on an
+                    // iPhone in landscape, safe area included) shows no stray
+                    // play disc: it fades in as its slide comes on show.
+                    .scrollTransition(axis: .horizontal) { content, phase in
+                        content.opacity(1 - abs(phase.value))
+                    }
                 #endif
             }
         }
@@ -208,7 +289,14 @@ struct HeroSlideView: View {
         // Two slides share the TV's width: a smaller cover leaves the title room.
         let cover = (height - 2 * inset) * 0.8
         #else
-        let cover = height - 2 * inset
+        // Never wider than the slide can give it: the title keeps the rest.
+        let cover = min(height - 2 * inset, width.map { $0 * HeroLayout.maxCoverShare } ?? .infinity)
+        #endif
+        #if !os(tvOS)
+        let trailing = 56 * Metrics.scale
+        let captionRoom = width.map { $0 - 3 * inset - cover - trailing } ?? .infinity
+        let titleFont = captionRoom < HeroLayout.minLargeTitleCaption
+            ? Font.system(.title).weight(.bold) : MonoFont.pageTitle
         #endif
         return ZStack {
             LinearGradient(colors: [tint.color, tint.shade(0.5)], startPoint: .topLeading, endPoint: .bottomTrailing)
@@ -235,10 +323,10 @@ struct HeroSlideView: View {
                     .frame(maxHeight: .infinity, alignment: .bottomLeading)
                     .padding(.bottom, 4)
                 #else
-                caption(titleFont: MonoFont.pageTitle)
+                caption(titleFont: titleFont)
                     .frame(maxHeight: .infinity, alignment: .bottomLeading)
                     .padding(.bottom, 4)
-                    .padding(.trailing, 56 * Metrics.scale)
+                    .padding(.trailing, trailing)
                 #endif
                 Spacer(minLength: 0)
             }
@@ -253,6 +341,9 @@ struct HeroSlideView: View {
                 .font(MonoFont.eyebrow)
                 .tracking(0.8)
                 .foregroundStyle(.white.opacity(0.72))
+                #if !os(tvOS)
+                .lineLimit(1)
+                #endif
             Text(slide.title)
                 .font(titleFont)
                 .foregroundStyle(.white)
