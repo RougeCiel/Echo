@@ -65,7 +65,9 @@ struct LibraryView: View {
                 }
             }
             .background(Mono.background.ignoresSafeArea())
-            .navigationTitle("Bibliothèque")
+            // Apple TV: the tab names the page; the bar's title would float,
+            // faded, over the chips and tiles.
+            .monoNavigationTitle("Bibliothèque")
             // tvOS: a search field and its keyboard above the library would
             // come first, and take the focus; « Rechercher » in the chips
             // opens the search on a page of its own (LibrarySearchPage).
@@ -78,6 +80,7 @@ struct LibraryView: View {
             .navigationDestination(for: LibraryRoute.self) { LibraryDestination(route: $0) }
             .navigationDestination(for: Release.self) { ReleaseView(releaseId: $0.id, preview: $0) }
             .navigationDestination(for: ArtistLink.self) { ArtistView(artistId: $0.id) }
+            .navigationDestination(for: DiscographyLink.self) { DiscographyView(artist: $0.artist, filter: $0.filter) }
             .navigationDestination(for: Genre.self) { GenreView(genre: $0) }
             .navigationDestination(for: CatalogPlaylist.self) { CatalogPlaylistView(playlist: $0) }
             // A playlist made here opens.
@@ -171,16 +174,13 @@ struct LibraryView: View {
         if !recent.isEmpty {
             VStack(alignment: .leading, spacing: 10 * Metrics.scale) {
                 SectionHeader(title: "Écoutés récemment") {
+                    // No colour of its own: on Apple TV the focused button
+                    // turns it dark.
                     NavigationLink(value: LibraryRoute.history) {
                         Text("Tout afficher")
                             .font(MonoFont.secondary.weight(.semibold))
-                            .foregroundStyle(Mono.mutedForeground)
                     }
-                    #if os(tvOS)
-                    .buttonStyle(.bordered)
-                    #else
-                    .buttonStyle(.plain)
-                    #endif
+                    .monoInlineActionStyle()
                 }
                 .padding(.horizontal, Metrics.pagePadding)
                 RankedTrackColumns(tracks: recent, ranked: false)
@@ -224,6 +224,13 @@ private struct LibrarySearchPage: View {
         List {
             if !query.trimmingCharacters(in: .whitespaces).isEmpty {
                 LibrarySearchResults(results: LibrarySearch.search(query, in: store.library), scope: $scope)
+            } else {
+                // Not a blank page under the keyboard: what is searched.
+                MonoMessage(symbol: "magnifyingglass", title: "Rechercher dans la bibliothèque",
+                            message: "Vos titres aimés, playlists, albums, artistes et votre historique.")
+                    .frame(maxWidth: .infinity)
+                    .padding(.top, 40)
+                    .listRowBackground(Color.clear)
             }
         }
         .background(Mono.background.ignoresSafeArea())
@@ -240,9 +247,25 @@ private struct LibrarySearchResults: View {
     let results: LibrarySearch.Results
     @Binding var scope: LibraryScope
 
+    /// Nothing in the scope chosen (« Playlists » while only tracks match):
+    /// on Apple TV, a page blank under the keyboard otherwise.
+    private var shownEmpty: Bool {
+        #if !os(tvOS)
+        return results.isEmpty
+        #else
+        switch scope {
+        case .all: return results.isEmpty
+        case .tracks: return results.tracks.isEmpty
+        case .albums: return results.releases.isEmpty
+        case .artists: return results.artists.isEmpty
+        case .playlists: return results.playlists.isEmpty
+        }
+        #endif
+    }
+
     var body: some View {
         let all = scope == .all
-        if results.isEmpty {
+        if shownEmpty {
             MonoMessage(symbol: "magnifyingglass", title: "Aucun résultat",
                         message: "Rien de tel dans vos titres aimés, playlists, albums, artistes ou votre historique.")
                 .frame(maxWidth: .infinity)
@@ -258,39 +281,53 @@ private struct LibrarySearchResults: View {
                     TrackButton(track: track, queue: results.tracks).monoRow()
                 }
                 if all && results.tracks.count > 5 {
+                    #if os(tvOS)
+                    Button { withAnimation { scope = .tracks } } label: {
+                        Text("Afficher les \(results.tracks.count) titres")
+                            .monoMutedLinkForeground()
+                            .libraryRowLabel()
+                    }
+                    .libraryListRow()
+                    #else
                     Button("Afficher les \(results.tracks.count) titres") { withAnimation { scope = .tracks } }
                         .foregroundStyle(Mono.mutedForeground)
                         .monoRow()
+                    #endif
                 }
-            } header: { LibraryHeader("Titres") }
+            } header: { LibraryHeader("Titres").libraryHeaderInsets() }
         }
         if (all || scope == .albums) && !results.releases.isEmpty {
             Section {
                 ForEach(results.releases) { release in
                     NavigationLink(value: release) {
                         ResultRow(title: release.title, detail: release.artistLine, artwork: release.artworkURL)
+                            .libraryRowLabel()
                     }
+                    .libraryListRow()
                     .monoRow()
                 }
-            } header: { LibraryHeader("Albums") }
+            } header: { LibraryHeader("Albums").libraryHeaderInsets() }
         }
         if (all || scope == .artists) && !results.artists.isEmpty {
             Section {
                 ForEach(results.artists) { artist in
                     NavigationLink(value: ArtistLink(id: artist.id)) {
                         ResultRow(title: artist.name, detail: nil, artwork: artist.avatarURL, round: true)
+                            .libraryRowLabel()
                     }
+                    .libraryListRow()
                     .monoRow()
                 }
-            } header: { LibraryHeader("Artistes") }
+            } header: { LibraryHeader("Artistes").libraryHeaderInsets() }
         }
         if (all || scope == .playlists) && !results.playlists.isEmpty {
             Section {
                 ForEach(results.playlists) { playlist in
-                    NavigationLink(value: LibraryRoute.playlist(playlist.id)) { PlaylistRow(playlist: playlist) }
+                    NavigationLink(value: LibraryRoute.playlist(playlist.id)) { PlaylistRow(playlist: playlist).libraryRowLabel() }
+                        .libraryListRow()
                         .monoRow()
                 }
-            } header: { LibraryHeader("Playlists") }
+            } header: { LibraryHeader("Playlists").libraryHeaderInsets() }
         }
     }
 }
@@ -306,13 +343,64 @@ private struct ResultRow: View {
         HStack(spacing: 12 * Metrics.scale) {
             ArtworkView(url: artwork, cornerRadius: 6, circle: round, placeholderSymbol: round ? "person.fill" : "music.note")
                 .frame(width: 48 * Metrics.scale, height: 48 * Metrics.scale)
+            // Dark on the white plate of a focused row (tvOS).
             VStack(alignment: .leading, spacing: 2) {
-                Text(title).foregroundStyle(Mono.foreground).lineLimit(1)
+                Text(title).monoLinkForeground(Mono.foreground).lineLimit(1)
                 if let detail {
-                    Text(detail).font(MonoFont.secondary).foregroundStyle(Mono.mutedForeground).lineLimit(1)
+                    Text(detail).font(MonoFont.secondary).monoMutedLinkForeground().lineLimit(1)
                 }
             }
         }
+    }
+}
+
+/// A List row's side inset: on Apple TV the page's margins less the row's
+/// own padding (the List already keeps to the safe area), as the pages
+/// built on a ScrollView.
+#if os(tvOS)
+let libraryRowSide = Metrics.pagePadding - 12 * Metrics.scale
+#else
+let libraryRowSide: CGFloat = 4
+#endif
+
+extension View {
+    /// The row's insets in a library List (`libraryRowSide`).
+    func libraryRowInsets(vertical: CGFloat = 0) -> some View {
+        listRowInsets(EdgeInsets(top: vertical, leading: libraryRowSide, bottom: vertical, trailing: libraryRowSide))
+    }
+
+    /// tvOS: a section header at the page's margins. Nothing elsewhere.
+    @ViewBuilder
+    func libraryHeaderInsets() -> some View {
+        #if os(tvOS)
+        listRowInsets(EdgeInsets(top: 0, leading: Metrics.pagePadding, bottom: 0, trailing: Metrics.pagePadding))
+        #else
+        self
+        #endif
+    }
+
+    /// tvOS: a List row drawn as the app's rows (a white plate, dark text
+    /// when focused), within the page's margins. Nothing elsewhere.
+    @ViewBuilder
+    func libraryListRow() -> some View {
+        #if os(tvOS)
+        buttonStyle(MonoRowButtonStyle()).libraryRowInsets()
+        #else
+        self
+        #endif
+    }
+
+    /// tvOS: the padding of a `libraryListRow`'s label. Nothing elsewhere.
+    @ViewBuilder
+    func libraryRowLabel() -> some View {
+        #if os(tvOS)
+        padding(.horizontal, 12 * Metrics.scale)
+            .padding(.vertical, 6 * Metrics.scale)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+        #else
+        self
+        #endif
     }
 }
 
@@ -388,7 +476,7 @@ private struct TrackButton: View {
         #else
         .buttonStyle(.plain)
         #endif
-        .listRowInsets(EdgeInsets(top: 0, leading: 4, bottom: 0, trailing: 4))
+        .libraryRowInsets()
     }
 }
 
@@ -511,7 +599,14 @@ struct PlaylistView: View {
     private var content: some View {
         if let playlist = store.library.playlist(id: id) {
             List {
-                Section { header(playlist).listRowBackground(Color.clear) }
+                Section {
+                    header(playlist)
+                        .listRowBackground(Color.clear)
+                        #if os(tvOS)
+                        // The page's margins, as the album pages'.
+                        .listRowInsets(EdgeInsets(top: 0, leading: Metrics.pagePadding, bottom: 0, trailing: Metrics.pagePadding))
+                        #endif
+                }
                 Section {
                     if playlist.tracks.isEmpty {
                         emptyState.listRowBackground(Color.clear)
@@ -529,7 +624,7 @@ struct PlaylistView: View {
                         #else
                         .buttonStyle(.plain)
                         #endif
-                        .listRowInsets(EdgeInsets(top: 0, leading: 4, bottom: 0, trailing: 4))
+                        .libraryRowInsets()
                         .monoRow()
                     }
                     #if !os(tvOS)
@@ -551,7 +646,7 @@ struct PlaylistView: View {
                             .padding(.horizontal, 12 * Metrics.scale)
                         }
                         .buttonStyle(.plain)
-                        .listRowInsets(EdgeInsets(top: 4, leading: 4, bottom: 4, trailing: 4))
+                        .libraryRowInsets(vertical: 4)
                         .monoRow()
                     }
                 }

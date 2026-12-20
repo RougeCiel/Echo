@@ -206,25 +206,14 @@ struct MixWishSheet: View {
     private static let maxStyles = 3
 
     var body: some View {
-        NavigationStack {
-            form
-                .monoNavigationTitle("J'ai envie de…")
-                #if os(iOS)
-                .navigationBarTitleDisplayMode(.inline)
-                #endif
-                #if !os(tvOS)
-                // Apple TV: the remote's BACK closes the cover; « Annuler »
-                // floated over the choices as they scrolled.
-                .toolbar {
-                    ToolbarItem(placement: .cancellationAction) {
-                        Button("Annuler") { wish.close() }
-                    }
-                }
-                #endif
-                .navigationDestination(isPresented: $wish.showsResult) { MixView(content: .wish) }
-        }
-        // The root's picker and toasts are under the sheet.
+        stack
+        // The root's picker and toasts are under the sheet (on Apple TV, the
+        // result's cover has its own).
+        #if os(tvOS)
+        .playlistPicker(active: !wish.showsResult)
+        #else
         .playlistPicker()
+        #endif
         .toastOverlay()
         #if os(macOS)
         .frame(minWidth: 480, minHeight: 640)
@@ -247,6 +236,42 @@ struct MixWishSheet: View {
             // Options chosen earlier stay in view.
             showsOptions = wish.request.artist != nil || wish.request.noExplicit
         }
+    }
+
+    @ViewBuilder
+    private var stack: some View {
+        #if os(tvOS)
+        // The result in a cover of its own: BACK in a cover closes the whole
+        // cover before the page can pop (or hear it), so BACK from the result
+        // now closes only its cover, back to the choices.
+        NavigationStack { page }
+            .fullScreenCover(isPresented: $wish.showsResult) {
+                NavigationStack { MixView(content: .wish) }
+                    .playlistPicker()
+                    .toastOverlay()
+            }
+        #else
+        NavigationStack {
+            page.navigationDestination(isPresented: $wish.showsResult) { MixView(content: .wish) }
+        }
+        #endif
+    }
+
+    private var page: some View {
+        form
+            .monoNavigationTitle("J'ai envie de…")
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
+            #if !os(tvOS)
+            // Apple TV: the remote's BACK closes the cover; « Annuler »
+            // floated over the choices as they scrolled.
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Annuler") { wish.close() }
+                }
+            }
+            #endif
     }
 
     private var form: some View {

@@ -104,7 +104,8 @@ extension EnvironmentValues {
 // MARK: - Primary button (.btn-primary)
 
 /// Solid white capsule, black semibold label. Pressed: 0.96. tvOS: lifts
-/// and casts a shadow when focused.
+/// and casts a shadow when focused, and is a light grey plate with white type
+/// at rest, so that the focus is never mistaken for it.
 struct MonoPrimaryButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         PrimaryBody(configuration: configuration)
@@ -117,12 +118,17 @@ struct MonoPrimaryButtonStyle: ButtonStyle {
         @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
         var body: some View {
+            #if os(tvOS)
+            let lit = isFocused
+            #else
+            let lit = true
+            #endif
             configuration.label
                 .font(MonoFont.body.weight(.semibold))
                 .padding(.horizontal, 22 * Metrics.scale)
                 .padding(.vertical, 11 * Metrics.scale)
-                .foregroundStyle(Mono.primaryForeground)
-                .background(Capsule().fill(Mono.foreground))
+                .foregroundStyle(lit ? Mono.primaryForeground : Mono.foreground)
+                .background(Capsule().fill(lit ? Mono.foreground : Mono.foreground.opacity(0.28)))
                 .contentShape(Capsule())
                 .opacity(isEnabled ? 1 : 0.5)
                 .scaleEffect(configuration.isPressed ? 0.96 : (isFocused ? 1.08 : 1))
@@ -262,9 +268,9 @@ struct MonoPillButtonStyle: ButtonStyle {
 
         var body: some View {
             #if os(tvOS)
-            // On Apple TV the white fill is the focus: a choice made is a
-            // light wash and a ring around the pill instead, so a chosen pill
-            // and the focused one never look alike.
+            // On Apple TV the white fill (and a ring) is the focus: a choice
+            // made is a grey fill instead, so a chosen pill and the focused
+            // one never look alike.
             let filled = isFocused
             #else
             let filled = selected || isFocused
@@ -280,18 +286,11 @@ struct MonoPillButtonStyle: ButtonStyle {
                     ZStack {
                         Color.clear.glassSurface(Capsule())
                         #if os(tvOS)
-                        Capsule().fill(Mono.foreground.opacity(0.22)).opacity(selected ? 1 : 0)
+                        Capsule().fill(Mono.foreground.opacity(0.32)).opacity(selected ? 1 : 0)
                         #endif
                         Capsule().fill(Mono.foreground).opacity(filled ? 1 : 0)
                     }
                 }
-                #if os(tvOS)
-                .overlay {
-                    Capsule().strokeBorder(Mono.foreground, lineWidth: 3)
-                        .padding(-7)
-                        .opacity(selected ? 1 : 0)
-                }
-                #endif
                 .contentShape(Capsule())
                 // A choice out of reach (« Style » once 3 are picked) says so.
                 .opacity(isEnabled ? 1 : 0.4)
@@ -340,10 +339,11 @@ struct MonoTextLinkButtonStyle: ButtonStyle {
 
 private struct LinkForeground: ViewModifier {
     let color: Color
+    var focusedColor = Mono.primaryForeground
     @Environment(\.monoFocused) private var focused
 
     func body(content: Content) -> some View {
-        content.foregroundStyle(focused ? Mono.primaryForeground : color)
+        content.foregroundStyle(focused ? focusedColor : color)
     }
 }
 
@@ -351,6 +351,12 @@ extension View {
     /// `color` at rest, dark on a focused white plate (tvOS).
     func monoLinkForeground(_ color: Color) -> some View {
         modifier(LinkForeground(color: color))
+    }
+
+    /// A row's secondary text: muted grey at rest, a dimmed dark on a focused
+    /// white plate (tvOS), as `TrackRow`'s.
+    func monoMutedLinkForeground() -> some View {
+        modifier(LinkForeground(color: Mono.mutedForeground, focusedColor: Mono.primaryForeground.opacity(0.7)))
     }
 }
 
@@ -431,6 +437,19 @@ private struct InlineActionStyleModifier: ViewModifier {
 }
 
 extension View {
+    /// The muted label of a small text action, set before
+    /// `monoSecondaryButtonStyle()`: none on Apple TV, whose secondary button
+    /// colours the label itself (a grey of its own stays grey on the light
+    /// focused plate).
+    @ViewBuilder
+    func monoMutedActionLabel() -> some View {
+        #if os(tvOS)
+        self
+        #else
+        foregroundStyle(Mono.mutedForeground)
+        #endif
+    }
+
     /// « Tout afficher », « Plus de styles »…: muted text on iOS and the Mac,
     /// the secondary button on Apple TV. The label sets no colour of its own.
     func monoInlineActionStyle() -> some View {

@@ -254,15 +254,21 @@ struct ReleaseView: View {
 /// Artist names linking to their pages (.meta a), comma-separated.
 struct ArtistLinks: View {
     let artists: [ArtistRef]
+    #if os(tvOS)
+    @FocusState private var focused: Int?
+    #endif
 
     var body: some View {
         #if os(tvOS)
-        // The comma rides with the name before it, and the names stand apart
-        // by the room a focus plate needs: a comma of its own, padded clear
-        // of the plates, read « Showtek  ,  Suraya ».
-        HStack(spacing: 24) {
+        // The comma rides with the name before it (a comma of its own, padded
+        // clear of the plates, read « Showtek  ,  Suraya »), and the names
+        // stand a word apart: the focused one's plate goes over its
+        // neighbour's edge, drawn above it.
+        HStack(spacing: 10) {
             ForEach(Array(artists.enumerated()), id: \.offset) { i, artist in
                 name(artist, comma: i < artists.count - 1)
+                    .focused($focused, equals: i)
+                    .zIndex(focused == i ? 1 : 0)
             }
         }
         .lineLimit(1)
@@ -310,6 +316,20 @@ struct ArtistLinks: View {
 struct CompactLabelStyle: LabelStyle {
     let iconOnly: Bool
     func makeBody(configuration: Configuration) -> some View {
-        if iconOnly { Label(configuration).labelStyle(.iconOnly) } else { Label(configuration).lineLimit(1) }
+        if iconOnly {
+            Label(configuration).labelStyle(.iconOnly)
+        } else {
+            #if os(tvOS)
+            // Spaced as a button's label, in a List too (whose rows draw the
+            // icon against the title).
+            HStack(spacing: 12) {
+                configuration.icon
+                configuration.title
+            }
+            .lineLimit(1)
+            #else
+            Label(configuration).lineLimit(1)
+            #endif
+        }
     }
 }

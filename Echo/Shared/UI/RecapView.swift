@@ -32,7 +32,7 @@ struct RecapView: View {
                 periodPicker
                 if summary.isEmpty {
                     MonoMessage(symbol: "chart.bar", title: "Rien à compter pour l'instant",
-                                message: "Le récap se remplit au fil de tes écoutes, sur cet appareil.")
+                                message: "Le récap se remplit au fil de vos écoutes, sur cet appareil.")
                         .frame(maxWidth: .infinity)
                         .padding(.top, 40)
                 } else {
@@ -211,15 +211,16 @@ struct RecapView: View {
                         Text("\(i + 1)")
                             .font(MonoFont.body.weight(.bold))
                             .monospacedDigit()
-                            .foregroundStyle(Mono.mutedForeground)
+                            .monoMutedLinkForeground()
                             .frame(width: 22 * Metrics.scale)
                         ArtworkView(url: artwork(of: ranked.item, in: summary), circle: true, placeholderSymbol: "person.fill")
                             .frame(width: 52 * Metrics.scale, height: 52 * Metrics.scale)
+                        // Dark on the white plate of a focused row (tvOS).
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(ranked.item.name).foregroundStyle(Mono.foreground).lineLimit(1)
+                            Text(ranked.item.name).monoLinkForeground(Mono.foreground).lineLimit(1)
                             Text(Self.minutes(ranked.seconds))
                                 .font(MonoFont.secondary)
-                                .foregroundStyle(Mono.mutedForeground)
+                                .monoMutedLinkForeground()
                         }
                         Spacer(minLength: 0)
                     }
@@ -267,19 +268,19 @@ struct RecapView: View {
                                 Text("\(i + 1)")
                                     .font(MonoFont.body.weight(.bold))
                                     .monospacedDigit()
-                                    .foregroundStyle(Mono.mutedForeground)
+                                    .monoMutedLinkForeground()
                                     .frame(width: 22 * Metrics.scale)
                                 ArtworkView(url: item.item.artworkURL, cornerRadius: 6)
                                     .frame(width: 48 * Metrics.scale, height: 48 * Metrics.scale)
                                 VStack(alignment: .leading, spacing: 2) {
-                                    Text(item.item.title).foregroundStyle(Mono.foreground).lineLimit(1)
-                                    Text(item.item.artistLine).font(MonoFont.secondary).foregroundStyle(Mono.mutedForeground).lineLimit(1)
+                                    Text(item.item.title).monoLinkForeground(Mono.foreground).lineLimit(1)
+                                    Text(item.item.artistLine).font(MonoFont.secondary).monoMutedLinkForeground().lineLimit(1)
                                 }
                                 Spacer(minLength: 8)
                                 Text(item.plays > 1 ? "\(item.plays) écoutes" : "1 écoute")
                                     .font(MonoFont.secondary)
                                     .monospacedDigit()
-                                    .foregroundStyle(Mono.mutedForeground)
+                                    .monoMutedLinkForeground()
                             }
                             .padding(.horizontal, 12 * Metrics.scale)
                             .padding(.vertical, 6 * Metrics.scale)
@@ -383,7 +384,7 @@ struct RecapView: View {
             VStack(alignment: .leading, spacing: 12 * Metrics.scale) {
                 VStack(alignment: .leading, spacing: 2 * Metrics.scale) {
                     SectionHeader("Moments d'écoute")
-                    Text("Tu écoutes surtout \(favourite.rawValue.lowercased()).")
+                    Text("Vous écoutez surtout \(favourite.rawValue.lowercased()).")
                         .font(MonoFont.secondary)
                         .foregroundStyle(Mono.mutedForeground)
                 }
@@ -490,7 +491,7 @@ struct RecapCard: View {
                                                      startPoint: .topLeading, endPoint: .bottomTrailing))
                         }
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("Ton récap de \(RecapView.monthName(c.month ?? 1).lowercased())")
+                        Text("Votre récap de \(RecapView.monthName(c.month ?? 1).lowercased())")
                             .font(MonoFont.body.weight(.semibold))
                             .foregroundStyle(Mono.foreground)
                         Text("\(RecapView.minutes(summary.seconds)) d'écoute"
