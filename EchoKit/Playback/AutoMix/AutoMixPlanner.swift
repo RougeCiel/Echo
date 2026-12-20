@@ -117,6 +117,8 @@ public struct AutoMixPlan: Equatable, Sendable {
     public var tempoCurve: TempoCurve { TempoCurve(segments: tempoSegments()) }
     /// Empty seconds before the file, so that item time is file time after the glide.
     public var tempoLead: Double { tempoCurve.lead }
+    /// How far the item runs behind its file after a slow-down's glide.
+    public var tempoTail: Double { tempoCurve.tail }
     /// File time where the glide ends (the entry without a stretch).
     public var tempoEnd: Double { tempoCurve.end ?? entry }
     public func fileTime(forItem seconds: Double) -> Double { tempoCurve.fileTime(forItem: seconds) }
@@ -150,16 +152,21 @@ public struct TempoSegment: Equatable, Sendable {
 }
 
 /// The incoming track's tempo curve as played from a composition: `lead`
-/// empty seconds, then the file with its segments scaled. The lead is what
-/// the stretch saves, so item time is file time again after the glide (and
-/// the item lasts as long as the file): only the glide needs mapping.
+/// empty seconds, then the file with its segments scaled. A speed-up's lead
+/// is what the stretch saves, so item time is file time again after the
+/// glide (and the item lasts as long as the file). A slow-down (the incoming
+/// track faster) has no lead: its stretch costs `tail` seconds, which the
+/// item runs behind its file after the glide, and lasts longer than it.
 public struct TempoCurve: Equatable, Sendable {
     public var segments: [TempoSegment]
     public var lead: Double
+    public var tail: Double
 
     public init(segments: [TempoSegment]) {
         self.segments = segments
-        lead = segments.reduce(0) { $0 + $1.fileLength - $1.itemLength }
+        let saved = segments.reduce(0) { $0 + $1.fileLength - $1.itemLength }
+        lead = max(0, saved)
+        tail = max(0, -saved)
     }
 
     /// File time where the glide ends; nil without segments.
@@ -175,7 +182,7 @@ public struct TempoCurve: Equatable, Sendable {
             if seconds < position + s.itemLength { return s.fileStart + (seconds - position) * s.rate }
             position += s.itemLength
         }
-        return seconds
+        return seconds - tail
     }
 
     /// The item's time at `seconds` of the file.
@@ -187,7 +194,7 @@ public struct TempoCurve: Equatable, Sendable {
             if seconds < s.fileStart + s.fileLength { return position + (seconds - s.fileStart) / s.rate }
             position += s.itemLength
         }
-        return seconds
+        return seconds + tail
     }
 }
 

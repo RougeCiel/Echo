@@ -487,6 +487,49 @@ final class AutoMixFileTests: XCTestCase {
         XCTAssertEqual(plan.itemTime(forFile: plan.entry + plan.length * plan.rate) - start, plan.length, accuracy: 1e-9)
     }
 
+    func testASlowDownHasNoLeadAndRunsBehindItsFileAfterTheGlide() {
+        // The incoming track faster than the outgoing one: rate < 1, each span
+        // lasts longer than its file. No empty lead (a negative one cannot be
+        // inserted), the item runs `tail` behind its file after the glide.
+        for rate in [0.92, 0.95, 0.99] {
+            var plan = logged
+            plan.rate = rate
+            let curve = plan.tempoCurve
+            let segments = curve.segments
+            XCTAssertEqual(segments.count, 1 + AutoMixPlan.glideSlices)
+            for (a, b) in zip(segments, segments.dropFirst()) {
+                XCTAssertEqual(a.fileStart + a.fileLength, b.fileStart, accuracy: 1e-9)
+                XCTAssertGreaterThan(b.rate, a.rate)
+                XCTAssertLessThan(b.rate, 1)
+            }
+            XCTAssertEqual(segments.reduce(0) { $0 + $1.itemLength }, plan.length + plan.recovery, accuracy: 1e-9)
+            XCTAssertEqual(plan.tempoLead, 0)
+            XCTAssertEqual(plan.tempoTail, segments.reduce(0) { $0 + $1.itemLength - $1.fileLength }, accuracy: 1e-9)
+            XCTAssertGreaterThan(plan.tempoTail, 0)
+            // The entry in item time: the file's, never negative.
+            XCTAssertEqual(plan.itemTime(forFile: plan.entry), plan.entry, accuracy: 1e-9)
+            XCTAssertEqual(plan.itemTime(forFile: 0), 0)
+            for f in stride(from: plan.tempoEnd, through: 300, by: 0.37) {
+                XCTAssertEqual(plan.itemTime(forFile: f), f + plan.tempoTail, accuracy: 1e-9)
+                XCTAssertEqual(plan.fileTime(forItem: f + plan.tempoTail), f, accuracy: 1e-9)
+            }
+            var last = -Double.infinity
+            for f in stride(from: 0, through: 40, by: 0.01) {
+                let c = plan.itemTime(forFile: f)
+                XCTAssertEqual(plan.fileTime(forItem: c), f, accuracy: 1e-9)
+                XCTAssertGreaterThan(c, last)
+                last = c
+            }
+            // The beats still land at the matched tempo.
+            let start = plan.itemTime(forFile: plan.entry)
+            for x in stride(from: 0, to: plan.length * plan.rate, by: 0.25) {
+                XCTAssertEqual(plan.itemTime(forFile: plan.entry + x) - start, x / plan.rate, accuracy: 1e-9)
+            }
+        }
+        // A speed-up has no tail.
+        XCTAssertEqual(logged.tempoTail, 0)
+    }
+
     func testNoStretchNoTempoCurve() {
         var plan = logged
         plan.rate = 1

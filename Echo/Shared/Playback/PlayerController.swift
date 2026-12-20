@@ -674,7 +674,7 @@ final class PlayerController {
             updateNowPlaying()
             return
         }
-        player.seek(to: CMTime(seconds: clipStart + seconds, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
+        player.seek(to: CMTime(seconds: itemSeconds(clipStart + seconds), preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
         elapsed = seconds
         updateNowPlaying()
     }
@@ -1860,6 +1860,26 @@ final class PlayerController {
         fileSeconds(player.currentTime().seconds, of: player.currentItem)
     }
 
+    /// The current item's time at `seconds` of its file (a slowed AutoMix item runs behind it after its glide).
+    private func itemSeconds(_ seconds: Double) -> Double {
+        guard let map = tempoMap, map.item === player.currentItem else { return seconds }
+        return map.curve.itemTime(forFile: seconds)
+    }
+
+    /// The current item's length in its file's seconds (a slowed AutoMix item lasts longer than its file).
+    private var currentFileLength: Double? {
+        guard let item = player.currentItem else { return nil }
+        let seconds = fileSeconds(item.duration.seconds, of: item)
+        return seconds.isFinite && seconds > 0 ? seconds : nil
+    }
+
+    /// An AutoMix item still in its tempo curve, off its file's tempo. Not
+    /// `fadeTimer`: a pause ends the mix (`finishFade`), the curve plays on.
+    private var inTempoCurve: Bool {
+        guard let map = tempoMap, map.item === player.currentItem, let end = map.curve.end else { return false }
+        return currentFileSeconds < end
+    }
+
     /// The file an item plays: its URL, or its source's for an AutoMix composition.
     private static func fileURL(of item: AVPlayerItem?) -> URL? {
         (item?.asset as? AVURLAsset)?.url
@@ -1917,9 +1937,9 @@ final class PlayerController {
     /// is complete on disk: a download's, its torrent's, else its YouTube file
     /// (`NextSource`). Not for CUE tracks (ranges of one image).
     private func watchTransition() {
-        // `fadeTimer`: an AutoMix still gliding to its tempo after the overlap.
+        // `fadeTimer`, `inTempoCurve`: an AutoMix still gliding to its tempo after the overlap.
         guard phase == .playing, playing != nil, clipStart == 0, clipEnd == nil, fadingOut == nil, pendingMix == nil,
-              fadeTimer == nil, !sleepAtTrackEnd, let i = index, let upcoming,
+              fadeTimer == nil, !inTempoCurve, !sleepAtTrackEnd, let i = index, let upcoming,
               upcoming.index == QueueOrder.next(after: i, count: queue.count, repeat: repeatMode),
               upcoming.index != i, queue.indices.contains(upcoming.index),
               queue[upcoming.index].id == upcoming.track.id else { return }
@@ -2081,12 +2101,15 @@ final class PlayerController {
                     item = try await Self.makeAutoMixItem(url, curve: curve, bass: incomingBass)
                 } catch {
                     log.error("AutoMix composition failed: \(error.localizedDescription, privacy: .public)")
-                    if self?.pendingMix?.player === incoming { self?.finishFade() }
+                    guard let self, self.pendingMix?.player === incoming else { return }
+                    // It would fail the same way at the next tick: the usual transition.
+                    self.autoMix?.plan = nil
+                    self.finishFade()
                     return
                 }
                 guard let self, self.pendingMix?.player === incoming else { return }
                 incoming.insert(item, after: nil)
-                log.info("AutoMix item: composition, lead \(String(format: "%.3f", curve.lead), privacy: .public) s, \(curve.segments.count, privacy: .public) spans, glide end \(String(format: "%.2f", curve.end ?? 0), privacy: .public) s (file), start item \(String(format: "%.3f", entrySeconds), privacy: .public) s")
+                log.info("AutoMix item: composition, lead \(String(format: "%.3f", curve.lead), privacy: .public) s, tail \(String(format: "%.3f", curve.tail), privacy: .public) s, \(curve.segments.count, privacy: .public) spans, glide end \(String(format: "%.2f", curve.end ?? 0), privacy: .public) s (file), start item \(String(format: "%.3f", entrySeconds), privacy: .public) s")
             }
             // Seek and preroll need a ready player (preroll throws otherwise).
             for _ in 0..<60 where incoming.status != .readyToPlay || item.status != .readyToPlay {
@@ -2125,7 +2148,7 @@ final class PlayerController {
     /// scaled. The player stays at rate 1 (a rate change while it plays drops
     /// some 170 ms of audio, at each step of the glide); the pitch algorithm
     /// applies to scaled edits, so the pitch holds. Past the glide, item time
-    /// is file time.
+    /// is file time, plus `curve.tail` for a slow-down (no lead then).
     private static func makeAutoMixItem(_ url: URL, curve: TempoCurve, bass: BassControl) async throws -> AVPlayerItem {
         // Precise timing: the composition's edits land on the analysed beats.
         let asset = AVURLAsset(url: url, options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
@@ -2172,8 +2195,7 @@ final class PlayerController {
         attach(incoming)
         incoming.automaticallyWaitsToMinimizeStalling = false
         // A composition has no URL of its own: the file's, for the source and the YouTube cache.
-        adopt(upcoming, item: item, url: url)
-        if !curve.segments.isEmpty { tempoMap = (item, curve) }
+        adopt(upcoming, item: item, url: url, curve: curve.segments.isEmpty ? nil : curve)
         let expected = curve.itemTime(forFile: plan.entry)
         let started = item.currentTime().seconds
         log.info("AutoMix started: incoming item \(String(format: "%.3f", started), privacy: .public) s (expected \(String(format: "%.3f", expected), privacy: .public)), drift \(Int(((started - expected) * 1000).rounded()), privacy: .public) ms")
@@ -2291,11 +2313,11 @@ final class PlayerController {
     /// becomes the current one, and the engine follows (switch, promotion),
     /// so the track after it gets prepared. Which source it is goes by the
     /// file queued, not by what was prepared.
-    private func adopt(_ upcoming: Upcoming, item: AVPlayerItem, url: URL? = nil) {
+    private func adopt(_ upcoming: Upcoming, item: AVPlayerItem, url: URL? = nil, curve: TempoCurve? = nil) {
         let i = upcoming.index
         let url = url ?? Self.fileURL(of: item)
-        // Set again by startAutoMix for a stretched item.
-        tempoMap = nil
+        // A stretched AutoMix item's tempo curve.
+        tempoMap = curve.map { (item, $0) }
         queuedItem = nil
         self.upcoming = nil
         index = i
@@ -2322,7 +2344,7 @@ final class PlayerController {
         // The file's own length (the catalog's may differ): its status is
         // already known, so the observer above will not report it.
         if item.status == .readyToPlay, item.duration.seconds.isFinite, item.duration.seconds > 0 {
-            duration = item.duration.seconds
+            duration = fileSeconds(item.duration.seconds, of: item)
         }
         phase = .playing
         loadTask?.cancel()
@@ -2536,7 +2558,7 @@ final class PlayerController {
         guard race.mode == .firstReadyThenSwitch, let b = behind, b.generation == generation, let found = b.found, !b.refused,
               let i = position(of: b.trackId, generation: b.generation),
               isYouTube, playing?.track.id == b.trackId, b.attempts < 3, phase == .playing || phase == .paused,
-              fadingOut == nil, pendingMix == nil, fadeTimer == nil, youtubeRefresh == nil,
+              fadingOut == nil, pendingMix == nil, fadeTimer == nil, !inTempoCurve, youtubeRefresh == nil,
               SourceSwitch.mayStart(elapsed: elapsed, duration: duration, crossfade: crossfade) else { return }
         // A track of an image: only with its CUE sheet's range (an estimated one would jump).
         if found.range != nil, !found.rangeFromSheet {
@@ -2564,8 +2586,7 @@ final class PlayerController {
             }
             return
         }
-        let youtubeLength = player.currentItem?.duration.seconds
-        guard SourceSwitch.aligned(youtube: youtubeLength.flatMap { $0.isFinite ? $0 : nil }, torrent: length, track: queue[i].duration) else {
+        guard SourceSwitch.aligned(youtube: currentFileLength, torrent: length, track: queue[i].duration) else {
             log.info("Torrent of \(self.queue[i].title, privacy: .public) not aligned with YouTube (\(Int(length), privacy: .public) s): stays on YouTube")
             behind?.refused = true
             if SourceResolver.otherRecording(expected: queue[i].duration, actual: length) {
@@ -2734,8 +2755,7 @@ final class PlayerController {
         // Not aligned (an official video with an intro, a refused switch): YouTube's
         // position means nothing in it, the track starts over.
         let video = youtubeLookup.flatMap { $0.trackId == b.trackId ? $0.found : nil }
-        let itemLength = (player.currentItem?.duration.seconds).flatMap { $0.isFinite && $0 > 0 ? $0 : nil }
-        let same = !b.refused && SourceSwitch.samePosition(youtube: itemLength ?? video?.duration,
+        let same = !b.refused && SourceSwitch.samePosition(youtube: currentFileLength ?? video?.duration,
                                                            officialVideo: video?.kind == .officialVideo, track: queue[i].duration)
         resumeAt = (queue[i].id, same ? elapsed : 0)
         playing = nil
