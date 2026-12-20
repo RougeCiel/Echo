@@ -2530,9 +2530,23 @@ final class PlayerController {
     private func configureAudioSession() {
         #if os(iOS) || os(tvOS)
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .default, policy: .longFormAudio)
-        try? AVAudioSession.sharedInstance().setActive(true)
+        Self.activateAudioSession()
         #endif
     }
+
+    #if os(iOS) || os(tvOS)
+    /// Activation can block for a while (the system flags it as a hang risk
+    /// on the main thread): done on a background queue, `then` back on the
+    /// main actor once the session is active. At launch nothing waits on it:
+    /// the first track plays only after its source is found over the network.
+    private nonisolated static func activateAudioSession(then: (@MainActor () -> Void)? = nil) {
+        DispatchQueue.global(qos: .userInitiated).async {
+            try? AVAudioSession.sharedInstance().setActive(true)
+            guard let then else { return }
+            DispatchQueue.main.async { MainActor.assumeIsolated(then) }
+        }
+    }
+    #endif
 
     private func beginLoadingTask() {
         #if os(iOS) || os(tvOS)
@@ -2572,8 +2586,11 @@ final class PlayerController {
                     }
                 case .ended:
                     if self.pausedByInterruption, options.contains(.shouldResume) {
-                        try? AVAudioSession.sharedInstance().setActive(true)
-                        self.togglePlayPause()
+                        // Resumed once the session is active again (unless
+                        // the listener resumed or moved on meanwhile).
+                        Self.activateAudioSession { [weak self] in
+                            if self?.phase == .paused { self?.togglePlayPause() }
+                        }
                     }
                     self.pausedByInterruption = false
                 default:
@@ -2639,7 +2656,29 @@ final class PlayerController {
             MainActor.assumeIsolated { self?.seek(to: e.positionTime) }
             return .success
         }
+        #if os(tvOS)
+        // 15 s back / forward from the Siri Remote and the system's Now
+        // Playing. Not on iOS, where they would take the place of previous /
+        // next on the lock screen.
+        center.skipBackwardCommand.preferredIntervals = [15]
+        center.skipBackwardCommand.addTarget { [weak self] _ in
+            MainActor.assumeIsolated { self?.skip(by: -15) }
+            return .success
+        }
+        center.skipForwardCommand.preferredIntervals = [15]
+        center.skipForwardCommand.addTarget { [weak self] _ in
+            MainActor.assumeIsolated { self?.skip(by: 15) }
+            return .success
+        }
+        #endif
     }
+
+    #if os(tvOS)
+    private func skip(by seconds: TimeInterval) {
+        guard canSeek else { return }
+        seek(to: min(max(elapsed + seconds, 0), duration))
+    }
+    #endif
 
     private func updateRemoteModes() {
         let center = MPRemoteCommandCenter.shared()

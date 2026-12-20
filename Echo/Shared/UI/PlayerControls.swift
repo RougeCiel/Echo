@@ -217,7 +217,7 @@ struct QueuePanel: View {
                     Text("Rien à suivre.").foregroundStyle(Mono.foreground)
                     Text(player.autoplay
                          ? "La lecture automatique enchaînera des titres proches à la fin de celui-ci."
-                         : "Touche longuement un titre, puis Lire ensuite ou Ajouter à la file.")
+                         : Self.queueHint)
                         .foregroundStyle(Mono.mutedForeground)
                 }
                 .font(MonoFont.secondary)
@@ -229,6 +229,12 @@ struct QueuePanel: View {
         }
     }
 
+    #if os(tvOS)
+    private static let queueHint = "Appuyez longuement sur un titre, puis Lire ensuite ou Ajouter à la file."
+    #else
+    private static let queueHint = "Touchez longuement un titre, puis Lire ensuite ou Ajouter à la file."
+    #endif
+
     private func header(empty: Bool) -> some View {
         HStack(spacing: 8) {
             Text(player.radioName.map { "Radio · \($0)" } ?? "À suivre")
@@ -238,13 +244,23 @@ struct QueuePanel: View {
             Spacer(minLength: 8)
             if player.radioName == nil {
                 Button { player.autoplay.toggle() } label: {
+                    #if os(tvOS)
+                    // A pill: white when on, and when focused (`.plain` barely shows the focus).
+                    Image(systemName: "infinity")
+                        .font(.system(size: 14 * Metrics.scale, weight: .bold))
+                    #else
                     Image(systemName: "infinity")
                         .font(.system(size: 14 * Metrics.scale, weight: .bold))
                         .foregroundStyle(player.autoplay ? Mono.primaryForeground : Color.white.opacity(0.7))
                         .frame(width: 34 * Metrics.scale, height: 28 * Metrics.scale)
                         .background { Capsule().fill(Color.white.opacity(player.autoplay ? 0.9 : 0.12)) }
+                    #endif
                 }
+                #if os(tvOS)
+                .buttonStyle(MonoPillButtonStyle(selected: player.autoplay))
+                #else
                 .buttonStyle(.plain)
+                #endif
                 .accessibilityLabel("Lecture automatique")
                 .accessibilityValue(player.autoplay ? "Activée" : "Désactivée")
             }
@@ -265,13 +281,21 @@ struct QueuePanel: View {
     @ViewBuilder
     private func list(mine: [QueueEntry], auto: [QueueEntry]) -> some View {
         #if os(tvOS)
+        // Clipped to the panel (rows scrolled past it drew over the page);
+        // the padding leaves room for the focused row's lift and shadow.
         ScrollView {
-            LazyVStack(spacing: 2 * Metrics.scale) {
-                ForEach(mine + auto) { row($0) }
+            LazyVStack(alignment: .leading, spacing: 2 * Metrics.scale) {
+                ForEach(mine) { row($0) }
+                if !auto.isEmpty {
+                    autoplayHeader
+                        .padding(.top, mine.isEmpty ? 0 : 12 * Metrics.scale)
+                        .padding(.bottom, 4 * Metrics.scale)
+                    ForEach(auto) { row($0) }
+                }
             }
-            .padding(.vertical, 6 * Metrics.scale)
+            .padding(.horizontal, 8 * Metrics.scale)
+            .padding(.vertical, 12 * Metrics.scale)
         }
-        .scrollClipDisabled()
         #else
         List {
             if !mine.isEmpty {
@@ -287,10 +311,7 @@ struct QueuePanel: View {
                         .onMove { move($0, $1, in: auto) }
                         .onDelete { remove($0, in: auto) }
                 } header: {
-                    Text("Lecture automatique")
-                        .font(MonoFont.eyebrow)
-                        .textCase(.uppercase)
-                        .foregroundStyle(Mono.mutedForeground)
+                    autoplayHeader
                 }
             }
         }
@@ -299,6 +320,14 @@ struct QueuePanel: View {
         .scrollIndicators(.hidden)
         .environment(\.defaultMinListRowHeight, 1)
         #endif
+    }
+
+    /// Above the tracks autoplay found, apart from those queued.
+    private var autoplayHeader: some View {
+        Text("Lecture automatique")
+            .font(MonoFont.eyebrow)
+            .textCase(.uppercase)
+            .foregroundStyle(Mono.mutedForeground)
     }
 
     private func row(_ entry: QueueEntry) -> some View {
