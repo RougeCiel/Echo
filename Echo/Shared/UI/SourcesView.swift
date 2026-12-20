@@ -59,18 +59,21 @@ struct SourcesView: View {
                 SettingsTextRow("Consumer Key", text: $settings.audiomackKey)
                 SettingsTextRow("Consumer Secret", text: $settings.audiomackSecret, secure: true)
                 // The result above the button, and the button never disabled:
-                // nothing after the last row that takes the focus can be seen.
+                // nothing after the last row that takes the focus can be seen,
+                // and a button disabled under the focus throws it away. Dimmed
+                // and doing nothing while a test runs.
                 if let test = settings.audiomackTest {
                     testRow(test)
                 }
                 Button("Tester") {
+                    guard settings.audiomackTest != .running else { return }
                     if settings.audiomackKey.isEmpty || settings.audiomackSecret.isEmpty {
                         missingKeys = true
                     } else {
                         settings.runAudiomackTest()
                     }
                 }
-                .disabled(settings.audiomackTest == .running)
+                .opacity(settings.audiomackTest == .running ? 0.5 : 1)
                 #else
                 TextField("Consumer Key", text: $settings.audiomackKey)
                     #if os(iOS)

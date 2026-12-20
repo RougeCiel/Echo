@@ -25,6 +25,7 @@ struct EqualizerView: View {
                 SettingsPicker("Préampli", selection: $store.settings.preamp,
                                choices: Array(stride(from: -12.0, through: 12.0, by: 1))) { Self.db($0) }
                 SettingsPicker("Bandes", selection: bandCountBinding, choices: Array(EqualizerSettings.bandRange)) { "\($0)" }
+                    .settingsHelp(Self.bandsHelp)
                 #else
                 LabeledContent("Préampli") {
                     HStack {
@@ -74,18 +75,22 @@ struct EqualizerView: View {
         .settingsPage("Égaliseur", symbol: "slider.vertical.3",
                       intro: "Choisissez un préréglage, ou réglez chaque bande à votre goût. L'égaliseur s'applique à tout ce que vous écoutez.")
         #if os(tvOS)
-        .fullScreenCover(isPresented: $editing) {
+        .fullScreenCover(isPresented: $editing, onDismiss: {
+            // Back on the page, on the band left in the editor. A moment after
+            // the cover is gone: the focus engine first puts the focus back on
+            // the band the editor was opened from.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { focusedBand = editedBand }
+        }) {
             TVBandEditor(band: $editedBand)
                 .preferredColorScheme(.dark)
-        }
-        .onChange(of: editing) { _, open in
-            // Back on the page, on the band left in the editor.
-            if !open { focusedBand = editedBand }
         }
         #endif
     }
 
     private static let preampHelp = "Baissez le préampli si vous montez beaucoup les bandes, pour éviter la saturation."
+    #if os(tvOS)
+    private static let bandsHelp = "Le nombre de bandes réglables : davantage pour un réglage plus fin, moins pour aller plus vite. Les réglages en cours sont repris sur les nouvelles bandes."
+    #endif
 
     /// « Personnalisé » while the bands match no preset, then the presets.
     private var presetChoices: [String] {

@@ -29,8 +29,10 @@ struct HeadphoneView: View {
                             .foregroundStyle(Mono.mutedForeground)
                     }
                     .monoRow()
-                    Button("Désactiver", role: .destructive) { audio.effects.headphone = nil }
-                        .monoRow()
+                    Button(role: .destructive) { audio.effects.headphone = nil } label: {
+                        Text("Désactiver").destructiveRowLabel()
+                    }
+                    .monoRow()
                 } else {
                     Text("Aucune correction").foregroundStyle(Mono.mutedForeground).monoRow()
                 }
