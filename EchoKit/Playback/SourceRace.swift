@@ -126,8 +126,9 @@ public enum NextSource {
     /// A YouTube backup is taken this long before the end (plus the crossfade)
     /// when its torrent's file is not complete.
     public static let youtubeLead: TimeInterval = 20
-    /// With AutoMix: its analysis needs the last minute of the outgoing track.
-    public static let autoMixLead: TimeInterval = 75
+    /// With AutoMix: its analysis reads the last two minutes of the outgoing
+    /// track, where a techno outro's mix may start well before the end.
+    public static let autoMixLead: TimeInterval = 110
 
     /// Time left for a backup's lookup and download, on top of the lead it is taken at.
     public static let backupBuildTime: TimeInterval = 60

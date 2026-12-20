@@ -84,6 +84,20 @@ final class PlayerController {
     var automix: Bool = UserDefaults.standard.bool(forKey: "playback.automix") {
         didSet { UserDefaults.standard.set(automix, forKey: "playback.automix") }
     }
+    /// Echo's own output level (0…1), under the system volume: what the
+    /// volume bar sets when the route takes no volume from apps (some
+    /// Bluetooth speakers and headsets, where only the device's buttons move
+    /// the system's). 1 otherwise. Multiplies every fade.
+    var outputGain: Float = 1 {
+        didSet {
+            guard outputGain != oldValue, fadeTimer == nil, pendingMix == nil else { return }
+            player.volume = outputGain
+        }
+    }
+    /// The volume bar found that the current output takes no volume from
+    /// apps. Both reset when the output device changes.
+    var volumeRefused = false
+    @ObservationIgnored private var outputDevices: [String] = []
     /// Seconds of crossfade between tracks; 0: gapless (`TransitionPolicy`).
     var crossfade: TimeInterval = UserDefaults.standard.double(forKey: "playback.crossfade") {
         didSet { UserDefaults.standard.set(crossfade, forKey: "playback.crossfade") }
@@ -313,7 +327,7 @@ final class PlayerController {
         configureAudioSession()
         observeAudioSession()
         configureRemoteCommands()
-        stallTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+        stallTimer = Self.timer(every: 1) { [weak self] in
             MainActor.assumeIsolated { self?.watchStall() }
         }
     }
@@ -1810,8 +1824,9 @@ final class PlayerController {
     /// is complete on disk: a download's, its torrent's, else its YouTube file
     /// (`NextSource`). Not for CUE tracks (ranges of one image).
     private func watchTransition() {
+        // `fadeTimer`: an AutoMix still gliding to its tempo after the overlap.
         guard phase == .playing, playing != nil, clipStart == 0, clipEnd == nil, fadingOut == nil, pendingMix == nil,
-              !sleepAtTrackEnd, let i = index, let upcoming,
+              fadeTimer == nil, !sleepAtTrackEnd, let i = index, let upcoming,
               upcoming.index == QueueOrder.next(after: i, count: queue.count, repeat: repeatMode),
               upcoming.index != i, queue.indices.contains(upcoming.index),
               queue[upcoming.index].id == upcoming.track.id else { return }
@@ -1894,10 +1909,15 @@ final class PlayerController {
                 self.autoMix = (key, nil)
                 autoMixTask?.cancel()
                 let outgoing = current.url
+                // The plan must be ready before its exit: none before the
+                // time it takes, and a margin to prepare the incoming track.
+                let startedAt = player.currentTime().seconds
                 autoMixTask = Task { [weak self] in
                     let plan = await Task.detached(priority: .utility) { () -> AutoMixPlan? in
-                        guard let out = AudioAnalyzer.analyze(file: outgoing, from: -60, seconds: 60),
-                              let inc = AudioAnalyzer.analyze(file: url, from: 0, seconds: 45) else {
+                        let clock = ContinuousClock.now
+                        // Two minutes each side: a techno intro or outro runs 32 bars or more.
+                        guard let out = AudioAnalyzer.analyze(file: outgoing, from: -120, seconds: 120),
+                              let inc = AudioAnalyzer.analyze(file: url, from: 0, seconds: 120) else {
                             log.error("AutoMix: a file could not be analysed")
                             return nil
                         }
@@ -1906,8 +1926,10 @@ final class PlayerController {
                         let incMiddle = AudioAnalyzer.analyze(file: url, from: inc.duration / 2 - 15, seconds: 30)?.analysis
                         // Why it is (or is not) beatmatched.
                         log.info("AutoMix analysis: \(AutoMixPlanner.explain(outgoing: out.analysis, incoming: inc.analysis, outgoingMiddle: outMiddle, incomingMiddle: incMiddle), privacy: .public)")
+                        let took = Double((ContinuousClock.now - clock).components.seconds) + 1
+                        let earliest = startedAt.isFinite ? startedAt + took + 6 : 0
                         return AutoMixPlanner.plan(outgoing: out.analysis, outgoingDuration: out.duration, incoming: inc.analysis,
-                                                   outgoingMiddle: outMiddle, incomingMiddle: incMiddle)
+                                                   outgoingMiddle: outMiddle, incomingMiddle: incMiddle, earliestExit: earliest)
                     }.value
                     guard let self, !Task.isCancelled, self.autoMix?.key == key else { return }
                     self.autoMix = (key, plan)
@@ -1996,18 +2018,22 @@ final class PlayerController {
         adopt(upcoming, item: item)
         let start = ProcessInfo.processInfo.systemUptime
         fadeTimer?.invalidate()
-        fadeTimer = Timer.scheduledTimer(withTimeInterval: 0.03, repeats: true) { [weak self] _ in
+        fadeTimer = Self.timer(every: 0.03) { [weak self] in
             MainActor.assumeIsolated {
                 guard let self else { return }
                 let t = ProcessInfo.processInfo.systemUptime - start
                 let mix = plan.mix(at: t / plan.length)
-                self.fadingOut?.volume = mix.outgoing
+                self.fadingOut?.volume = mix.outgoing * self.outputGain
                 self.fadingBass?.gainDB = mix.outgoingBassDB
                 self.fadingBass?.highPassHz = mix.outgoingHighPassHz
-                self.player.volume = mix.incoming
+                self.player.volume = mix.incoming * self.outputGain
                 self.bass.gainDB = mix.incomingBassDB
+                // In steps of 0.4 % (a rate change makes the player render
+                // ahead again): a handful over the glide, the last one to 1.
                 let rate = Float(plan.incomingRate(after: t))
-                if self.phase == .playing, abs(self.player.rate - rate) > 0.0005 { self.player.rate = rate }
+                if self.phase == .playing, abs(self.player.rate - rate) > 0.004 || (rate == 1 && self.player.rate != 1) {
+                    self.player.rate = rate
+                }
                 if t >= plan.length, let fadingOut = self.fadingOut {
                     fadingOut.pause()
                     fadingOut.removeAllItems()
@@ -2033,16 +2059,25 @@ final class PlayerController {
         adopt(upcoming, item: item)
         let start = ProcessInfo.processInfo.systemUptime
         fadeTimer?.invalidate()
-        fadeTimer = Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { [weak self] _ in
+        fadeTimer = Self.timer(every: 0.05) { [weak self] in
             MainActor.assumeIsolated {
                 guard let self else { return }
                 let progress = (ProcessInfo.processInfo.systemUptime - start) / seconds
                 let gains = TransitionPolicy.gains(progress: progress)
-                self.fadingOut?.volume = gains.outgoing
-                self.player.volume = gains.incoming
+                self.fadingOut?.volume = gains.outgoing * self.outputGain
+                self.player.volume = gains.incoming * self.outputGain
                 if progress >= 1 { self.finishFade() }
             }
         }
+    }
+
+    /// A repeating main-thread timer that keeps firing while the user scrolls
+    /// or drags (a fade frozen then would leave the outgoing track to run
+    /// out under the incoming one's quiet start).
+    private static func timer(every interval: TimeInterval, _ block: @escaping @Sendable () -> Void) -> Timer {
+        let timer = Timer(timeInterval: interval, repeats: true) { _ in block() }
+        RunLoop.main.add(timer, forMode: .common)
+        return timer
     }
 
     /// Ends a crossfade at once: the previous track stops, the new one at full volume.
@@ -2063,7 +2098,7 @@ final class PlayerController {
         fadingBass = nil
         bass.gainDB = 0
         bass.highPassHz = 0
-        player.volume = 1
+        player.volume = outputGain
         if player.rate != 0, player.rate != 1 { player.rate = 1 }
         player.automaticallyWaitsToMinimizeStalling = true
         switchingSource = false
@@ -2112,6 +2147,11 @@ final class PlayerController {
         cancelYouTubeFileBuild()
         setYouTube(nil)
         observe(item)
+        // The file's own length (the catalog's may differ): its status is
+        // already known, so the observer above will not report it.
+        if item.status == .readyToPlay, item.duration.seconds.isFinite, item.duration.seconds > 0 {
+            duration = item.duration.seconds
+        }
         phase = .playing
         loadTask?.cancel()
         let adopted = upcoming.youtube.flatMap { url == $0.file ? ($0.backup ? "youtube backup" : "youtube") : nil }
@@ -2313,7 +2353,7 @@ final class PlayerController {
         guard race.mode == .firstReadyThenSwitch, let b = behind, b.generation == generation, let found = b.found, !b.refused,
               let i = position(of: b.trackId, generation: b.generation),
               isYouTube, playing?.track.id == b.trackId, b.attempts < 3, phase == .playing || phase == .paused,
-              fadingOut == nil, pendingMix == nil, youtubeRefresh == nil,
+              fadingOut == nil, pendingMix == nil, fadeTimer == nil, youtubeRefresh == nil,
               SourceSwitch.mayStart(elapsed: elapsed, duration: duration, crossfade: crossfade) else { return }
         // A track of an image: only with its CUE sheet's range (an estimated one would jump).
         if found.range != nil, !found.rangeFromSheet {
@@ -2486,13 +2526,13 @@ final class PlayerController {
         } else {
             let begin = ProcessInfo.processInfo.systemUptime
             fadeTimer?.invalidate()
-            fadeTimer = Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { [weak self] _ in
+            fadeTimer = Self.timer(every: 0.05) { [weak self] in
                 MainActor.assumeIsolated {
                     guard let self else { return }
                     let progress = (ProcessInfo.processInfo.systemUptime - begin) / SourceSwitch.fade
                     let gains = TransitionPolicy.gains(progress: progress)
-                    self.fadingOut?.volume = gains.outgoing
-                    self.player.volume = gains.incoming
+                    self.fadingOut?.volume = gains.outgoing * self.outputGain
+                    self.player.volume = gains.incoming * self.outputGain
                     if progress >= 1 { self.finishFade() }
                 }
             }
@@ -2550,20 +2590,18 @@ final class PlayerController {
     private func configureAudioSession() {
         #if os(iOS) || os(tvOS)
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .default, policy: .longFormAudio)
-        Self.activateAudioSession()
+        Self.activateSession()
         #endif
     }
 
     #if os(iOS) || os(tvOS)
-    /// Activation can block for a while (the system flags it as a hang risk
-    /// on the main thread): done on a background queue, `then` back on the
-    /// main actor once the session is active. At launch nothing waits on it:
-    /// the first track plays only after its source is found over the network.
-    private nonisolated static func activateAudioSession(then: (@MainActor () -> Void)? = nil) {
-        DispatchQueue.global(qos: .userInitiated).async {
+    /// Activation blocks while the system sets the session up: off the main
+    /// thread, then `then` on it.
+    private static let sessionQueue = DispatchQueue(label: "Echo.audioSession", qos: .userInitiated)
+    private static func activateSession(then: (@MainActor @Sendable () -> Void)? = nil) {
+        sessionQueue.async {
             try? AVAudioSession.sharedInstance().setActive(true)
-            guard let then else { return }
-            DispatchQueue.main.async { MainActor.assumeIsolated(then) }
+            if let then { DispatchQueue.main.async { MainActor.assumeIsolated { then() } } }
         }
     }
     #endif
@@ -2606,10 +2644,9 @@ final class PlayerController {
                     }
                 case .ended:
                     if self.pausedByInterruption, options.contains(.shouldResume) {
-                        // Resumed once the session is active again (unless
-                        // the listener resumed or moved on meanwhile).
-                        Self.activateAudioSession { [weak self] in
-                            if self?.phase == .paused { self?.togglePlayPause() }
+                        Self.activateSession { [weak self] in
+                            guard let self, self.phase == .paused else { return }
+                            self.togglePlayPause()
                         }
                     }
                     self.pausedByInterruption = false
@@ -2618,11 +2655,20 @@ final class PlayerController {
                 }
             }
         }
+        outputDevices = AVAudioSession.sharedInstance().currentRoute.outputs.map(\.uid)
         center.addObserver(forName: AVAudioSession.routeChangeNotification, object: nil, queue: .main) { [weak self] note in
             let reason = (note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt).flatMap(AVAudioSession.RouteChangeReason.init)
-            guard reason == .oldDeviceUnavailable else { return }
+            let devices = AVAudioSession.sharedInstance().currentRoute.outputs.map(\.uid)
             MainActor.assumeIsolated {
-                if self?.phase == .playing { self?.togglePlayPause() }
+                guard let self else { return }
+                // Another device (not a category change or a call on the
+                // same one): Echo's own level was for the last one.
+                if devices != self.outputDevices {
+                    self.outputDevices = devices
+                    self.outputGain = 1
+                    self.volumeRefused = false
+                }
+                if reason == .oldDeviceUnavailable, self.phase == .playing { self.togglePlayPause() }
             }
         }
         #endif

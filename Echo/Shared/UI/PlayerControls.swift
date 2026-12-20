@@ -28,35 +28,118 @@ struct AirPlayButton: UIViewRepresentable {
     }
 }
 
-/// The system volume (the hardware buttons move it, and it is the volume
-/// of whatever route plays, AirPlay included). Read from the audio session;
-/// set through the system's volume slider, hidden in `VolumeRow`: the one
-/// way an app may change it. With that slider on screen, the system's
-/// volume overlay stays away while the player shows.
+/// The volume bar's level. Normally the system volume (the hardware buttons
+/// move it, and it is the volume of whatever route plays, AirPlay included):
+/// read from the audio session, set through the system's volume slider,
+/// hidden in `VolumeRow`, the one way an app may change it. With that slider
+/// on screen, the system's volume overlay stays away while the player shows.
+///
+/// Some routes take no volume from apps (many Bluetooth speakers, headsets
+/// and car kits: the system then disables its slider, or ignores it): there
+/// the bar sets Echo's own level instead (`PlayerController.outputGain`),
+/// under the device's, which its buttons still set.
 @MainActor
 @Observable
 final class SystemVolume {
     private(set) var level: Float = AVAudioSession.sharedInstance().outputVolume
+    /// False on a route that refuses: the bar shows and sets Echo's level.
+    private(set) var setsSystem = true
     /// The hidden `MPVolumeView`'s slider.
-    @ObservationIgnored weak var slider: UISlider?
+    @ObservationIgnored weak var slider: UISlider? {
+        didSet { refresh() }
+    }
     /// While dragging, the session's value lags behind the finger.
-    @ObservationIgnored var isDragging = false
+    @ObservationIgnored var isDragging = false {
+        didSet { if oldValue, !isDragging { settleLater() } }
+    }
+    /// The system volume when the bar started moving it, and where to.
+    @ObservationIgnored private var request: (from: Float, to: Float)?
     @ObservationIgnored private var observation: NSKeyValueObservation?
+    @ObservationIgnored nonisolated(unsafe) private var routeObserver: NSObjectProtocol?
+    @ObservationIgnored private var check: Task<Void, Never>?
 
     init() {
         observation = AVAudioSession.sharedInstance().observe(\.outputVolume, options: [.new]) { [weak self] session, _ in
             let value = session.outputVolume
             Task { @MainActor in
-                guard let self, !self.isDragging else { return }
+                guard let self, !self.isDragging, self.setsSystem else { return }
                 self.level = value
             }
         }
+        routeObserver = NotificationCenter.default.addObserver(forName: AVAudioSession.routeChangeNotification,
+                                                               object: nil, queue: .main) { [weak self] _ in
+            // Once the system has set the new route up (the player resets
+            // Echo's level when the device changes).
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .milliseconds(600))
+                self?.refresh()
+            }
+        }
+        refresh()
+    }
+
+    deinit {
+        if let routeObserver { NotificationCenter.default.removeObserver(routeObserver) }
     }
 
     func set(_ value: Float) {
         let value = min(max(value, 0), 1)
         level = value
-        slider?.value = value
+        guard setsSystem, let slider else {
+            PlayerController.shared.outputGain = value
+            return
+        }
+        let now = AVAudioSession.sharedInstance().outputVolume
+        request = (request?.from ?? now, value)
+        slider.value = value
+        // The system answers a moment later; not at all on a route that
+        // refuses. Judged once the bar has stopped moving.
+        check?.cancel()
+        check = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(900))
+            guard let self, !Task.isCancelled, !self.isDragging else { return }
+            self.judge()
+        }
+    }
+
+    /// Whether the system followed the bar. A route that refuses keeps its
+    /// volume where it was; a volume held under a cap (headphone safety)
+    /// only refuses going up, so only a move down, or up from low, tells.
+    private func judge() {
+        guard let request, setsSystem else { return }
+        self.request = nil
+        let now = AVAudioSession.sharedInstance().outputVolume
+        let moved = abs(now - request.from) >= 0.01, missed = abs(now - request.to) > 0.05
+        let telling = request.to < request.from || request.from < 0.4
+        guard !moved, missed, telling else { return }
+        PlayerController.shared.volumeRefused = true
+        // What the bar was moved to, as Echo's own level.
+        PlayerController.shared.outputGain = request.to
+        refresh()
+    }
+
+    /// Also called by the volume view as it lays out: the system hides and
+    /// disables its slider there when the route refuses.
+    func refresh() {
+        let system = (slider?.isEnabled ?? true) && !PlayerController.shared.volumeRefused
+        if system != setsSystem { setsSystem = system }
+        // A route that takes the system volume never stays under Echo's
+        // (known once the system's slider is there to tell).
+        if system, slider != nil, PlayerController.shared.outputGain != 1 { PlayerController.shared.outputGain = 1 }
+        guard !isDragging else { return }
+        let value = system ? AVAudioSession.sharedInstance().outputVolume : PlayerController.shared.outputGain
+        if value != level { level = value }
+    }
+
+    /// After a drag, the bar follows the system again once it has answered.
+    private func settleLater() {
+        check?.cancel()
+        check = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(900))
+            guard let self, !Task.isCancelled, !self.isDragging else { return }
+            self.judge()
+            self.refresh()
+        }
     }
 }
 
@@ -64,8 +147,19 @@ final class SystemVolume {
 private struct HiddenVolumeView: UIViewRepresentable {
     let volume: SystemVolume
 
+    /// Tells `SystemVolume` when the system shows or hides its slider.
+    final class VolumeView: MPVolumeView {
+        weak var volume: SystemVolume?
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            // Out of the layout pass (it may run inside a SwiftUI update).
+            DispatchQueue.main.async { [weak volume] in volume?.refresh() }
+        }
+    }
+
     func makeUIView(context: Context) -> MPVolumeView {
-        let view = MPVolumeView(frame: CGRect(x: 0, y: 0, width: 40, height: 20))
+        let view = VolumeView(frame: CGRect(x: 0, y: 0, width: 40, height: 20))
+        view.volume = volume
         view.alpha = 0.0001
         view.isUserInteractionEnabled = false
         view.accessibilityElementsHidden = true
@@ -131,7 +225,8 @@ struct VolumeRow: View {
         .frame(height: 30)
         .animation(.spring(response: 0.3, dampingFraction: 0.8), value: active)
         .accessibilityElement()
-        .accessibilityLabel("Volume")
+        .accessibilityLabel(volume.setsSystem ? "Volume" : "Volume d'Echo")
+        .accessibilityHint(volume.setsSystem ? "" : "Cet appareil règle lui-même son volume : la barre règle celui d'Echo, en dessous.")
         .accessibilityValue("\(Int((volume.level * 100).rounded())) %")
         .accessibilityAdjustableAction { direction in
             switch direction {
