@@ -160,7 +160,10 @@ struct LibraryView: View {
             switch filter {
             case nil:
                 LibraryTilesGrid()
-                PlaylistsSection(naming: $naming)
+                // The first few: with dozens, the page was a wall of covers.
+                PlaylistsSection(naming: $naming) {
+                    withAnimation(.easeInOut(duration: 0.2)) { filter = .playlists }
+                }
                 recentlyPlayed
                 albumsShelf
                 artistsShelf

@@ -740,9 +740,21 @@ struct PlaylistsSection: View {
     @Binding var naming: PlaylistNaming?
     /// Its own title (the Bibliothèque); the Playlists page has it in the bar.
     var showsTitle = true
+    /// The Bibliothèque's overview: the first few, then « Tout afficher »
+    /// (`showAll`) in place of the sort and layout controls.
+    var showAll: (() -> Void)?
+    #if os(iOS)
+    @Environment(\.horizontalSizeClass) private var sizeClass
+    /// A row and a half of the grid on iPhone (two rows with « Nouvelle playlist »), one row on iPad.
+    private var overviewCount: Int { sizeClass == .compact ? 3 : 5 }
+    #else
+    private let overviewCount = 5
+    #endif
 
     var body: some View {
-        let entries = store.library.playlistEntries(order: order)
+        let all = store.library.playlistEntries(order: order)
+        let limited = showAll != nil && all.count > overviewCount
+        let entries = limited ? Array(all.prefix(overviewCount)) : all
         VStack(alignment: .leading, spacing: 14 * Metrics.scale) {
             HStack(alignment: .center, spacing: 4 * Metrics.scale) {
                 if showsTitle {
@@ -752,7 +764,15 @@ struct PlaylistsSection: View {
                         .accessibilityAddTraits(.isHeader)
                 }
                 Spacer(minLength: 12)
-                if !entries.isEmpty {
+                if limited, let showAll {
+                    // No colour of its own: on Apple TV the focused button turns it dark.
+                    Button(action: showAll) {
+                        Text("Tout afficher (\(all.count))")
+                            .font(MonoFont.secondary.weight(.semibold))
+                    }
+                    .monoInlineActionStyle()
+                    .accessibilityLabel("Afficher les \(all.count) playlists")
+                } else if !entries.isEmpty {
                     LibrarySortMenu(selection: $order, options: [(.recent, "Récentes"), (.name, "Nom"), (.created, "Date de création")])
                     Button {
                         withAnimation(.easeInOut(duration: 0.2)) { asList.toggle() }
