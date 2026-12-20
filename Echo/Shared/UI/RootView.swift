@@ -46,8 +46,10 @@ struct RootView: View {
             #endif
         }
         .preferredColorScheme(.dark)
-        .tint(Mono.foreground)
         #if !os(tvOS)
+        // Not on Apple TV: the focused control turns white there, and a white
+        // tint made its label, a toggle's or a dialog's button, invisible.
+        .tint(Mono.foreground)
         .toggleStyle(MonoSwitchToggleStyle())
         #endif
         .privacyNoticeOnFirstLaunch()

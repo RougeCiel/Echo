@@ -296,6 +296,7 @@ private struct PopularTrackList: View {
             ForEach(Array(tracks.prefix(visible).enumerated()), id: \.offset) { i, track in
                 Button { player.play(tracks, startAt: i) } label: { TrackRow(track: track, leading: .artwork) }
                     .buttonStyle(MonoRowButtonStyle())
+                    .trackMenu(track)
             }
         }
     }

@@ -349,7 +349,12 @@ private struct TrackButton: View {
         } label: {
             TrackRow(track: track)
         }
+        #if os(tvOS)
+        .buttonStyle(MonoRowButtonStyle())
+        .trackMenu(track)
+        #else
         .buttonStyle(.plain)
+        #endif
         .listRowInsets(EdgeInsets(top: 0, leading: 4, bottom: 0, trailing: 4))
     }
 }
@@ -447,12 +452,18 @@ struct PlaylistView: View {
                         emptyState.listRowBackground(Color.clear)
                     }
                     ForEach(Array(playlist.tracks.enumerated()), id: \.offset) { i, track in
-                        Button { player.play(playlist.tracks, startAt: i) } label: {
-                            TrackRow(track: track, removal: TrackRemoval(title: "Retirer de la playlist") {
-                                store.update { $0.removeTracks(at: [i], from: id) }
-                            })
+                        let removal = TrackRemoval(title: "Retirer de la playlist") {
+                            store.update { $0.removeTracks(at: [i], from: id) }
                         }
+                        Button { player.play(playlist.tracks, startAt: i) } label: {
+                            TrackRow(track: track, removal: removal)
+                        }
+                        #if os(tvOS)
+                        .buttonStyle(MonoRowButtonStyle())
+                        .trackMenu(track, removal: removal)
+                        #else
                         .buttonStyle(.plain)
+                        #endif
                         .listRowInsets(EdgeInsets(top: 0, leading: 4, bottom: 0, trailing: 4))
                         .monoRow()
                     }

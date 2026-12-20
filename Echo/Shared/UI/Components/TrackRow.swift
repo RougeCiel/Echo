@@ -80,15 +80,9 @@ struct TrackRow: View {
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(isCurrent ? .isSelected : [])
-        .contextMenu {
-            TrackMenu(track: track)
-            if let removal {
-                Divider()
-                Button(role: .destructive, action: removal.action) {
-                    Label(removal.title, systemImage: "minus.circle")
-                }
-            }
-        }
+        #if !os(tvOS)
+        .contextMenu { TrackMenuItems(track: track, removal: removal) }
+        #endif
         .accessibilityAction(named: "Lancer la radio") { player.startRadio(from: track) }
     }
 
@@ -224,6 +218,7 @@ struct TrackList: View {
                     TrackRow(track: track, leading: ranked ? .ranked(i + 1) : (numbered ? .number(track.trackNumber ?? i + 1) : .artwork))
                 }
                 .buttonStyle(MonoRowButtonStyle())
+                .trackMenu(track)
             }
         }
     }
@@ -243,5 +238,35 @@ struct TrackList: View {
         }
         .padding(.bottom, 6 * Metrics.scale)
         .accessibilityHidden(true)
+    }
+}
+
+/// A track's menu: TrackMenu, then taking it out of its list.
+struct TrackMenuItems: View {
+    let track: Track
+    var removal: TrackRemoval?
+
+    var body: some View {
+        TrackMenu(track: track)
+        if let removal {
+            Divider()
+            Button(role: .destructive, action: removal.action) {
+                Label(removal.title, systemImage: "minus.circle")
+            }
+        }
+    }
+}
+
+extension View {
+    /// The track's menu on the row's button. On Apple TV a long press opens
+    /// the menu of the focused view only, and that is the button, not the
+    /// TrackRow inside its label (which carries the menu elsewhere).
+    @ViewBuilder
+    func trackMenu(_ track: Track, removal: TrackRemoval? = nil) -> some View {
+        #if os(tvOS)
+        contextMenu { TrackMenuItems(track: track, removal: removal) }
+        #else
+        self
+        #endif
     }
 }

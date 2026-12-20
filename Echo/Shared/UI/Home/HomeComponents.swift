@@ -258,6 +258,7 @@ struct RankedTrackColumns: View {
                     TrackRow(track: tracks[i], leading: ranked ? .ranked(i + 1) : .artwork)
                 }
                 .buttonStyle(MonoRowButtonStyle())
+                .trackMenu(tracks[i])
                 if i < end - 1 {
                     Rectangle().fill(Mono.border).frame(height: 0.5)
                         .padding(.leading, textInset)

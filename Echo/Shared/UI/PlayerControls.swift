@@ -302,11 +302,12 @@ struct QueuePanel: View {
     }
 
     private func row(_ entry: QueueEntry) -> some View {
-        Button { player.playAt(entry.index) } label: {
+        let removal = TrackRemoval(title: "Retirer de la file") {
+            withAnimation { player.removeFromQueue(at: [entry.index]) }
+        }
+        return Button { player.playAt(entry.index) } label: {
             HStack(spacing: 0) {
-                TrackRow(track: entry.track, removal: TrackRemoval(title: "Retirer de la file") {
-                    withAnimation { player.removeFromQueue(at: [entry.index]) }
-                })
+                TrackRow(track: entry.track, removal: removal)
                 #if !os(tvOS)
                 Image(systemName: "line.3.horizontal")
                     .font(.system(size: 14, weight: .semibold))
@@ -317,6 +318,7 @@ struct QueuePanel: View {
             }
         }
         .buttonStyle(MonoRowButtonStyle())
+        .trackMenu(entry.track, removal: removal)
         #if !os(tvOS)
         .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0))
         .listRowBackground(Color.clear)

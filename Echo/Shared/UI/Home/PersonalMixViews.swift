@@ -310,7 +310,12 @@ struct MixView: View {
                     Button { store.play(mix, startAt: i) } label: {
                         TrackRow(track: track, removal: TrackRemoval(title: removalTitle) { remove(track) })
                     }
+                    #if os(tvOS)
+                    .buttonStyle(MonoRowButtonStyle())
+                    .trackMenu(track, removal: TrackRemoval(title: removalTitle) { remove(track) })
+                    #else
                     .buttonStyle(.plain)
+                    #endif
                     .listRowInsets(EdgeInsets(top: 0, leading: 4, bottom: 0, trailing: 4))
                     #if !os(tvOS)
                     .swipeActions {
