@@ -55,8 +55,10 @@ struct SettingsView: View {
                         Format.binaryBytes($0)
                     }
                     .monoRow()
-                    Button("Vider le cache", role: .destructive) { confirmClear = true }
-                        .monoRow()
+                    Button(role: .destructive) { confirmClear = true } label: {
+                        Text("Vider le cache").destructiveRowLabel()
+                    }
+                    .monoRow()
                 } header: {
                     sectionTitle("Cache d'écoute")
                 } footer: {
@@ -98,10 +100,10 @@ struct SettingsView: View {
                     .monoRow()
                     Toggle("Lecture automatique", isOn: Bindable(player).autoplay)
                         .monoRow()
-                    NavigationLink {
-                        // The stack registers the artist pages (and albums, genres...) itself.
-                        TasteView(opensArtists: false)
-                    } label: {
+                    // By value, as the artist pages it opens: a page pushed by a
+                    // view stays above the pages pushed by value, which would
+                    // open hidden under it.
+                    NavigationLink(value: TasteRoute.profile) {
                         LabeledContent("Vos goûts") {
                             Text(tasteSummary).settingsValue()
                         }
@@ -243,9 +245,12 @@ struct SettingsView: View {
             #if !os(tvOS)
             .sheet(isPresented: $importing) { ImportSheet() }
             #endif
-            // The artist pages of « Vos goûts », and what they open in turn.
+            // « Vos goûts », its artist pages, and what they open in turn
+            // (the stack registers them itself, once: not in each page).
+            .navigationDestination(for: TasteRoute.self) { _ in TasteView(opensArtists: false) }
             .navigationDestination(for: Release.self) { ReleaseView(releaseId: $0.id, preview: $0) }
             .navigationDestination(for: ArtistLink.self) { ArtistView(artistId: $0.id) }
+            .navigationDestination(for: DiscographyLink.self) { DiscographyView(artist: $0.artist, filter: $0.filter) }
             .navigationDestination(for: Genre.self) { GenreView(genre: $0) }
             .navigationDestination(for: CatalogPlaylist.self) { CatalogPlaylistView(playlist: $0) }
             .confirmationDialog("Supprimer les albums et les titres YouTube gardés sur l'appareil ?", isPresented: $confirmClear,

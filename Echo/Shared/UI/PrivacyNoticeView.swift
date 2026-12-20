@@ -111,15 +111,20 @@ private struct PrivacyNoticeOnFirstLaunch: ViewModifier {
 
     func body(content: Content) -> some View {
         #if os(tvOS)
-        // A sheet is too short on a TV for the whole notice. Only « J'ai
-        // compris » closes it: Menu would close it without saving, and the
-        // notice would come back at every launch.
-        content.fullScreenCover(isPresented: Binding(get: { !accepted }, set: { _ in })) {
-            PrivacyNoticeView { accepted = true }
-                .interactiveDismissDisabled()
-                .onExitCommand {}
-                .preferredColorScheme(.dark)
+        // Over the whole app rather than a cover, which Menu would close
+        // without saving. The app behind cannot take the focus, so the notice
+        // keeps it; Menu is left alone and goes back to the Home screen, as on
+        // any first screen, and the notice comes back at the next launch. Only
+        // « J'ai compris » records it.
+        ZStack {
+            content
+                .disabled(!accepted)
+            if !accepted {
+                PrivacyNoticeView { accepted = true }
+                    .transition(.opacity)
+            }
         }
+        .animation(.easeOut(duration: 0.25), value: accepted)
         #else
         content.sheet(isPresented: Binding(get: { !accepted }, set: { _ in })) {
             PrivacyNoticeView { accepted = true }

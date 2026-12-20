@@ -9,17 +9,34 @@ import SwiftUI
 
 // MARK: - Explanations
 
-/// The explanation of the focused row, read by the Apple TV side pane.
-private struct SettingsHelpKey: FocusedValueKey {
-    typealias Value = String
+#if os(tvOS)
+/// The explanation shown by the Apple TV side pane, set by the row that takes
+/// the focus. Not a focused value: that one often stayed empty after the
+/// focus came back from the tab bar or a pushed page.
+@Observable
+private final class SettingsHelpPane {
+    var text: String?
 }
 
-extension FocusedValues {
-    var settingsHelp: String? {
-        get { self[SettingsHelpKey.self] }
-        set { self[SettingsHelpKey.self] = newValue }
+private struct SettingsHelpPaneKey: EnvironmentKey {
+    static let defaultValue: SettingsHelpPane? = nil
+}
+
+/// Tells the page's side pane when one of the rows it modifies takes the focus.
+private struct SettingsHelpRow: ViewModifier {
+    let text: String
+    @Environment(\.settingsHelpPane) private var pane
+    @FocusState private var focused: Bool
+
+    func body(content: Content) -> some View {
+        content
+            .focused($focused)
+            .onChange(of: focused) { _, focused in
+                if focused { pane?.text = text }
+            }
     }
 }
+#endif
 
 private struct SettingsHelpEnvironmentKey: EnvironmentKey {
     static let defaultValue: String? = nil
@@ -41,6 +58,13 @@ extension EnvironmentValues {
         get { self[SettingsSymbolKey.self] }
         set { self[SettingsSymbolKey.self] = newValue }
     }
+
+    #if os(tvOS)
+    fileprivate var settingsHelpPane: SettingsHelpPane? {
+        get { self[SettingsHelpPaneKey.self] }
+        set { self[SettingsHelpPaneKey.self] = newValue }
+    }
+    #endif
 }
 
 extension View {
@@ -49,7 +73,7 @@ extension View {
     @ViewBuilder
     func settingsHelp(_ text: String) -> some View {
         #if os(tvOS)
-        focusedValue(\.settingsHelp, text)
+        modifier(SettingsHelpRow(text: text))
             .environment(\.settingsHelp, text)
         #else
         self
@@ -79,6 +103,30 @@ extension View {
     }
 }
 
+extension View {
+    /// The label of a destructive row (« Vider le cache »). On Apple TV the
+    /// system's red turns light pink on the white platter of the focused row,
+    /// barely readable: a dark red there.
+    @ViewBuilder
+    func destructiveRowLabel() -> some View {
+        #if os(tvOS)
+        modifier(DestructiveRowLabel())
+        #else
+        self
+        #endif
+    }
+}
+
+#if os(tvOS)
+private struct DestructiveRowLabel: ViewModifier {
+    @Environment(\.isFocused) private var focused
+
+    func body(content: Content) -> some View {
+        content.foregroundStyle(focused ? Color(red: 0.7, green: 0.05, blue: 0.08) : Color.red)
+    }
+}
+#endif
+
 /// A section's explanation: its footer on iPhone, iPad and Mac. On Apple TV,
 /// a footer after the last row that can take the focus can never be scrolled
 /// into view: the side pane shows the text instead (`settingsHelp`).
@@ -105,7 +153,8 @@ private struct TVSettingsPage<Content: View, Accessory: View>: View {
     let showsTitle: Bool
     let content: Content
     let accessory: Accessory
-    @FocusedValue(\.settingsHelp) private var help
+    @State private var pane = SettingsHelpPane()
+    private var help: String? { pane.text }
 
     var body: some View {
         HStack(alignment: .top, spacing: 70) {
@@ -137,7 +186,17 @@ private struct TVSettingsPage<Content: View, Accessory: View>: View {
             .padding(.top, 30)
             content
                 .environment(\.settingsSymbol, symbol)
+                .environment(\.settingsHelpPane, pane)
                 .frame(maxWidth: .infinity)
+                // Rows scrolled up stop below the tab bar instead of showing
+                // through it; room left on the sides and below for the
+                // focused row, which grows.
+                .mask {
+                    Rectangle()
+                        .padding(.horizontal, -60)
+                        .padding(.bottom, -200)
+                        .ignoresSafeArea(edges: .bottom)
+                }
         }
         .background(Mono.background.ignoresSafeArea())
     }
@@ -241,6 +300,7 @@ struct SettingsTextRow: View {
     let secure: Bool
     @State private var editing = false
     @State private var draft = ""
+    @FocusState private var fieldFocused: Bool
 
     init(_ title: String, text: Binding<String>, placeholder: String = "Non renseigné", secure: Bool = false) {
         self.title = title
@@ -259,12 +319,19 @@ struct SettingsTextRow: View {
             }
         }
         .alert(title, isPresented: $editing) {
-            if secure {
-                SecureField(title, text: $draft)
-            } else {
-                TextField(title, text: $draft)
-                    .autocorrectionDisabled()
+            Group {
+                if secure {
+                    SecureField(title, text: $draft)
+                } else {
+                    TextField(title, text: $draft)
+                        .autocorrectionDisabled()
+                }
             }
+            // The text in the app's white stayed white on the light field of
+            // the focused text field, unreadable: dark there, white on the
+            // dark field once the focus is on the buttons.
+            .focused($fieldFocused)
+            .foregroundStyle(fieldFocused ? Color.black : Mono.foreground)
             Button("Annuler", role: .cancel) {}
             Button("OK") { text = draft }
         }

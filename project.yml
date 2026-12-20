@@ -4,9 +4,10 @@ name: Echo
 options:
   bundleIdPrefix: com.monochrome
   # French UI: system controls (Modifier, Annuler…) follow it. With no .lproj
-  # in the bundles, each target's Info.plist also lists French as its only
-  # localization (CFBundleLocalizations): without it a device set to English
-  # shows the system's own strings in English (« Off », « Done »).
+  # in the bundles, the Apple TV app and its Top Shelf also list French as
+  # their only localization (CFBundleLocalizations): without it an Apple TV set
+  # to English shows the system's own strings in English (« Off », « Done »).
+  # iPhone, iPad and Mac keep following the device's language.
   developmentLanguage: fr
   deploymentTarget:
     iOS: "17.0"
@@ -64,8 +65,6 @@ targets:
       path: Echo/iOS/Info.plist
       properties:
         CFBundleDisplayName: Echo
-        CFBundleDevelopmentRegion: fr
-        CFBundleLocalizations: [fr]
         CFBundleURLTypes:
           - CFBundleURLName: com.monochrome.echo
             CFBundleURLSchemes: [echo, monochrome]
@@ -107,8 +106,6 @@ targets:
       path: Echo/Widgets/Info.plist
       properties:
         CFBundleDisplayName: Echo
-        CFBundleDevelopmentRegion: fr
-        CFBundleLocalizations: [fr]
         NSExtension:
           NSExtensionPointIdentifier: com.apple.widgetkit-extension
         EchoAppGroup: $(ECHO_APP_GROUP)
@@ -132,8 +129,6 @@ targets:
       path: Echo/macOS/Info.plist
       properties:
         CFBundleDisplayName: Echo
-        CFBundleDevelopmentRegion: fr
-        CFBundleLocalizations: [fr]
         CFBundleURLTypes:
           - CFBundleURLName: com.monochrome.echo
             CFBundleURLSchemes: [echo, monochrome]

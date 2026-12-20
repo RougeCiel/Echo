@@ -81,8 +81,10 @@ private struct AccountSection: View {
                         .foregroundStyle(Mono.warning)
                         .monoRow()
                 }
-                Button("Se déconnecter", role: .destructive) { center.signOut(kind) }
-                    .monoRow()
+                Button(role: .destructive) { center.signOut(kind) } label: {
+                    Text("Se déconnecter").destructiveRowLabel()
+                }
+                .monoRow()
             } else {
                 fields
                 #if os(tvOS)
@@ -94,6 +96,7 @@ private struct AccountSection: View {
                 #endif
                 Button {
                     #if os(tvOS)
+                    guard !working else { return }
                     guard canSignIn else { error = missingFields; return }
                     #endif
                     Task { await signIn() }
@@ -104,9 +107,10 @@ private struct AccountSection: View {
                     }
                 }
                 #if os(tvOS)
-                // Never disabled: a disabled button cannot take the focus;
-                // pressed too early, it says what is missing.
-                .disabled(working)
+                // Never disabled: a disabled button cannot take the focus, and
+                // loses it when disabled under it. Pressed too early, it says
+                // what is missing; while signing in, dimmed, it does nothing.
+                .opacity(working ? 0.5 : 1)
                 #else
                 .disabled(working || !canSignIn)
                 #endif
