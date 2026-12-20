@@ -11,11 +11,12 @@ import Foundation
 /// outgoing one is filtered out. Tracks without a beat get the same handover
 /// over a fixed time. All skip silent ends.
 ///
-/// Electronic music is mixed on its energy, as a DJ does: the incoming
-/// track's first drop (where its kick and bass come in in full) and the
-/// outgoing track's last peak (before its outro or breakdown) both land on
-/// the bass swap, so the mix never sags between two quiet parts; a long
-/// intro is skipped, a long outro left out. Pure logic.
+/// Electronic music is mixed on its energy, as a DJ does: the overlap runs
+/// from the outgoing track's last peak (before its outro or breakdown) to
+/// the incoming track's first drop (where its kick and bass come in in
+/// full), so its build-up is heard over the outro and the drop hits once the
+/// outgoing track is gone; a long intro is skipped up to its last bars, a
+/// long outro left out. Pure logic.
 public struct AutoMixPlan: Equatable, Sendable {
     public enum Style: Equatable, Sendable {
         /// Beats lined up, bass swapped.
@@ -463,11 +464,11 @@ public enum AutoMixPlanner {
     }
 
     /// Exit, entry and swap for an overlap of `beats` outgoing beats that
-    /// lands the incoming track's first drop, and the outgoing one's last
-    /// peak end, on the bass swap (after whole bars). The incoming track
-    /// advances `incomingSecondsPerBeat` per outgoing beat; not `beatmatched`
-    /// (a blend), it enters on one of its own bars and the swap follows its
-    /// drop. Nil for music without a clear pulse, an intro with a voice, or a
+    /// starts at the outgoing track's last peak end and ends on the incoming
+    /// track's first drop (with a short intro: the drop, and the peak end,
+    /// on the bass swap). The incoming track advances
+    /// `incomingSecondsPerBeat` per outgoing beat; not `beatmatched` (a
+    /// blend), it enters on one of its own bars. Nil for music without a clear pulse, an intro with a voice, or a
     /// track at full energy from its first bar (today's plan then).
     /// The bar line nearest beat `i` (a beat `phase` apart from one by
     /// whole bars); a tie goes `later` or earlier. Within `0..<count`.
@@ -497,26 +498,38 @@ public enum AutoMixPlanner {
         guard inc.powerMean(inc.loudness, from: before.from, to: before.to) <= incFullLevel.loud - weakIntroDB
                 || (!inc.bass.isEmpty && inc.powerMean(inc.bass, from: before.from, to: before.to) <= incFullLevel.bass - weakIntroBassDB)
         else { return nil }
-        // Outgoing beats of the overlap before the swap: half of it, fewer
-        // (whole bars) when the drop comes soon after the music starts.
-        var lead = beats / 2
+        // Outgoing beats of the overlap before the drop: all of it, so the
+        // drop comes once the outgoing track is gone and its build-up is
+        // heard over the outgoing outro; fewer (whole bars) when the drop
+        // comes soon after the music starts.
+        var lead = beats
         while lead > 4, dropTime - Double(lead) * step < e.musicStart - 0.05 { lead -= 4 }
         var entry = dropTime - Double(lead) * step
         guard entry >= e.musicStart - 0.05 else { return nil }
-        var swap = Double(lead) / Double(beats)
+        // The drop after the overlap: the basses swap halfway. Within it:
+        // on the drop.
+        var dropAfter = lead >= beats
+        var swap = dropAfter ? 0.5 : Double(lead) / Double(beats)
         if beatmatched {
             // On the incoming track's nearest beat (its grid and the outgoing one's agree).
             let entryTime = entry
             entry = inc.beats.min { abs($0 - entryTime) < abs($1 - entryTime) } ?? entryTime
             guard abs(entry - entryTime) < 0.03 else { return nil }
         } else {
-            // Its own bar at or after that time, the swap on its drop.
+            // Its own bar at or before that time; the swap on its drop, or on
+            // its bar nearest the middle when the drop comes after the overlap.
             guard let bar = stride(from: drop, through: firstBeat, by: -4).first(where: { inc.beats[$0] <= entry + 0.03 })
             else { return nil }
             entry = inc.beats[bar]
-            swap = (dropTime - entry) / (Double(beats) * period)
-            guard swap > 0.05, swap < 0.95 else { return nil }
-            lead = Int((swap * Double(beats) / 4).rounded()) * 4
+            let dropAt = (dropTime - entry) / (Double(beats) * period)
+            dropAfter = dropAt >= 0.95
+            if dropAfter {
+                swap = swapPoint(inc, entry: entry, span: Double(beats) * period)
+            } else {
+                swap = dropAt
+                guard swap > 0.05 else { return nil }
+                lead = Int((swap * Double(beats) / 4).rounded()) * 4
+            }
         }
         // A sung intro over its bassline is the song's, not to be skipped.
         if entry - e.musicStart > 4 * period, inc.mean(inc.voice, from: e.musicStart, to: entry) > skippableVoice,
@@ -531,10 +544,16 @@ public enum AutoMixPlanner {
                 && out.beats[j] >= e.earliestExit && out.beats[j] + span <= e.musicEnd + period / 2
         }
         let lastBeat = out.beats.lastIndex { $0 < e.musicEnd }.map { $0 + 1 } ?? 0
-        // The peak end on the swap; with a short outro, whole bars later in the overlap.
+        // The drop after the overlap: the overlap starts at the peak end (the
+        // outro under the build-up), up to half of it before with a short
+        // outro. The drop within it: the peak end on the swap, with a short
+        // outro whole bars later in the overlap.
         let anchoredExit = fullBeats(out, middle: e.outMiddle).flatMap { lastPeakEnd($0, before: lastBeat) }
             .flatMap { onBar($0, phase: out.downbeatPhase, count: out.beats.count, later: false) }
-            .flatMap { end in stride(from: end - lead, through: end - beats, by: -4).first(where: fits) }
+            .flatMap { end in
+                (dropAfter ? stride(from: end, through: end - beats / 2, by: -4)
+                           : stride(from: end - lead, through: end - beats, by: -4)).first(where: fits)
+            }
             .map { out.beats[$0] }
         guard let exit = anchoredExit ?? bestExit(out, span: span, musicEnd: e.musicEnd, earliestExit: e.earliestExit)
         else { return nil }

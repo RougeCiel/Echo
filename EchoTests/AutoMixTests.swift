@@ -194,20 +194,30 @@ final class AutoMixTests: XCTestCase {
         XCTAssertNil(AutoMixPlanner.lastPeakEnd(Array(repeating: true, count: 100), before: 100))
     }
 
-    /// The user's case: a kick-less intro after an outro. The incoming
-    /// track's drop and the outgoing one's last peak end land on the swap.
-    func testTheDropAndThePeakEndLandOnTheSwap() {
+    /// The user's case: a kick-less intro after an outro. The overlap runs
+    /// from the outgoing track's last peak end to the incoming one's drop:
+    /// its build-up over the outro, the drop once the outgoing track is gone.
+    func testTheOverlapRunsFromThePeakEndToTheDrop() {
         let inc = envelope(bpm: 160, [(64, -18, -32, 0), (96, -8, -10, 0)])
         let out = envelope(bpm: 165, start: 180, [(250, -8, -10, 0), (64, -16, -14, 0), (16, -120, -120, 0)])
         let plan = AutoMixPlanner.plan(outgoing: out, outgoingDuration: 180 + 330 * 60 / 165.0, incoming: inc)
         XCTAssertEqual(plan.style, .beatmatched(beats: 32))
         XCTAssertEqual(plan.rate, 165 / 160.0, accuracy: 1e-3)
         XCTAssertEqual(plan.bassSwap, 0.5)
-        XCTAssertEqual(plan.entry, inc.beats[48], accuracy: 1e-6, "the intro's last 4 bars, not its start")
-        XCTAssertEqual(plan.entry + plan.bassSwap * plan.length * plan.rate, inc.beats[64], accuracy: 0.01, "the drop on the swap")
-        // The peak ends on beat 250, half a bar: its bar line (248) on the swap.
-        XCTAssertEqual(plan.exit, out.beats[232], accuracy: 1e-6)
-        XCTAssertEqual(plan.exit + plan.bassSwap * plan.length, out.beats[248], accuracy: 0.01, "the peak end on the swap")
+        XCTAssertEqual(plan.entry, inc.beats[32], accuracy: 1e-6, "the intro's last 8 bars, not its start")
+        XCTAssertEqual(plan.entry + plan.length * plan.rate, inc.beats[64], accuracy: 0.01, "the drop as the overlap ends")
+        // The peak ends on beat 250, half a bar: its bar line (248) starts the overlap.
+        XCTAssertEqual(plan.exit, out.beats[248], accuracy: 1e-6, "the overlap from the peak end")
+    }
+
+    /// An outro shorter than the overlap: it starts up to half of it before the peak end.
+    func testAShortOutroStartsTheOverlapBeforeThePeakEnd() {
+        let inc = envelope(bpm: 160, [(64, -18, -32, 0), (96, -8, -10, 0)])
+        let out = envelope(bpm: 160, start: 180, [(248, -8, -10, 0), (20, -16, -14, 0), (16, -120, -120, 0)])
+        let plan = AutoMixPlanner.plan(outgoing: out, outgoingDuration: 180 + 284 * 0.375, incoming: inc)
+        XCTAssertEqual(plan.style, .beatmatched(beats: 32))
+        XCTAssertEqual(plan.entry + plan.length * plan.rate, inc.beats[64], accuracy: 0.01, "the drop as the overlap ends")
+        XCTAssertEqual(plan.exit, out.beats[236], accuracy: 1e-6, "the latest bar whose overlap fits in the music")
     }
 
     /// A crash on the beat before the drop: the drop stays on its bar.
@@ -215,7 +225,7 @@ final class AutoMixTests: XCTestCase {
         let inc = envelope(bpm: 160, [(63, -18, -32, 0), (97, -8, -10, 0)])
         let out = envelope(bpm: 160, start: 180, [(249, -8, -10, 0), (65, -16, -14, 0)])
         let plan = AutoMixPlanner.plan(outgoing: out, outgoingDuration: 180 + 314 * 0.375, incoming: inc)
-        XCTAssertEqual(plan.entry + plan.bassSwap * plan.length * plan.rate, inc.beats[64], accuracy: 0.01)
+        XCTAssertEqual(plan.entry + plan.length * plan.rate, inc.beats[64], accuracy: 0.01)
         let exitBeat = out.beats.firstIndex { abs($0 - plan.exit) < 1e-6 } ?? -1
         XCTAssertEqual(exitBeat % 4, 0, "the exit on a bar")
         XCTAssertEqual(AutoMixPlanner.onBar(5, phase: 1, count: 100, later: true), 5)
@@ -256,7 +266,7 @@ final class AutoMixTests: XCTestCase {
         XCTAssertEqual(AutoMixPlanner.plan(outgoing: out, outgoingDuration: 180 + 314 * 0.375, incoming: verse).entry, 0, accuracy: 0.05)
         let synth = envelope(bpm: 160, [(64, -13, -30, 0.5), (96, -8, -10, 0.2)])
         let plan = AutoMixPlanner.plan(outgoing: out, outgoingDuration: 180 + 314 * 0.375, incoming: synth)
-        XCTAssertEqual(plan.entry + plan.bassSwap * plan.length * plan.rate, synth.beats[64], accuracy: 0.01)
+        XCTAssertEqual(plan.entry + plan.length * plan.rate, synth.beats[64], accuracy: 0.01)
     }
 
     func testTheExitIsNeverBeforeTheEarliest() {

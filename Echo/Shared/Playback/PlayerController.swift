@@ -602,6 +602,7 @@ final class PlayerController {
     func playNext(_ tracks: [Track]) {
         guard !tracks.isEmpty else { return }
         guard current != nil else { play(tracks); return }
+        log.info("Play next: \(tracks.map(\.title).joined(separator: ", "), privacy: .public)")
         insert(tracks, at: QueueEdit.nextSlot(current: index))
     }
 
@@ -610,6 +611,7 @@ final class PlayerController {
     func addToQueue(_ tracks: [Track]) {
         guard !tracks.isEmpty else { return }
         guard current != nil else { play(tracks); return }
+        log.info("Add to queue: \(tracks.map(\.title).joined(separator: ", "), privacy: .public)")
         insert(tracks, at: QueueEdit.laterSlot(in: queue, current: index) { autoplayIds.contains($0.id) })
     }
 
@@ -655,7 +657,11 @@ final class PlayerController {
     private func editQueue(_ change: () -> Void) {
         let next = nextTrackId
         change()
-        if nextTrackId != next { refreshUpcoming() }
+        if nextTrackId != next {
+            let title = index.flatMap { QueueOrder.next(after: $0, count: queue.count, repeat: repeatMode) }.map { queue[$0].title }
+            log.info("Queue edited: next is now \(title ?? "nothing", privacy: .public)")
+            refreshUpcoming()
+        }
         extendIfNeeded()
     }
 
@@ -2185,6 +2191,12 @@ final class PlayerController {
     private func startAutoMix(_ plan: AutoMixPlan, curve: TempoCurve, incoming: AVQueuePlayer, item: AVPlayerItem, url: URL,
                               bass incomingBass: BassControl, upcoming: Upcoming) {
         guard pendingMix?.player === incoming else { return }
+        // The queue moved under it: not the track at its index any more.
+        guard queue.indices.contains(upcoming.index), queue[upcoming.index].id == upcoming.track.id else {
+            log.error("AutoMix to \(upcoming.track.title, privacy: .public) dropped: the queue changed")
+            finishFade()
+            return
+        }
         pendingMix = nil
         let outgoing = player
         if let endObserver { NotificationCenter.default.removeObserver(endObserver) }
@@ -2527,6 +2539,16 @@ final class PlayerController {
     private func refreshUpcoming() {
         prepareTask?.cancel()
         lookaheadTask?.cancel()
+        // An AutoMix planned or about to start for the track that no longer
+        // comes next: dropped (it would start that one, at an index that has
+        // moved). One under way (`fadeTimer`) or a source switch goes on.
+        if pendingMix != nil, fadeTimer == nil, !switchingSource {
+            log.info("AutoMix to \(self.upcoming?.track.title ?? "?", privacy: .public) dropped: the next track changed")
+            finishFade()
+        }
+        autoMixTask?.cancel()
+        autoMixTask = nil
+        autoMix = nil
         if let queuedItem {
             log.info("Queued \(self.upcoming?.track.title ?? "?", privacy: .public) dropped: the next track is prepared again")
             player.remove(queuedItem)
