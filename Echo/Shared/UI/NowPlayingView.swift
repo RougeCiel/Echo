@@ -257,6 +257,20 @@ private extension View {
     }
 }
 
+private extension View {
+    /// Disabled, except on tvOS: there a focused button that turns disabled
+    /// throws the focus elsewhere (play during each load), so it stays
+    /// focusable, dimmed, and its action checks for itself.
+    @ViewBuilder
+    func playerDisabled(_ disabled: Bool, dimmed opacity: Double) -> some View {
+        #if os(tvOS)
+        self.opacity(disabled ? opacity : 1)
+        #else
+        self.disabled(disabled)
+        #endif
+    }
+}
+
 /// A cover's shadow in the player. Named, so that the flying cover (iOS)
 /// lands with the very one drawn under the cover it stands in for.
 struct ArtworkShadow: Equatable {
@@ -311,6 +325,13 @@ struct NowPlayingView: View {
     /// Compact on an iPhone on its side.
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     #endif
+    #if os(tvOS)
+    /// Where the focus lands when it comes down from the tab bar.
+    @FocusState private var playFocused: Bool
+    /// The progress bar has the focus: left / right seek, so the panel
+    /// beside it is kept out of the focus's reach meanwhile.
+    @State private var scrubFocused = false
+    #endif
 
     /// An iPhone on its side: too short for the column, wide enough for two.
     private var isLandscapePhone: Bool {
@@ -339,7 +360,7 @@ struct NowPlayingView: View {
                 }
             } else {
                 MonoMessage(symbol: "music.note", title: "Rien en lecture",
-                            message: "Lance un album depuis la recherche.")
+                            message: "Lancez un album depuis la recherche.")
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -466,12 +487,27 @@ struct NowPlayingView: View {
     /// iPad, Mac, Apple TV: the cover and its controls, the lyrics or the
     /// queue beside.
     private func wide(_ track: Track, size: CGSize) -> some View {
+        #if os(tvOS)
+        // A TV: a column wide enough for the transport row (about 630 pt)
+        // and a title on two lines; the cover takes the height the rest
+        // leaves, centred.
+        let column: CGFloat = 640
+        let spacing: CGFloat = 24
+        #else
         let column = min(size.height * 0.5, 440 * Metrics.scale)
+        let spacing = 18 * Metrics.scale
+        #endif
         return HStack(alignment: .center, spacing: 64 * Metrics.scale) {
-            VStack(alignment: .leading, spacing: 18 * Metrics.scale) {
+            VStack(alignment: .leading, spacing: spacing) {
+                #if os(tvOS)
+                cover(track)
+                    .frame(maxWidth: column * Self.wideCoverScale)
+                    .frame(maxWidth: .infinity)
+                #else
                 cover(track)
                     .frame(width: column * Self.wideCoverScale, height: column * Self.wideCoverScale)
                     .expansionDismissDrag()
+                #endif
                 titleRow(track)
                 progress
                 transport
@@ -493,16 +529,24 @@ struct NowPlayingView: View {
                 }
             }
             .frame(maxWidth: 620 * Metrics.scale, maxHeight: size.height * 0.8)
+            #if os(tvOS)
+            // Else right from the progress bar would seek and leave for the panel.
+            .disabled(scrubFocused)
+            #endif
         }
         .padding(.horizontal, 56 * Metrics.scale)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .overlay(alignment: .top) { topBar.padding(.horizontal, 16) }
+        #if os(tvOS)
+        .defaultFocus($playFocused, true, priority: .userInitiated)
+        #endif
     }
 
     /// The cover's share of the column width beside the queue. Smaller on
-    /// tvOS, so the controls fit under it on a TV.
+    /// tvOS, so the controls fit under it on a TV (at most: it also shrinks
+    /// to the height left).
     #if os(tvOS)
-    private static let wideCoverScale: CGFloat = 0.5
+    private static let wideCoverScale: CGFloat = 0.6
     #else
     private static let wideCoverScale: CGFloat = 1
     #endif
@@ -537,17 +581,24 @@ struct NowPlayingView: View {
                         } icon: { Image(systemName: "moon.fill") }
                         .font(MonoFont.caption)
                         .monospacedDigit()
+                        #if !os(tvOS)
                         .foregroundStyle(Mono.foreground)
                         .padding(.horizontal, 14)
                         .frame(height: 36)
                         .glassSurface(Capsule())
+                        #endif
                     }
                     .menuStyle(.button)
+                    #if os(tvOS)
+                    // A glass pill that turns white when focused (`.plain` barely shows it).
+                    .buttonStyle(MonoPillButtonStyle(selected: false))
+                    #else
                     .buttonStyle(.plain)
+                    #endif
                     .accessibilityLabel("Minuteur de sommeil")
                 }
             }
-            .frame(height: 48)
+            .frame(height: 48 * Metrics.scale)
             .expansionDismissDrag()
         }
     }
@@ -599,12 +650,20 @@ struct NowPlayingView: View {
                     .font(compact ? MonoFont.body.weight(.semibold) : MonoFont.sectionTitle)
                     .tracking(compact ? 0 : -0.4)
                     .foregroundStyle(Mono.foreground)
-                    .lineLimit(1)
+                    .lineLimit(compact ? 1 : Self.titleLines)
                 if track.explicit { ExplicitBadge() }
             }
             artistLink(track, compact: compact)
         }
     }
+
+    /// The title's lines beside like and "…". Two on a TV, where one cut
+    /// most titles after a few words.
+    #if os(tvOS)
+    private static let titleLines = 2
+    #else
+    private static let titleLines = 1
+    #endif
 
     /// Catalog ids only: direct sources (Bandcamp, Audiomack, SoundCloud, hearthis) have
     /// no artist or album page.
@@ -648,13 +707,22 @@ struct NowPlayingView: View {
         } label: {
             Image(systemName: liked ? "heart.fill" : "heart")
                 .font(.system(size: 17 * Metrics.scale, weight: .semibold))
+                #if !os(tvOS)
                 .foregroundStyle(liked ? Mono.foreground : Color.white.opacity(0.75))
+                #endif
                 .contentTransition(.symbolEffect(.replace))
+                #if !os(tvOS)
                 .frame(width: 36 * Metrics.scale, height: 36 * Metrics.scale)
                 .glassSurface(Circle())
                 .contentShape(Circle())
+                #endif
         }
+        #if os(tvOS)
+        // A white disc when focused, like the transport (`.plain` barely shows it).
+        .buttonStyle(MonoIconButtonStyle(diameter: 36 * Metrics.scale))
+        #else
         .buttonStyle(.plain)
+        #endif
         #if os(iOS)
         .sensoryFeedback(.impact(weight: .light), trigger: liked)
         #endif
@@ -703,13 +771,19 @@ struct NowPlayingView: View {
         } label: {
             Image(systemName: "ellipsis")
                 .font(.system(size: 17 * Metrics.scale, weight: .semibold))
+                #if !os(tvOS)
                 .foregroundStyle(Color.white.opacity(0.75))
                 .frame(width: 36 * Metrics.scale, height: 36 * Metrics.scale)
                 .glassSurface(Circle())
                 .contentShape(Circle())
+                #endif
         }
         .menuStyle(.button)
+        #if os(tvOS)
+        .buttonStyle(MonoIconButtonStyle(diameter: 36 * Metrics.scale))
+        #else
         .buttonStyle(.plain)
+        #endif
         .accessibilityLabel("Plus")
     }
 
@@ -729,8 +803,15 @@ struct NowPlayingView: View {
 
     private var progress: some View {
         VStack(spacing: 6) {
+            #if os(tvOS)
+            // Across the column, alone in its section: left / right seek.
+            ScrubBar(elapsed: player.elapsed, duration: player.duration, enabled: player.canSeek,
+                     scrubbing: $scrubbing, onFocusChange: { scrubFocused = $0 }) { player.seek(to: $0) }
+                .focusSection()
+            #else
             ScrubBar(elapsed: player.elapsed, duration: player.duration, enabled: player.canSeek,
                      scrubbing: $scrubbing) { player.seek(to: $0) }
+            #endif
             ZStack {
                 HStack {
                     Text(Format.position(scrubbing ?? player.elapsed))
@@ -831,7 +912,10 @@ struct NowPlayingView: View {
             Button { player.previous() } label: { Image(systemName: "backward.fill").font(.system(size: 22 * Metrics.scale)) }
                 .buttonStyle(MonoIconButtonStyle(diameter: 52 * Metrics.scale))
                 .accessibilityLabel("Titre précédent")
-            Button { player.togglePlayPause() } label: {
+            Button {
+                guard player.canSeek else { return }
+                player.togglePlayPause()
+            } label: {
                 ZStack {
                     if player.phase.isLoading {
                         ProgressView().tint(Mono.primaryForeground)
@@ -843,11 +927,17 @@ struct NowPlayingView: View {
                 }
             }
             .buttonStyle(MonoPlayDiscButtonStyle(diameter: 66 * Metrics.scale))
-            .disabled(!player.canSeek)
+            .playerDisabled(!player.canSeek, dimmed: 0.6)
+            #if os(tvOS)
+            .focused($playFocused)
+            #endif
             .accessibilityLabel(player.isPlaying ? "Pause" : "Lecture")
-            Button { player.next() } label: { Image(systemName: "forward.fill").font(.system(size: 22 * Metrics.scale)) }
+            Button {
+                guard player.hasNext else { return }
+                player.next()
+            } label: { Image(systemName: "forward.fill").font(.system(size: 22 * Metrics.scale)) }
                 .buttonStyle(MonoIconButtonStyle(diameter: 52 * Metrics.scale))
-                .disabled(!player.hasNext)
+                .playerDisabled(!player.hasNext, dimmed: 0.35)
                 .accessibilityLabel("Titre suivant")
         }
     }
