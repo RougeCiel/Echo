@@ -9,7 +9,13 @@ import Foundation
 /// downbeats, the incoming track entering on its own first downbeat at its
 /// own tempo, bass held back then swapped on one of its bars, while the
 /// outgoing one is filtered out. Tracks without a beat get the same handover
-/// over a fixed time. All skip silent ends. Pure logic.
+/// over a fixed time. All skip silent ends.
+///
+/// Electronic music is mixed on its energy, as a DJ does: the incoming
+/// track's first drop (where its kick and bass come in in full) and the
+/// outgoing track's last peak (before its outro or breakdown) both land on
+/// the bass swap, so the mix never sags between two quiet parts; a long
+/// intro is skipped, a long outro left out. Pure logic.
 public struct AutoMixPlan: Equatable, Sendable {
     public enum Style: Equatable, Sendable {
         /// Beats lined up, bass swapped.
@@ -108,6 +114,9 @@ public enum AutoMixPlanner {
     static let silenceDB: Float = 40
     /// How clearly a pulse must stand out to be beatmatched on.
     static let minConfidence = 0.3
+    /// A pulse clear enough to stand without the track's middle, or to plan
+    /// on its energy (skip an intro, leave an outro out).
+    static let clearConfidence = 0.4
     /// How far a track's two ends may differ in tempo and still count as one:
     /// a live band drifts by a few percent, a misread meter is 25 % off or more.
     static let steadyTolerance = 0.04
@@ -116,18 +125,63 @@ public enum AutoMixPlanner {
     /// `incoming`: the start of the next one. `outgoingMiddle` and
     /// `incomingMiddle`, some of each track's middle, check that its tempo
     /// holds (an outro or an intro may have none).
+    /// `earliestExit`: no exit before this outgoing time (the plan must be
+    /// ready before its exit comes).
     public static func plan(outgoing: AudioAnalysis, outgoingDuration: Double, incoming: AudioAnalysis,
-                            outgoingMiddle: AudioAnalysis? = nil, incomingMiddle: AudioAnalysis? = nil) -> AutoMixPlan {
-        let musicEnd = min(outgoingDuration, lastSound(outgoing) ?? outgoingDuration)
-        let musicStart = firstSound(incoming) ?? incoming.start
-        let steady = (outgoingMiddle.map { steadyTempo(outgoing, $0) } ?? true)
-            && (incomingMiddle.map { steadyTempo(incoming, $0) } ?? true)
-        if steady, let matched = beatmatched(outgoing, musicEnd: musicEnd, incoming, musicStart: musicStart) { return matched }
-        if let blend = blend(outgoing, musicEnd: musicEnd, incoming, musicStart: musicStart) { return blend }
-        let entry = firstDownbeat(incoming, musicStart: musicStart) ?? musicStart
-        let length = min(fadeLength, max(1, (musicEnd - outgoing.start) / 2))
-        return AutoMixPlan(style: .fade, exit: max(outgoing.start, musicEnd - length), entry: entry,
-                           length: length, rate: 1, recovery: 0, bassSwap: 0.5)
+                            outgoingMiddle: AudioAnalysis? = nil, incomingMiddle: AudioAnalysis? = nil,
+                            earliestExit: Double = 0) -> AutoMixPlan {
+        let (outgoing, outSteady) = resolved(outgoing, middle: outgoingMiddle)
+        let (incoming, incSteady) = resolved(incoming, middle: incomingMiddle)
+        let ends = Ends(out: outgoing, outMiddle: outgoingMiddle,
+                        musicEnd: min(outgoingDuration, lastSound(outgoing) ?? outgoingDuration),
+                        inc: incoming, incMiddle: incomingMiddle,
+                        musicStart: firstSound(incoming) ?? incoming.start, earliestExit: earliestExit)
+        if outSteady, incSteady, let matched = beatmatched(ends) { return matched }
+        if let blend = blend(ends) { return blend }
+        let entry = firstDownbeat(incoming, musicStart: ends.musicStart) ?? ends.musicStart
+        let length = min(fadeLength, max(1, (ends.musicEnd - outgoing.start) / 2))
+        var exit = max(outgoing.start, ends.musicEnd - length)
+        if earliestExit > exit, earliestExit < ends.musicEnd - 1 {
+            exit = earliestExit
+        }
+        return AutoMixPlan(style: .fade, exit: exit, entry: entry,
+                           length: min(length, max(1, ends.musicEnd - exit)), rate: 1, recovery: 0, bassSwap: 0.5)
+    }
+
+    /// Both ends of a transition.
+    struct Ends {
+        var out: AudioAnalysis
+        var outMiddle: AudioAnalysis?
+        /// Where the outgoing track's music ends (its silence left out).
+        var musicEnd: Double
+        var inc: AudioAnalysis
+        var incMiddle: AudioAnalysis?
+        /// Where the incoming track's music starts.
+        var musicStart: Double
+        var earliestExit: Double
+    }
+
+    /// The end to plan on, and whether its tempo holds through the track.
+    /// When the two disagree, the clearer pulse is the authority: an end
+    /// read at another tempo than a clearer middle (a kick-less intro at
+    /// 2/3, a breakdown at 3/4) is laid on a grid near the middle's tempo;
+    /// a middle read at another tempo than a clearer end is checked again
+    /// near the end's. A middle without a pulse (a breakdown) does not hold
+    /// back an end that has a clear one.
+    static func resolved(_ end: AudioAnalysis, middle: AudioAnalysis?) -> (analysis: AudioAnalysis, steady: Bool) {
+        guard let middle else { return (end, true) }
+        if steadyTempo(end, middle) { return (end, true) }
+        guard let m = middle.bpm, middle.confidence >= minConfidence else {
+            return (end, end.confidence >= clearConfidence)
+        }
+        if middle.confidence > end.confidence {
+            let again = AudioAnalyzer.regrid(end, near: m)
+            if again.confidence >= minConfidence, steadyTempo(again, middle) { return (again, true) }
+        } else if let e = end.bpm {
+            let again = AudioAnalyzer.regrid(middle, near: e)
+            if again.confidence >= minConfidence, steadyTempo(end, again) { return (end, true) }
+        }
+        return (end, false)
     }
 
     /// The rate that brings `incoming` to `outgoing`'s tempo, folding
@@ -153,22 +207,38 @@ public enum AutoMixPlanner {
                                outgoingMiddle: AudioAnalysis? = nil, incomingMiddle: AudioAnalysis? = nil) -> String {
         func side(_ a: AudioAnalysis, _ middle: AudioAnalysis?) -> String {
             let bpm = a.bpm.map { String(format: "%.1f", $0) } ?? "none"
-            let mid = middle.map { m in (m.bpm.map { String(format: "%.1f", $0) } ?? "none") + (steadyTempo(a, m) ? " steady" : " UNSTEADY") } ?? "-"
-            return "\(bpm) bpm conf \(String(format: "%.2f", a.confidence)) (middle \(mid))"
+            let mid = middle.map { m in
+                (m.bpm.map { String(format: "%.1f", $0) } ?? "none") + " conf \(String(format: "%.2f", m.confidence))"
+                    + (steadyTempo(a, m) ? " steady" : " UNSTEADY")
+            } ?? "-"
+            var line = "\(bpm) bpm conf \(String(format: "%.2f", a.confidence)) (middle \(mid))"
+            let (r, steady) = resolved(a, middle: middle)
+            if r.bpm != a.bpm {
+                line += " regridded \(r.bpm.map { String(format: "%.1f", $0) } ?? "none") conf \(String(format: "%.2f", r.confidence))"
+                    + (steady ? "" : " (kept apart)")
+            }
+            return line
         }
         let stretch = outgoing.bpm.flatMap { o in incoming.bpm.flatMap { stretch(from: $0, to: o, within: 1) } }
         return "out \(side(outgoing, outgoingMiddle)), in \(side(incoming, incomingMiddle)), stretch "
             + (stretch.map { String(format: "%+.1f %%", ($0 - 1) * 100) } ?? "-")
     }
 
-    static func beatmatched(_ out: AudioAnalysis, musicEnd: Double, _ inc: AudioAnalysis, musicStart: Double) -> AutoMixPlan? {
+    static func beatmatched(_ e: Ends) -> AutoMixPlan? {
+        let out = e.out, inc = e.inc
         guard let outPeriod = out.beatPeriod, let inBPM = inc.bpm, let outBPM = out.bpm,
               out.confidence >= minConfidence, inc.confidence >= minConfidence,
               let rate = stretch(from: inBPM, to: outBPM) else { return nil }
-        guard let entry = firstDownbeat(inc, musicStart: musicStart) else { return nil }
-        for beats in [32, 16, 8] {
+        // On the energy: the incoming advances `outPeriod × rate` per outgoing beat.
+        let longest = 32 * outPeriod <= matchedLongest ? 32 : 16
+        if let a = anchored(e, beats: longest, incomingSecondsPerBeat: outPeriod * rate, beatmatched: true) {
+            return AutoMixPlan(style: .beatmatched(beats: longest), exit: a.exit, entry: a.entry, length: Double(longest) * outPeriod,
+                               rate: rate, recovery: recovery, bassSwap: a.swap)
+        }
+        guard let entry = firstDownbeat(inc, musicStart: e.musicStart) else { return nil }
+        for beats in [32, 16, 8] where beats <= longest {
             let span = Double(beats) * outPeriod
-            guard let exit = bestExit(out, span: span, musicEnd: musicEnd) else { continue }
+            guard let exit = bestExit(out, span: span, musicEnd: e.musicEnd, earliestExit: e.earliestExit) else { continue }
             return AutoMixPlan(style: .beatmatched(beats: beats), exit: exit, entry: entry, length: span,
                                rate: rate, recovery: recovery, bassSwap: 0.5)
         }
@@ -180,16 +250,195 @@ public enum AutoMixPlanner {
     /// downbeats, so it ends on a bar line; the incoming track enters on its
     /// own first downbeat, and its bass comes in on one of its own bars near
     /// the middle. Nil when the outgoing track has no beat to go by.
-    static func blend(_ out: AudioAnalysis, musicEnd: Double, _ inc: AudioAnalysis, musicStart: Double) -> AutoMixPlan? {
+    static func blend(_ e: Ends) -> AutoMixPlan? {
+        let out = e.out, inc = e.inc
         guard let period = out.beatPeriod, out.confidence >= minConfidence else { return nil }
-        let entry = firstDownbeat(inc, musicStart: musicStart) ?? musicStart
+        let entry = firstDownbeat(inc, musicStart: e.musicStart) ?? e.musicStart
         for bars in [8, 4] {
             let span = Double(bars * 4) * period
-            guard span <= blendLongest, let exit = bestExit(out, span: span, musicEnd: musicEnd) else { continue }
+            guard span <= blendLongest else { continue }
+            // On the energy: at rate 1, the incoming advances in its own time.
+            if let a = anchored(e, beats: bars * 4, incomingSecondsPerBeat: period, beatmatched: false) {
+                return AutoMixPlan(style: .blend(beats: bars * 4), exit: a.exit, entry: a.entry, length: span,
+                                   rate: 1, recovery: 0, bassSwap: a.swap)
+            }
+            guard let exit = bestExit(out, span: span, musicEnd: e.musicEnd, earliestExit: e.earliestExit) else { continue }
             return AutoMixPlan(style: .blend(beats: bars * 4), exit: exit, entry: entry, length: span,
                                rate: 1, recovery: 0, bassSwap: swapPoint(inc, entry: entry, span: span))
         }
         return nil
+    }
+
+    // MARK: Energy
+
+    /// A beat at full energy: loudness within this of the track's full level…
+    static let fullLoudnessDB: Float = 3
+    /// …and bass within this.
+    static let fullBassDB: Float = 6
+    /// A section: 4 bars…
+    static let sectionBeats = 16
+    /// …of which at most this many beats dip (a fill).
+    static let sectionDips = 2
+    /// The longest intro skipped, in incoming beats (64 bars).
+    static let longestSkip = 256
+    /// An intro worth skipping is this much below full, in loudness or in
+    /// bass: one nearly as loud as the drop plays as it is.
+    static let weakIntroDB: Float = 4
+    static let weakIntroBassDB: Float = 10
+    /// A skipped intro holds no more voice-band tone than this, or is quiet
+    /// or bass-less by this much (a DJ intro): a song's verse, sung over its
+    /// bassline, is never skipped.
+    static let skippableVoice: Float = 0.25
+    static let skippableDB: Float = 6
+    static let skippableBassDB: Float = 10
+    /// The longest beatmatched overlap (32 beats of a tempo read at half
+    /// time would last 25 s).
+    static let matchedLongest: Double = 16.5
+
+    struct Level: Equatable {
+        var loud: Float
+        var bass: Float
+    }
+
+    /// Per beat (to the next): power-mean loudness and bass, dB. A beat cut
+    /// by the window's end is left out.
+    static func beatLevels(_ a: AudioAnalysis) -> [Level] {
+        guard let period = a.beatPeriod else { return [] }
+        var levels: [Level] = []
+        for i in a.beats.indices {
+            let from = a.beats[i], to = i + 1 < a.beats.count ? a.beats[i + 1] : from + period
+            guard to <= a.end else { break }
+            levels.append(Level(loud: a.powerMean(a.loudness, from: from, to: to),
+                                bass: a.bass.isEmpty ? 0 : a.powerMean(a.bass, from: from, to: to)))
+        }
+        return levels
+    }
+
+    /// The track's full level: the 90th percentile of its beats' (this end
+    /// and its middle: an intro alone never reaches it).
+    static func fullLevel(_ levels: [Level]) -> Level? {
+        guard levels.count >= sectionBeats else { return nil }
+        func p90(_ v: [Float]) -> Float {
+            let s = v.sorted()
+            return s[(s.count - 1) * 9 / 10]
+        }
+        return Level(loud: p90(levels.map(\.loud)), bass: p90(levels.map(\.bass)))
+    }
+
+    /// Which of `a`'s beats are at full energy, nil when it is too short to say.
+    static func fullBeats(_ a: AudioAnalysis, middle: AudioAnalysis?) -> [Bool]? {
+        let levels = beatLevels(a)
+        guard let full = fullLevel(levels + (middle.map(beatLevels) ?? [])) else { return nil }
+        return fullBeats(levels, full: full)
+    }
+
+    static func fullBeats(_ levels: [Level], full: Level) -> [Bool] {
+        levels.map { $0.loud >= full.loud - fullLoudnessDB && $0.bass >= full.bass - fullBassDB }
+    }
+
+    static func isSection(_ full: [Bool], _ r: Range<Int>) -> Bool {
+        r.lowerBound >= 0 && r.upperBound <= full.count && full[r].filter { !$0 }.count <= sectionDips
+    }
+
+    /// The incoming track's first drop: the first beat from `first` that
+    /// starts a full section after quieter ones.
+    static func firstDrop(_ full: [Bool], from first: Int) -> Int? {
+        guard first >= 0, full.count - sectionBeats >= first else { return nil }
+        return (first...(full.count - sectionBeats)).first { i in
+            full[i] && (i == first || !full[i - 1]) && isSection(full, i..<(i + sectionBeats))
+        }
+    }
+
+    /// The outgoing track's last peak end: the beat after its last full
+    /// section where its outro or a breakdown starts (half of the next 8
+    /// beats or more below full). Nil when it stays full to `last`.
+    static func lastPeakEnd(_ full: [Bool], before last: Int) -> Int? {
+        let end = min(last, full.count)
+        guard end > sectionBeats else { return nil }
+        return stride(from: end - 1, through: sectionBeats, by: -1).first { i in
+            let next = full[i..<min(end, i + 8)]
+            return !full[i] && full[i - 1] && isSection(full, (i - sectionBeats)..<i)
+                && next.filter { !$0 }.count * 2 >= next.count
+        }
+    }
+
+    /// Exit, entry and swap for an overlap of `beats` outgoing beats that
+    /// lands the incoming track's first drop, and the outgoing one's last
+    /// peak end, on the bass swap (after whole bars). The incoming track
+    /// advances `incomingSecondsPerBeat` per outgoing beat; not `beatmatched`
+    /// (a blend), it enters on one of its own bars and the swap follows its
+    /// drop. Nil for music without a clear pulse, an intro with a voice, or a
+    /// track at full energy from its first bar (today's plan then).
+    /// The bar line nearest beat `i` (a beat `phase` apart from one by
+    /// whole bars); a tie goes `later` or earlier. Within `0..<count`.
+    static func onBar(_ i: Int, phase: Int, count: Int, later: Bool) -> Int? {
+        let offset = ((i - phase) % 4 + 4) % 4
+        let down = i - offset, up = down + 4
+        let pick = offset < 2 || (offset == 2 && !later) ? down : up
+        for j in [pick, pick == down ? up : down] where j >= 0 && j < count { return j }
+        return nil
+    }
+
+    static func anchored(_ e: Ends, beats: Int, incomingSecondsPerBeat step: Double,
+                         beatmatched: Bool) -> (exit: Double, entry: Double, swap: Double)? {
+        let out = e.out, inc = e.inc
+        let incLevels = beatLevels(inc)
+        guard let period = out.beatPeriod, out.confidence >= clearConfidence, inc.confidence >= clearConfidence,
+              let incFullLevel = fullLevel(incLevels + (e.incMiddle.map(beatLevels) ?? [])) else { return nil }
+        let incFull = fullBeats(incLevels, full: incFullLevel)
+        let firstBeat = inc.beats.firstIndex { $0 >= e.musicStart - 0.05 } ?? 0
+        // On its bar: a crash or a pickup just before the drop counts as full.
+        guard let found = firstDrop(incFull, from: firstBeat),
+              let drop = onBar(found, phase: inc.downbeatPhase, count: inc.beats.count, later: true),
+              drop - firstBeat >= 4, drop - firstBeat <= longestSkip else { return nil }
+        let dropTime = inc.beats[drop]
+        // Only an intro clearly below the drop is worth landing on it.
+        let before = (from: inc.beats[firstBeat], to: dropTime)
+        guard inc.powerMean(inc.loudness, from: before.from, to: before.to) <= incFullLevel.loud - weakIntroDB
+                || (!inc.bass.isEmpty && inc.powerMean(inc.bass, from: before.from, to: before.to) <= incFullLevel.bass - weakIntroBassDB)
+        else { return nil }
+        // Outgoing beats of the overlap before the swap: half of it, fewer
+        // (whole bars) when the drop comes soon after the music starts.
+        var lead = beats / 2
+        while lead > 4, dropTime - Double(lead) * step < e.musicStart - 0.05 { lead -= 4 }
+        var entry = dropTime - Double(lead) * step
+        guard entry >= e.musicStart - 0.05 else { return nil }
+        var swap = Double(lead) / Double(beats)
+        if beatmatched {
+            // On the incoming track's nearest beat (its grid and the outgoing one's agree).
+            let entryTime = entry
+            entry = inc.beats.min { abs($0 - entryTime) < abs($1 - entryTime) } ?? entryTime
+            guard abs(entry - entryTime) < 0.03 else { return nil }
+        } else {
+            // Its own bar at or after that time, the swap on its drop.
+            guard let bar = stride(from: drop, through: firstBeat, by: -4).first(where: { inc.beats[$0] <= entry + 0.03 })
+            else { return nil }
+            entry = inc.beats[bar]
+            swap = (dropTime - entry) / (Double(beats) * period)
+            guard swap > 0.05, swap < 0.95 else { return nil }
+            lead = Int((swap * Double(beats) / 4).rounded()) * 4
+        }
+        // A sung intro over its bassline is the song's, not to be skipped.
+        if entry - e.musicStart > 4 * period, inc.mean(inc.voice, from: e.musicStart, to: entry) > skippableVoice,
+           inc.powerMean(inc.loudness, from: e.musicStart, to: entry) > incFullLevel.loud - skippableDB,
+           inc.bass.isEmpty || inc.powerMean(inc.bass, from: e.musicStart, to: entry) > incFullLevel.bass - skippableBassDB {
+            return nil
+        }
+        let span = Double(beats) * period
+        let fits: (Int) -> Bool = { j in
+            // On an outgoing bar, as `bestExit`'s, so the bars of both tracks line up.
+            j >= 0 && j < out.beats.count && ((j - out.downbeatPhase) % 4 + 4) % 4 == 0
+                && out.beats[j] >= e.earliestExit && out.beats[j] + span <= e.musicEnd + period / 2
+        }
+        let lastBeat = out.beats.lastIndex { $0 < e.musicEnd }.map { $0 + 1 } ?? 0
+        // The peak end on the swap; with a short outro, whole bars later in the overlap.
+        let anchoredExit = fullBeats(out, middle: e.outMiddle).flatMap { lastPeakEnd($0, before: lastBeat) }
+            .flatMap { onBar($0, phase: out.downbeatPhase, count: out.beats.count, later: false) }
+            .flatMap { end in stride(from: end - lead, through: end - beats, by: -4).first(where: fits) }
+            .map { out.beats[$0] }
+        guard let exit = anchoredExit ?? bestExit(out, span: span, musicEnd: e.musicEnd, earliestExit: e.earliestExit)
+        else { return nil }
+        return (exit, entry, swap)
     }
 
     /// The incoming track's first downbeat once its music starts (a quiet
@@ -209,9 +458,9 @@ public enum AutoMixPlanner {
     /// music ends, unless the voice is still going over the overlap's second
     /// half (its line would be cut): then an earlier bar where it is quieter,
     /// or a structural change.
-    static func bestExit(_ out: AudioAnalysis, span: Double, musicEnd: Double) -> Double? {
+    static func bestExit(_ out: AudioAnalysis, span: Double, musicEnd: Double, earliestExit: Double = 0) -> Double? {
         guard let period = out.beatPeriod else { return nil }
-        let exits = out.downbeats.filter { $0 + span <= musicEnd + period / 2 }
+        let exits = out.downbeats.filter { $0 + span <= musicEnd + period / 2 && $0 >= earliestExit }
         guard let latest = exits.last else { return nil }
         return exits.suffix(12).max { score(out, $0, span: span, latest: latest, period: period)
                                       < score(out, $1, span: span, latest: latest, period: period) }

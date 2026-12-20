@@ -153,6 +153,166 @@ final class AutoMixTests: XCTestCase {
         XCTAssertEqual(unsteady.rate, 1)
     }
 
+    // MARK: Energy (electronic music)
+
+    /// An analysis made of sections, each `beats` long at a level (dB), a
+    /// bass level (dB) and a voice score.
+    private func envelope(bpm: Double, start: Double = 0, _ sections: [(beats: Int, loud: Float, bass: Float, voice: Float)],
+                          confidence: Double = 0.8) -> AudioAnalysis {
+        let hop = Double(AudioAnalyzer.hopSize) / AudioAnalyzer.sampleRate, period = 60 / bpm
+        let total = sections.reduce(0) { $0 + $1.beats }
+        let frames = Int(Double(total) * period / hop)
+        var loud = [Float](repeating: -120, count: frames), bass = loud, voice = [Float](repeating: 0, count: frames)
+        var b = 0
+        for s in sections {
+            for f in Int(Double(b) * period / hop)..<min(frames, Int(Double(b + s.beats) * period / hop)) {
+                loud[f] = s.loud
+                bass[f] = s.bass
+                voice[f] = s.voice
+            }
+            b += s.beats
+        }
+        let zeros = [Float](repeating: 0, count: frames)
+        return AudioAnalysis(hop: hop, start: start, loudness: loud, onset: zeros, lowOnset: zeros, voice: voice, bass: bass,
+                             bpm: bpm, confidence: confidence, beats: (0..<total).map { start + Double($0) * period }, downbeatPhase: 0)
+    }
+
+    func testFirstDropSkipsTheIntroAndAFill() {
+        XCTAssertEqual(AutoMixPlanner.firstDrop(Array(repeating: false, count: 64) + Array(repeating: true, count: 64), from: 0), 64)
+        var fill = Array(repeating: false, count: 32) + Array(repeating: true, count: 64)
+        fill[40] = false
+        XCTAssertEqual(AutoMixPlanner.firstDrop(fill, from: 0), 32)
+        var riser = Array(repeating: false, count: 64)
+        riser[20] = true
+        XCTAssertNil(AutoMixPlanner.firstDrop(riser, from: 0), "one loud hit is no section")
+    }
+
+    func testLastPeakEndFindsTheOutroNotADip() {
+        var full = Array(repeating: true, count: 96) + Array(repeating: false, count: 48)
+        full[50] = false
+        XCTAssertEqual(AutoMixPlanner.lastPeakEnd(full, before: full.count), 96)
+        XCTAssertNil(AutoMixPlanner.lastPeakEnd(Array(repeating: true, count: 100), before: 100))
+    }
+
+    /// The user's case: a kick-less intro after an outro. The incoming
+    /// track's drop and the outgoing one's last peak end land on the swap.
+    func testTheDropAndThePeakEndLandOnTheSwap() {
+        let inc = envelope(bpm: 160, [(64, -18, -32, 0), (96, -8, -10, 0)])
+        let out = envelope(bpm: 165, start: 180, [(250, -8, -10, 0), (64, -16, -14, 0), (16, -120, -120, 0)])
+        let plan = AutoMixPlanner.plan(outgoing: out, outgoingDuration: 180 + 330 * 60 / 165.0, incoming: inc)
+        XCTAssertEqual(plan.style, .beatmatched(beats: 32))
+        XCTAssertEqual(plan.rate, 165 / 160.0, accuracy: 1e-3)
+        XCTAssertEqual(plan.bassSwap, 0.5)
+        XCTAssertEqual(plan.entry, inc.beats[48], accuracy: 1e-6, "the intro's last 4 bars, not its start")
+        XCTAssertEqual(plan.entry + plan.bassSwap * plan.length * plan.rate, inc.beats[64], accuracy: 0.01, "the drop on the swap")
+        // The peak ends on beat 250, half a bar: its bar line (248) on the swap.
+        XCTAssertEqual(plan.exit, out.beats[232], accuracy: 1e-6)
+        XCTAssertEqual(plan.exit + plan.bassSwap * plan.length, out.beats[248], accuracy: 0.01, "the peak end on the swap")
+    }
+
+    /// A crash on the beat before the drop: the drop stays on its bar.
+    func testAnchorsStayOnTheBars() {
+        let inc = envelope(bpm: 160, [(63, -18, -32, 0), (97, -8, -10, 0)])
+        let out = envelope(bpm: 160, start: 180, [(249, -8, -10, 0), (65, -16, -14, 0)])
+        let plan = AutoMixPlanner.plan(outgoing: out, outgoingDuration: 180 + 314 * 0.375, incoming: inc)
+        XCTAssertEqual(plan.entry + plan.bassSwap * plan.length * plan.rate, inc.beats[64], accuracy: 0.01)
+        let exitBeat = out.beats.firstIndex { abs($0 - plan.exit) < 1e-6 } ?? -1
+        XCTAssertEqual(exitBeat % 4, 0, "the exit on a bar")
+        XCTAssertEqual(AutoMixPlanner.onBar(5, phase: 1, count: 100, later: true), 5)
+        XCTAssertEqual(AutoMixPlanner.onBar(7, phase: 1, count: 100, later: true), 9)
+        XCTAssertEqual(AutoMixPlanner.onBar(7, phase: 1, count: 100, later: false), 5)
+        XCTAssertEqual(AutoMixPlanner.onBar(98, phase: 0, count: 100, later: true), 96)
+    }
+
+    func testADropSoonAfterTheStartSwapsEarlier() {
+        let inc = envelope(bpm: 128, [(8, -18, -32, 0), (96, -8, -10, 0)])
+        let out = envelope(bpm: 128, start: 180, [(200, -8, -10, 0), (48, -16, -14, 0)])
+        let plan = AutoMixPlanner.plan(outgoing: out, outgoingDuration: 180 + 248 * 60 / 128.0, incoming: inc)
+        XCTAssertEqual(plan.entry, inc.beats[0], accuracy: 1e-6)
+        XCTAssertEqual(plan.bassSwap, 8 / 32.0, accuracy: 1e-9)
+    }
+
+    func testFullFromTheStartKeepsTodaysPlan() {
+        let inc = envelope(bpm: 128, [(128, -8, -10, 0)])
+        let out = envelope(bpm: 128, start: 180, [(240, -8, -10, 0)])
+        let plan = AutoMixPlanner.plan(outgoing: out, outgoingDuration: 180 + 240 * 60 / 128.0, incoming: inc)
+        XCTAssertEqual(plan.entry, inc.beats[0], accuracy: 0.05)
+        XCTAssertEqual(plan.bassSwap, 0.5)
+    }
+
+    /// Nearly as loud as the drop: it plays as it is.
+    func testANearlyFullIntroIsNotSkipped() {
+        let inc = envelope(bpm: 160, [(64, -11.5, -12, 0), (96, -8, -10, 0)])
+        let out = envelope(bpm: 160, start: 180, [(250, -8, -10, 0), (64, -16, -14, 0)])
+        let plan = AutoMixPlanner.plan(outgoing: out, outgoingDuration: 180 + 314 * 0.375, incoming: inc)
+        XCTAssertEqual(plan.entry, 0, accuracy: 0.05)
+    }
+
+    /// A song's verse, sung over its bassline, is never skipped; a DJ intro
+    /// with a synth (tonal, but bass-less) is.
+    func testASungVerseIsNotSkippedButASynthIntroIs() {
+        let out = envelope(bpm: 160, start: 180, [(250, -8, -10, 0), (64, -16, -14, 0)])
+        let verse = envelope(bpm: 160, [(64, -13, -12, 0.5), (96, -8, -10, 0.5)])
+        XCTAssertEqual(AutoMixPlanner.plan(outgoing: out, outgoingDuration: 180 + 314 * 0.375, incoming: verse).entry, 0, accuracy: 0.05)
+        let synth = envelope(bpm: 160, [(64, -13, -30, 0.5), (96, -8, -10, 0.2)])
+        let plan = AutoMixPlanner.plan(outgoing: out, outgoingDuration: 180 + 314 * 0.375, incoming: synth)
+        XCTAssertEqual(plan.entry + plan.bassSwap * plan.length * plan.rate, synth.beats[64], accuracy: 0.01)
+    }
+
+    func testTheExitIsNeverBeforeTheEarliest() {
+        let inc = envelope(bpm: 160, [(64, -18, -32, 0), (96, -8, -10, 0)])
+        let out = envelope(bpm: 165, start: 180, [(250, -8, -10, 0), (64, -16, -14, 0), (16, -120, -120, 0)])
+        let earliest = out.beats[240]
+        let plan = AutoMixPlanner.plan(outgoing: out, outgoingDuration: 180 + 330 * 60 / 165.0, incoming: inc, earliestExit: earliest)
+        XCTAssertGreaterThanOrEqual(plan.exit, earliest)
+        XCTAssertLessThanOrEqual(plan.exit + plan.length, 180 + 314 * 60 / 165.0 + 0.2)
+    }
+
+    /// A tempo read at half time would make 32 beats last 25 s.
+    func testABeatmatchedOverlapStaysShort() {
+        let inc = envelope(bpm: 80, [(128, -8, -10, 0)])
+        let out = envelope(bpm: 78, start: 180, [(120, -8, -10, 0)])
+        let plan = AutoMixPlanner.plan(outgoing: out, outgoingDuration: 180 + 120 * 60 / 78.0, incoming: inc)
+        guard case .beatmatched = plan.style else { return XCTFail("\(plan)") }
+        XCTAssertLessThanOrEqual(plan.length, AutoMixPlanner.matchedLongest)
+    }
+
+    /// The user's second transition: a kick-less intro read at 2/3 of the
+    /// tempo, which the track's clearer middle gives: laid on its grid.
+    func testAClearerMiddleFixesAnIntroReadAtTwoThirds() {
+        var misread = AudioAnalyzer.analyze(loop(bpm: 160, seconds: 60))
+        misread.bpm = 106.7
+        misread.confidence = 0.21
+        let middle = AudioAnalyzer.analyze(loop(bpm: 160, seconds: 30), start: 90)
+        let (fixed, steady) = AutoMixPlanner.resolved(misread, middle: middle)
+        XCTAssertTrue(steady)
+        XCTAssertEqual(fixed.bpm ?? 0, 160, accuracy: 1.5)
+        XCTAssertGreaterThanOrEqual(fixed.confidence, 0.3)
+        let out = AudioAnalyzer.analyze(loop(bpm: 160, seconds: 60, silenceAfter: 57), start: 140)
+        guard case .beatmatched = AutoMixPlanner.plan(outgoing: out, outgoingDuration: 200, incoming: misread,
+                                                      incomingMiddle: middle).style else { return XCTFail() }
+    }
+
+    /// The other way round: an end clearer than a middle misread at 2/3 keeps its own tempo.
+    func testAClearerEndIsNotPulledToAMisreadMiddle() {
+        let end = AudioAnalyzer.analyze(loop(bpm: 155, seconds: 60))
+        var middle = AudioAnalyzer.analyze(loop(bpm: 155, seconds: 30), start: 90)
+        middle.bpm = 103.4
+        middle.confidence = max(0.3, end.confidence - 0.05)
+        let (kept, steady) = AutoMixPlanner.resolved(end, middle: middle)
+        XCTAssertTrue(steady)
+        XCTAssertEqual(kept.bpm ?? 0, end.bpm ?? -1, accuracy: 1e-9)
+    }
+
+    func testBassFollowsTheLowNotTheHighs() {
+        func tone(_ hz: Double) -> AudioAnalysis {
+            AudioAnalyzer.analyze((0..<Int(4 * sr)).map { Float(0.3 * sin(2 * .pi * hz * Double($0) / sr)) })
+        }
+        let low = tone(55), high = tone(1000)
+        XCTAssertGreaterThan(low.powerMean(low.bass, from: 0.5, to: 3.5), high.powerMean(high.bass, from: 0.5, to: 3.5) + 20)
+        XCTAssertEqual(low.powerMean(low.loudness, from: 0.5, to: 3.5), high.powerMean(high.loudness, from: 0.5, to: 3.5), accuracy: 1)
+    }
+
     func testMixSwapsBassesAndKeepsTheLevel() {
         let plan = AutoMixPlan(style: .beatmatched(beats: 32), exit: 0, entry: 0, length: 60, rate: 1.02, recovery: 6.5, bassSwap: 0.5)
         let start = plan.mix(at: 0), middle = plan.mix(at: 0.45), end = plan.mix(at: 1)
@@ -218,6 +378,35 @@ final class AutoMixFileTests: XCTestCase {
         XCTAssertEqual(result.analysis.start, 30, accuracy: 0.01)
         XCTAssertEqual(result.analysis.end, seconds, accuracy: 0.2)
         XCTAssertEqual(result.analysis.bpm ?? 0, 120, accuracy: 1.5)
+    }
+
+    /// Two minutes of a 96 kHz stereo file, converted a chunk at a time.
+    func testReadsTwoMinutesOfAHighRateFile() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("automix-\(UUID().uuidString).caf")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let rate = 96000.0, seconds = 150.0, period = 60 / 128.0
+        let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: rate, channels: 2))
+        let file = try AVAudioFile(forWriting: url, settings: format.settings)
+        let chunk = AVAudioFrameCount(rate * 10)
+        let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: chunk))
+        var written = 0
+        while written < Int(seconds * rate) {
+            buffer.frameLength = chunk
+            for i in 0..<Int(chunk) {
+                let t = Double(written + i) / rate
+                let x = t.truncatingRemainder(dividingBy: period)
+                let v = Float(sin(2 * .pi * 55 * x) * exp(-x * 30))
+                buffer.floatChannelData![0][i] = v
+                buffer.floatChannelData![1][i] = v
+            }
+            try file.write(from: buffer)
+            written += Int(chunk)
+        }
+        let result = try XCTUnwrap(AudioAnalyzer.analyze(file: url, from: -120, seconds: 120))
+        XCTAssertEqual(result.duration, seconds, accuracy: 0.01)
+        XCTAssertEqual(result.analysis.start, 30, accuracy: 0.01)
+        XCTAssertEqual(result.analysis.end, seconds, accuracy: 0.2)
+        XCTAssertEqual(result.analysis.bpm ?? 0, 128, accuracy: 1.5)
     }
 
     func testDecodesTheEndOfAFile() throws {

@@ -28,7 +28,8 @@ public extension AudioAnalyzer {
     }
 
     /// Up to `seconds` of `file` from `start` (stopping at its real end),
-    /// downmixed to mono at `sampleRate`.
+    /// downmixed to mono at `sampleRate`, converted a chunk at a time (two
+    /// minutes of a 96 kHz file would otherwise be held whole first).
     private static func samples(of file: AVAudioFile, from start: Double, seconds: Double)
         -> (mono: [Float], seconds: Double, reachedEnd: Bool)? {
         let format = file.processingFormat
@@ -39,40 +40,47 @@ public extension AudioAnalyzer {
               let target = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: sampleRate, channels: 1, interleaved: false),
               let converter = AVAudioConverter(from: format, to: target),
               let piece = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: chunk),
-              let all = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: capacity),
-              let dst = all.floatChannelData, let src = piece.floatChannelData else { return nil }
+              let output = AVAudioPCMBuffer(pcmFormat: target, frameCapacity: AVAudioFrameCount(Double(chunk) * sampleRate / rate) + 4096)
+        else { return nil }
         converter.downmix = true
         file.framePosition = AVAudioFramePosition(start * rate)
+        var mono: [Float] = []
+        mono.reserveCapacity(Int(seconds * sampleRate) + 4096)
+        var read: AVAudioFrameCount = 0
         var reachedEnd = false
+        func convert(_ input: AVAudioPCMBuffer?) -> Bool {
+            var fed = false
+            var error: NSError?
+            output.frameLength = 0
+            converter.convert(to: output, error: &error) { _, status in
+                guard let input, !fed else {
+                    status.pointee = input == nil ? .endOfStream : .noDataNow
+                    return nil
+                }
+                fed = true
+                status.pointee = .haveData
+                return input
+            }
+            guard error == nil, let channel = output.floatChannelData?[0] else { return false }
+            mono.append(contentsOf: UnsafeBufferPointer(start: channel, count: Int(output.frameLength)))
+            return true
+        }
         // A whole read throws at an end that comes early, losing it all: by chunks.
-        while all.frameLength < capacity {
+        while read < capacity {
             do {
-                try file.read(into: piece, frameCount: min(chunk, capacity - all.frameLength))
+                try file.read(into: piece, frameCount: min(chunk, capacity - read))
             } catch {
                 reachedEnd = true
                 break
             }
-            let n = Int(piece.frameLength)
-            guard n > 0 else { reachedEnd = true; break }
-            for c in 0..<Int(format.channelCount) {
-                (dst[c] + Int(all.frameLength)).update(from: src[c], count: n)
-            }
-            all.frameLength += AVAudioFrameCount(n)
+            guard piece.frameLength > 0 else { reachedEnd = true; break }
+            read += piece.frameLength
+            guard convert(piece) else { return nil }
         }
         if file.framePosition >= file.length { reachedEnd = true }
-        guard all.frameLength > 0 else { return ([], 0, reachedEnd) }
-        let outCapacity = AVAudioFrameCount(Double(all.frameLength) * sampleRate / rate) + 1024
-        guard let output = AVAudioPCMBuffer(pcmFormat: target, frameCapacity: outCapacity) else { return nil }
-        var fed = false
-        var error: NSError?
-        converter.convert(to: output, error: &error) { _, status in
-            if fed { status.pointee = .endOfStream; return nil }
-            fed = true
-            status.pointee = .haveData
-            return all
-        }
-        guard error == nil, let channel = output.floatChannelData?[0] else { return nil }
-        let mono = Array(UnsafeBufferPointer(start: channel, count: Int(output.frameLength)))
-        return (mono, Double(all.frameLength) / rate, reachedEnd)
+        guard read > 0 else { return ([], 0, reachedEnd) }
+        // What the converter still holds.
+        _ = convert(nil)
+        return (mono, Double(read) / rate, reachedEnd)
     }
 }

@@ -224,8 +224,8 @@ final class SourceRaceTests: XCTestCase {
     }
 
     func testAutoMixLead() {
-        XCTAssertEqual(pick(youtube: true, remaining: 76, automix: true), .wait)
-        XCTAssertEqual(pick(youtube: true, remaining: 75, automix: true), .youtube)
+        XCTAssertEqual(pick(youtube: true, remaining: 111, automix: true), .wait)
+        XCTAssertEqual(pick(youtube: true, remaining: 110, automix: true), .youtube)
     }
 
     func testUnknownRemainingWaits() {
