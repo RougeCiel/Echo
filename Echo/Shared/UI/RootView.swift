@@ -339,6 +339,8 @@ private struct TVRoot: View {
     @State private var section: AppSection = .home
     @State private var search = SearchModel()
     @State private var homePath = NavigationPath()
+    @State private var libraryPath = NavigationPath()
+    @State private var settingsPath = NavigationPath()
 
     var body: some View {
         TabView(selection: $section) {
@@ -372,11 +374,13 @@ private struct TVRoot: View {
     }
 
     /// Closes the page on top of the current tab's stack; nil when nothing
-    /// is pushed. Bibliothèque and Réglages keep their stacks to themselves.
+    /// is pushed.
     private var popAction: (() -> Void)? {
         switch section {
         case .home where !homePath.isEmpty: return { homePath.removeLast() }
         case .search where !search.path.isEmpty: return { search.path.removeLast() }
+        case .downloads where !libraryPath.isEmpty: return { libraryPath.removeLast() }
+        case .settings where !settingsPath.isEmpty: return { settingsPath.removeLast() }
         default: return nil
         }
     }
@@ -386,13 +390,13 @@ private struct TVRoot: View {
         switch section {
         case .home: NavigationStack(path: $homePath) { HomeView() }
         case .search: NavigationStack(path: $search.path) { SearchView(model: search) }
-        case .downloads: LibraryView()
+        case .downloads: LibraryView(path: $libraryPath)
         case .nowPlaying:
             NowPlayingView(onOpen: { link in
                 self.section = .search
                 Task { await search.open(link, player: player) }
             })
-        case .settings: SettingsView()
+        case .settings: SettingsView(path: $settingsPath)
         }
     }
 }

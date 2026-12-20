@@ -14,15 +14,21 @@ struct SettingsView: View {
     @State private var sources = SourceSettings.shared
     @State private var sync = SyncCenter.shared
     @State private var importing = false
+    @State private var ownPath = NavigationPath()
+    /// Apple TV: the root view owns the stack, so BACK from the tab bar
+    /// closes the page on top instead of leaving the app.
+    private let outerPath: Binding<NavigationPath>?
     @Environment(PlayerController.self) private var player
 
+    init(path: Binding<NavigationPath>? = nil) {
+        outerPath = path
+    }
+
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: outerPath ?? $ownPath) {
             Form {
                 Section {
-                    NavigationLink {
-                        SyncView()
-                    } label: {
+                    NavigationLink(value: SettingsRoute.sync) {
                         LabeledContent {
                             Text(sync.summary).settingsValue()
                         } label: {
@@ -72,9 +78,7 @@ struct SettingsView: View {
                     .monoRow()
                     Toggle("Sans perte uniquement", isOn: $quality.losslessOnly)
                         .monoRow()
-                    NavigationLink {
-                        SourcesView()
-                    } label: {
+                    NavigationLink(value: SettingsRoute.sources) {
                         LabeledContent("Sources") {
                             Text(sourcesSummary).settingsValue()
                         }
@@ -109,17 +113,13 @@ struct SettingsView: View {
                         }
                     }
                     .monoRow()
-                    NavigationLink {
-                        ScrobblingView()
-                    } label: {
+                    NavigationLink(value: SettingsRoute.scrobbling) {
                         LabeledContent("Scrobbling") {
                             Text(scrobbleSummary).settingsValue()
                         }
                     }
                     .monoRow()
-                    NavigationLink {
-                        EqualizerView()
-                    } label: {
+                    NavigationLink(value: SettingsRoute.equalizer) {
                         LabeledContent("Égaliseur") {
                             Text(equalizerSummary).settingsValue()
                         }
@@ -160,9 +160,7 @@ struct SettingsView: View {
                     }
                     .disabled(audio.effects.mono)
                     .monoRow()
-                    NavigationLink {
-                        HeadphoneView()
-                    } label: {
+                    NavigationLink(value: SettingsRoute.headphones) {
                         LabeledContent("Correction casque") {
                             Text(audio.effects.headphone?.name ?? "Désactivée").settingsValue()
                         }
@@ -198,9 +196,7 @@ struct SettingsView: View {
                 }
                 .settingsHelp(Self.sharingFooter)
                 Section {
-                    NavigationLink {
-                        PrivacyNoticeView()
-                    } label: {
+                    NavigationLink(value: SettingsRoute.privacy) {
                         Label(PrivacyNotice.title, systemImage: "network.badge.shield.half.filled")
                     }
                     .monoRow()
@@ -247,6 +243,16 @@ struct SettingsView: View {
             #endif
             // « Vos goûts », its artist pages, and what they open in turn
             // (the stack registers them itself, once: not in each page).
+            .navigationDestination(for: SettingsRoute.self) { route in
+                switch route {
+                case .sync: SyncView()
+                case .sources: SourcesView()
+                case .scrobbling: ScrobblingView()
+                case .equalizer: EqualizerView()
+                case .headphones: HeadphoneView()
+                case .privacy: PrivacyNoticeView()
+                }
+            }
             .navigationDestination(for: TasteRoute.self) { _ in TasteView(opensArtists: false) }
             .navigationDestination(for: Release.self) { ReleaseView(releaseId: $0.id, preview: $0) }
             .navigationDestination(for: ArtistLink.self) { ArtistView(artistId: $0.id) }
@@ -445,4 +451,10 @@ extension ReleaseMatching.QualityTarget {
         case .high: "Haute (MP3 320)"
         }
     }
+}
+
+/// The pages under Réglages, pushed by value: one path for the whole stack,
+/// so pages pushed from them (an artist in Vos goûts) land on top.
+enum SettingsRoute: Hashable {
+    case sync, sources, scrobbling, equalizer, headphones, privacy
 }

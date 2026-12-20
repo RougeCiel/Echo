@@ -40,18 +40,26 @@ struct LibraryDestination: View {
 /// the artists. A chip shows one kind alone.
 struct LibraryView: View {
     @State private var store = LibraryStore.shared
-    @State private var path = NavigationPath()
+    @State private var ownPath = NavigationPath()
+    /// Apple TV: the root view owns the stack, so BACK from the tab bar
+    /// closes the page on top instead of leaving the app.
+    private let outerPath: Binding<NavigationPath>?
     @State private var naming: PlaylistNaming?
     @State private var importer = LibraryImporter.shared
     @State private var query = ""
     @State private var scope: LibraryScope = .all
     @State private var filter: LibraryFilter?
 
+    init(path: Binding<NavigationPath>? = nil) {
+        outerPath = path
+    }
+
+    private var path: Binding<NavigationPath> { outerPath ?? $ownPath }
     private var library: UserLibrary { store.library }
     private var isSearching: Bool { !query.trimmingCharacters(in: .whitespaces).isEmpty }
 
     var body: some View {
-        NavigationStack(path: $path) {
+        NavigationStack(path: path) {
             Group {
                 if isSearching {
                     List {
@@ -84,7 +92,7 @@ struct LibraryView: View {
             .navigationDestination(for: Genre.self) { GenreView(genre: $0) }
             .navigationDestination(for: CatalogPlaylist.self) { CatalogPlaylistView(playlist: $0) }
             // A playlist made here opens.
-            .playlistNaming($naming, showsShortcuts: true) { path.append(LibraryRoute.playlist($0)) }
+            .playlistNaming($naming, showsShortcuts: true) { path.wrappedValue.append(LibraryRoute.playlist($0)) }
             #if !os(tvOS)
             .toolbar {
                 ToolbarItem(placement: .primaryAction) {
@@ -113,7 +121,7 @@ struct LibraryView: View {
                 // « Voir la playlist » after a link import.
                 if let id = importer.playlistToOpen {
                     importer.playlistToOpen = nil
-                    path.append(LibraryRoute.playlist(id))
+                    path.wrappedValue.append(LibraryRoute.playlist(id))
                 }
             }) {
                 ImportSheet()
