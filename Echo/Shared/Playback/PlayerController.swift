@@ -232,6 +232,10 @@ final class PlayerController {
     @ObservationIgnored private var generation = 0
     /// YouTube's side of the race: its lookup, file and play; true once YouTube plays.
     @ObservationIgnored private var youtubeContender: (generation: Int, task: Task<Bool, Never>)?
+    /// SoundCloud's side of the race, when it is on (`startSoundCloudContender`).
+    @ObservationIgnored private var soundCloudContender: (generation: Int, task: Task<Bool, Never>)?
+    /// The load whose SoundCloud match turned out not to play (a preview, blocked): not asked again.
+    @ObservationIgnored private var soundCloudUnplayable: Int?
     /// The torrent of the track YouTube plays (modes 1 and 2): still searched, or downloading behind it.
     @ObservationIgnored private var behind: BackgroundTorrent?
     /// The torrent downloading behind YouTube: its progress (0…1), for the source line. nil: none.
@@ -286,6 +290,14 @@ final class PlayerController {
     var isOffline: Bool { sourceName == Self.offlineSourceName }
     /// The track playing comes from YouTube (fallback).
     var isYouTube: Bool { sourceName == YouTubeSource.sourceName }
+    /// YouTube, or SoundCloud that won the race: what plays while the track's torrent
+    /// downloads behind it (modes 1 and 2), switched to or resumed from.
+    /// Not once playback moved to that torrent (`isTorrent`), nor Bandcamp or a download.
+    var playsStandIn: Bool { isYouTube || isSoundCloudStandIn }
+    /// SoundCloud won the race and plays (its torrent may download behind it).
+    var isSoundCloudStandIn: Bool {
+        race.winner == .direct && !isTorrent && (sourceName?.hasPrefix(SoundCloudSource.sourceName) ?? false)
+    }
 
     /// A track's YouTube lookup, for the track at `index` (its stream once found).
     private struct YouTubeLookup {
@@ -727,7 +739,7 @@ final class PlayerController {
         prepareTask?.cancel()
         lookaheadTask?.cancel()
         generation += 1
-        cancelYouTubeContender()
+        cancelContenders()
         behind = nil
         torrentBehindProgress = nil
         cancelYouTubeLookup()
@@ -762,7 +774,7 @@ final class PlayerController {
             session.cancelPrepared()
         }
         generation += 1
-        cancelYouTubeContender()
+        cancelContenders()
         behind = nil
         torrentBehindProgress = nil
         race = SourceRace(mode: SourceSettings.shared.startMode)
@@ -884,18 +896,21 @@ final class PlayerController {
             playYouTubeFile(file, title: known.title, codec: known.codec, track: track, at: i)
             return
         }
+        // A torrent on disk or prepared starts in about a second.
+        let cached = PlayedSourcesStore.shared.entry(for: track.id).map {
+            StreamCache.isCached($0.candidate.infoHash) && !tooHeavy($0.candidate, of: $0.release)
+        } ?? false
+        let prepared = track.releaseId.flatMap { chosenTorrent[$0] }.map {
+            session.canReuse($0.infoHash) || StreamCache.isCached($0.infoHash)
+        } ?? false
         if youtubeMayPlay(track) {
-            // A torrent on disk or prepared starts in about a second: YouTube gives it a head start.
-            let cached = PlayedSourcesStore.shared.entry(for: track.id).map {
-                StreamCache.isCached($0.candidate.infoHash) && !tooHeavy($0.candidate, of: $0.release)
-            } ?? false
-            let prepared = track.releaseId.flatMap { chosenTorrent[$0] }.map {
-                session.canReuse($0.infoHash) || StreamCache.isCached($0.infoHash)
-            } ?? false
+            // YouTube gives such a torrent a head start.
             if cached || prepared { race.holdForKnownTorrent(now: ProcessInfo.processInfo.systemUptime) }
             // YouTube races the torrents from now on: the first ready plays.
             startYouTubeContender(track, at: i)
         }
+        // SoundCloud too (AAC 160): not for a torrent about to start, it would only search.
+        if !cached, !prepared { startSoundCloudContender(track, at: i) }
         await streamTorrents(track, at: i)
     }
 
@@ -969,8 +984,8 @@ final class PlayerController {
             guard generation == g, !Task.isCancelled else { return }
             let noTorrent = YouTubeFilePolicy.foundNoTorrent(raced: torrentRaced, error: error, conclusive: conclusive)
             race.torrentsEnded()
-            if race.winner == .youtube {
-                // YouTube plays already (modes 1 and 2): its torrents found nothing this time.
+            if race.winner == .youtube || race.winner == .direct {
+                // YouTube or SoundCloud plays already (modes 1 and 2): its torrents found nothing this time.
                 behind = nil
                 torrentBehindProgress = nil
                 rememberYouTubeOnly(track, noTorrent: noTorrent)
@@ -1058,7 +1073,7 @@ final class PlayerController {
                 let result = try await session.race(links, matcher: matcher, metadataTimeout: metadataTimeout) { [weak self] status in
                     guard let self, self.generation == g else { return }
                     // Behind YouTube (modes 1 and 2): its progress, not the source's.
-                    if self.isYouTube {
+                    if self.playsStandIn {
                         self.behind?.lastStatus = status
                         if self.behind != nil { self.torrentBehindProgress = status.totalProgress }
                         return
@@ -1075,12 +1090,12 @@ final class PlayerController {
                 guard generation == g else { throw CancellationError() }
                 switch race.ready(.torrent, now: ProcessInfo.processInfo.systemUptime) {
                 case .play:
-                    cancelYouTubeContender()
+                    cancelContenders()
                     sourceName = candidate.name
                     isTorrent = true
                     chosenTorrent[release.id] = candidate
                     currentSource = (release, candidate)
-                    PlayedSourcesStore.shared.record(trackId: track.id, release: release, listed: listed, candidate: candidate)
+                    rememberSource(trackId: track.id, release: release, listed: listed, candidate: candidate)
                     YouTubeOnlyStore.shared.forget(trackId: track.id)
                     // A file already complete on disk (the cache, a prefetch) plays from it:
                     // AVPlayer sees its end, which a stream from the local server does not
@@ -1093,7 +1108,7 @@ final class PlayerController {
                     // YouTube plays: this torrent downloads on behind it, cached for next time
                     // (played from it then, lossless), or switched to once complete (mode 2).
                     chosenTorrent[release.id] = candidate
-                    PlayedSourcesStore.shared.record(trackId: track.id, release: release, listed: listed, candidate: candidate)
+                    rememberSource(trackId: track.id, release: release, listed: listed, candidate: candidate)
                     YouTubeOnlyStore.shared.forget(trackId: track.id)
                     if behind?.generation != g { behind = BackgroundTorrent(generation: g, trackId: track.id) }
                     behind?.found = .init(release: release, listed: listed, candidate: candidate, matcher: matcher,
@@ -1195,25 +1210,47 @@ final class PlayerController {
     /// Longer (a DJ set): its HLS streams, no file built first.
     static let soundCloudFileLimit: TimeInterval = 20 * 60
 
-    /// Plays `track` from Bandcamp (direct HTTP, MP3 128); false when Bandcamp has
-    /// no stream of it, or YouTube was ready first.
+    /// Plays `track` from a direct source: SoundCloud first (AAC 160), else Bandcamp
+    /// (MP3 128), Audiomack, hearthis; false when none has it, or YouTube was ready first.
     private func playFromDirectSource(_ track: Track, at i: Int) async -> Bool {
         let g = generation
         guard let release = try? await resolver.release(for: track), !Task.isCancelled, generation == g, index == i else { return false }
         let listed = release.tracks.first { $0.id == track.id } ?? track
-        guard let hit = await DirectSources.stream(for: listed, in: release), !Task.isCancelled, generation == g, index == i else { return false }
-        var url = hit.url
-        var source = hit.source
-        if let id = AudiomackSource.id(ofPlaceholder: url) {
-            guard let file = await AudiomackSource.shared.localFile(id: id), !Task.isCancelled, generation == g, index == i else { return false }
-            url = file
-        } else if let id = SoundCloudSource.id(ofPlaceholder: url) {
-            guard let (media, codec) = await soundCloudMedia(id: id, track: track), !Task.isCancelled, generation == g, index == i else { return false }
-            url = media
-            source += " · \(codec)"
+        var order = DirectSources.SoundCloudOrder.first
+        // SoundCloud raced already: its outcome, not asked twice.
+        if let contender = soundCloudContender, contender.generation == g {
+            if race.winner == nil { _ = await contender.task.value }
+            guard !Task.isCancelled, generation == g, index == i else { return false }
+            // SoundCloud or YouTube plays already. Else asked again (its match is cached):
+            // its MP3 or stream, not taken in the race, beats nothing.
+            if let winner = race.winner { return winner == .direct }
+            if soundCloudUnplayable == g { order = .skip }
         }
+        var found: (url: URL, source: String)?
+        while found == nil {
+            guard let hit = await DirectSources.stream(for: listed, in: release, soundCloud: order),
+                  !Task.isCancelled, generation == g, index == i else { return false }
+            if let id = AudiomackSource.id(ofPlaceholder: hit.url) {
+                guard let file = await AudiomackSource.shared.localFile(id: id), !Task.isCancelled, generation == g, index == i else { return false }
+                found = (file, hit.source)
+            } else if let id = SoundCloudSource.id(ofPlaceholder: hit.url) {
+                let media = await soundCloudMedia(id: id, track: track)
+                guard !Task.isCancelled, generation == g, index == i else { return false }
+                if let (url, codec) = media {
+                    found = (url, hit.source + " · \(codec)")
+                } else if order == .first {
+                    // Found but not playable (preview, blocked, 404): the other sources.
+                    order = .skip
+                } else {
+                    return false
+                }
+            } else {
+                found = hit
+            }
+        }
+        guard let (url, source) = found else { return false }
         guard race.ready(.direct, now: ProcessInfo.processInfo.systemUptime) == .play else { return false }
-        cancelYouTubeContender()
+        cancelContenders()
         session.cancel(deleteData: false)
         sourceName = source
         currentSource = nil
@@ -1387,9 +1424,82 @@ final class PlayerController {
         youtubeContender = nil
     }
 
+    private func cancelSoundCloudContender() {
+        soundCloudContender?.task.cancel()
+        soundCloudContender = nil
+    }
+
+    /// Another source plays, or the track is left: YouTube and SoundCloud stop racing.
+    private func cancelContenders() {
+        cancelYouTubeContender()
+        cancelSoundCloudContender()
+    }
+
+    /// SoundCloud's side of the race (when on): the track matched in its release, its
+    /// AAC 160 built into a file (equalizer, transitions), played if nothing plays yet.
+    /// Once matched, YouTube (AAC 128) waits a moment for it (`SourceRace.directHold`).
+    /// Not when a torrent on disk or prepared starts the track in about a second.
+    private func startSoundCloudContender(_ track: Track, at i: Int) {
+        guard SourceSettings.shared.soundCloud, !track.isFromSite else { return }
+        let g = generation
+        soundCloudContender?.task.cancel()
+        let task = Task { [weak self] () -> Bool in
+            guard let self, let release = try? await self.resolver.release(for: track),
+                  !Task.isCancelled, self.generation == g, self.race.winner == nil else { return false }
+            let listed = release.tracks.first { $0.id == track.id } ?? track
+            guard let id = await SoundCloudSource.shared.match(for: listed, in: release),
+                  !Task.isCancelled, self.generation == g, self.race.winner == nil else { return false }
+            self.race.holdForDirect(now: ProcessInfo.processInfo.systemUptime)
+            let media = await self.soundCloudMedia(id: id, track: track)
+            guard !Task.isCancelled, self.generation == g else { return false }
+            // Better than YouTube only as its AAC file (equalizer, transitions); its MP3 128
+            // or a bare HLS stream only when YouTube is off (or after the torrents, below).
+            if media == nil { self.soundCloudUnplayable = g }
+            guard let (url, codec) = media, url.isFileURL && !codec.hasPrefix("MP3") || !self.youtubeMayPlay(track) else {
+                // A preview, blocked, or no better: YouTube no longer waits for it.
+                self.race.releaseDirectHold()
+                return false
+            }
+            guard self.race.ready(.direct, now: ProcessInfo.processInfo.systemUptime) == .play else { return false }
+            self.soundCloudWon(url: url, codec: codec, track: track, at: i)
+            return true
+        }
+        soundCloudContender = (g, task)
+    }
+
+    /// SoundCloud answered first: it plays. The torrents go on behind it (modes 1
+    /// and 2, as behind YouTube) or stop (mode 3).
+    private func soundCloudWon(url: URL, codec: String, track: Track, at i: Int) {
+        guard index == i else { return }
+        cancelYouTubeContender()
+        let keep = race.mode.keepsTorrent
+        if race.torrentPending {
+            if keep {
+                if behind?.generation != generation { behind = BackgroundTorrent(generation: generation, trackId: track.id) }
+            } else {
+                loadTask?.cancel()
+                loadTask = nil
+            }
+        }
+        if !keep { session.cancel(deleteData: false) }
+        let keepTorrents = keep && race.torrentPending
+        log.info("SoundCloud first for \(track.title, privacy: .public) (\(codec, privacy: .public))")
+        stall.reset()
+        fallback.reset()
+        if !keepTorrents { session.cancelCurrent() }
+        sourceName = "\(SoundCloudSource.sourceName) · \(codec)"
+        currentSource = nil
+        streamStatus = .init()
+        setYouTube(nil)
+        YouTubeOnlyStore.shared.forget(trackId: track.id)
+        startPlayback(url, track: track)
+        prefetchNext(after: i, release: nil)
+    }
+
     /// YouTube answered first: it plays. The torrents go on behind it (modes 1 and 2)
     /// or stop (mode 3).
     private func youtubeWon(_ stream: YouTubeStream, file: URL?, track: Track, at i: Int) {
+        cancelSoundCloudContender()
         let keep = race.mode.keepsTorrent
         if race.torrentPending {
             if keep {
@@ -1661,11 +1771,19 @@ final class PlayerController {
                     (nextRelease, listed) = try await self.resolver.playableRelease(for: next)
                 }
                 let candidate: TorrentCandidate
-                if let chosen = self.chosenTorrent[nextRelease.id], !self.tooHeavy(chosen, of: nextRelease) {
+                let chosen = self.chosenTorrent[nextRelease.id].flatMap { self.tooHeavy($0, of: nextRelease) ? nil : $0 }
+                let sameAlbum = release.map { next.releaseId == $0.id } ?? false
+                if let chosen, known != nil || sameAlbum
+                    || StreamCache.isCached(chosen.infoHash) || self.session.canReuse(chosen.infoHash) {
+                    // On disk, or the album's torrent playing: it starts at once, nothing better to fetch.
                     candidate = chosen
-                } else if let best = await self.resolver.candidates(for: nextRelease).map(\.candidate)
-                            .first(where: { !self.tooHeavy($0, of: nextRelease) }) {
+                } else if let best = ReleaseMatching.prefetchOrder(await self.resolver.candidates(for: nextRelease))
+                            .map(\.candidate).first(where: { !self.tooHeavy($0, of: nextRelease) }) {
+                    // Minutes ahead: the best encoding among well-seeded torrents, not the
+                    // first one ready (that is for the track started now).
                     candidate = best
+                } else if let chosen {
+                    candidate = chosen
                 } else {
                     // No torrent: YouTube's file, unless a direct source plays it (it comes first).
                     // Remembered only when the providers answered "none" (not when they timed out).
@@ -1676,8 +1794,9 @@ final class PlayerController {
                     return
                 }
                 guard !Task.isCancelled, self.generation == g, self.queue.indices.contains(n), self.queue[n].id == next.id else { return }
-                // Picked for the release: the track loads straight from this torrent when it comes up.
-                if self.chosenTorrent[nextRelease.id] == nil { self.chosenTorrent[nextRelease.id] = candidate }
+                // Picked for the release: the track loads straight from this torrent when it comes up
+                // (or behind its YouTube backup, the prepared stream reused).
+                self.chosenTorrent[nextRelease.id] = candidate
                 let wanted = TrackFileMatcher.Wanted(listed, release: nextRelease.title)
                 let matcher = TrackFileMatcher(wanted: wanted, discCount: nextRelease.discCount ?? 1)
                 self.setUpcoming(n, next) { $0.torrent = (nextRelease, candidate, matcher, listed) }
@@ -2390,7 +2509,7 @@ final class PlayerController {
         stall.reset()
         fallback.reset()
         generation += 1
-        cancelYouTubeContender()
+        cancelContenders()
         behind = nil
         torrentBehindProgress = nil
         race = SourceRace(mode: SourceSettings.shared.startMode)
@@ -2450,9 +2569,8 @@ final class PlayerController {
         sourceName = torrent.candidate.name
         isTorrent = true
         chosenTorrent[torrent.release.id] = torrent.candidate
-        PlayedSourcesStore.shared.record(trackId: upcoming.track.id, release: torrent.release,
-                                         listed: torrent.listed,
-                                         candidate: torrent.candidate)
+        rememberSource(trackId: upcoming.track.id, release: torrent.release,
+                       listed: torrent.listed, candidate: torrent.candidate)
         YouTubeOnlyStore.shared.forget(trackId: upcoming.track.id)
         currentSource = (torrent.release, torrent.candidate)
         updateNowPlaying()
@@ -2526,7 +2644,9 @@ final class PlayerController {
             }
             // A torrent or a direct source: the rest of the track from YouTube, if it has it;
             // YouTube: from its torrent, if one is ready behind it.
-            if !resumeFromYouTube(at: i, failure: failure), !resumeFromTorrent(at: i) { giveUp(on: i, message: failure) }
+            // SoundCloud: its torrent behind it first (the better one, and YouTube would stop it).
+            let resumed = isSoundCloudStandIn && resumeFromTorrent(at: i)
+            if !resumed, !resumeFromYouTube(at: i, failure: failure), !resumeFromTorrent(at: i) { giveUp(on: i, message: failure) }
         }
     }
 
@@ -2558,6 +2678,14 @@ final class PlayerController {
             resumeAt = (queue[i].id, elapsed)
             load(i)
         }
+    }
+
+    /// The torrent `track` played from, remembered for next time, unless it is a lighter
+    /// one taken for a slow swarm (`switchToLighterSource`): the track would stay in that
+    /// quality for good. Then the better one stays remembered, or none (searched again).
+    private func rememberSource(trackId: String, release: Release, listed: Track, candidate: TorrentCandidate) {
+        guard bitrateCap[release.id] == nil else { return }
+        PlayedSourcesStore.shared.record(trackId: trackId, release: release, listed: listed, candidate: candidate)
     }
 
     private func tooHeavy(_ candidate: TorrentCandidate, of release: Release) -> Bool {
@@ -2635,7 +2763,7 @@ final class PlayerController {
     private func watchSwitch() {
         guard race.mode == .firstReadyThenSwitch, let b = behind, b.generation == generation, let found = b.found, !b.refused,
               let i = position(of: b.trackId, generation: b.generation),
-              isYouTube, playing?.track.id == b.trackId, b.attempts < 3, phase == .playing || phase == .paused,
+              playsStandIn, playing?.track.id == b.trackId, b.attempts < 3, phase == .playing || phase == .paused,
               fadingOut == nil, pendingMix == nil, fadeTimer == nil, !inTempoCurve, youtubeRefresh == nil,
               SourceSwitch.mayStart(elapsed: elapsed, duration: duration, crossfade: crossfade) else { return }
         // A track of an image: only with its CUE sheet's range (an estimated one would jump).
@@ -2751,7 +2879,7 @@ final class PlayerController {
     private func commitSwitch(_ found: BackgroundTorrent.Found, incoming: AVQueuePlayer, item: AVPlayerItem, file: URL,
                               trackId: String, generation g: Int) {
         guard pendingMix?.player === incoming else { return }
-        guard let i = position(of: trackId, generation: g), isYouTube else {
+        guard let i = position(of: trackId, generation: g), playsStandIn else {
             // Its player started already: stopped, YouTube plays on.
             finishFade()
             return
@@ -2828,11 +2956,12 @@ final class PlayerController {
     /// YouTube stopped for good mid-track and its torrent is ready behind it: the
     /// rest of the track from the torrent, from the same position.
     private func resumeFromTorrent(at i: Int) -> Bool {
-        guard isYouTube, let b = behind, position(of: b.trackId, generation: b.generation) == i, let found = b.found else { return false }
-        log.info("YouTube failed at \(Int(self.elapsed), privacy: .public) s: its torrent for the rest of \(self.queue[i].title, privacy: .public)")
+        guard playsStandIn, let b = behind, position(of: b.trackId, generation: b.generation) == i, let found = b.found else { return false }
+        log.info("\(self.isYouTube ? "YouTube" : "SoundCloud", privacy: .public) failed at \(Int(self.elapsed), privacy: .public) s: its torrent for the rest of \(self.queue[i].title, privacy: .public)")
         // Not aligned (an official video with an intro, a refused switch): YouTube's
         // position means nothing in it, the track starts over.
-        let video = youtubeLookup.flatMap { $0.trackId == b.trackId ? $0.found : nil }
+        // YouTube's video, when it is what played (not SoundCloud's version).
+        let video = isYouTube ? youtubeLookup.flatMap { $0.trackId == b.trackId ? $0.found : nil } : nil
         let same = !b.refused && SourceSwitch.samePosition(youtube: currentFileLength ?? video?.duration,
                                                            officialVideo: video?.kind == .officialVideo, track: queue[i].duration)
         resumeAt = (queue[i].id, same ? elapsed : 0)

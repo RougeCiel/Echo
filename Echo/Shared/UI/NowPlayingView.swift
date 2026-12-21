@@ -1026,6 +1026,9 @@ struct NowPlayingView: View {
             return line
         }
         guard let source = player.sourceName else { return nil }
+        if player.isSoundCloudStandIn, let progress = player.torrentBehindProgress {
+            return "\(source) · torrent en arrière-plan \(Int(progress * 100)) %"
+        }
         guard player.isTorrent else { return "\(source) · source directe, sans pairs" }
         let s = player.streamStatus
         if playsFromReceived { return "\(source) · torrent, lu depuis les données déjà reçues" }

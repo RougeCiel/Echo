@@ -5,12 +5,21 @@ import Foundation
 /// Audiomack and SoundCloud answer a placeholder URL (`AudiomackSource.placeholder`,
 /// `SoundCloudSource.placeholder`), and only for playback, never for a download.
 public enum DirectSources {
-    public static func stream(for listed: Track, in release: Release, forDownload: Bool = false) async -> (url: URL, source: String)? {
+    /// Where SoundCloud (AAC 160 kbit/s) is asked: after Bandcamp (MP3 128, one
+    /// lookup for a whole album: the checks whether a track has a source), first
+    /// (the track about to play: the better one), or not (it failed just before).
+    public enum SoundCloudOrder: Sendable { case afterBandcamp, first, skip }
+
+    public static func stream(for listed: Track, in release: Release, forDownload: Bool = false,
+                              soundCloud: SoundCloudOrder = .afterBandcamp) async -> (url: URL, source: String)? {
+        if !forDownload, soundCloud == .first, let id = await SoundCloudSource.shared.match(for: listed, in: release) {
+            return (SoundCloudSource.placeholder(id: id), SoundCloudSource.sourceName)
+        }
         if let url = await BandcampSource.shared.stream(for: listed, in: release) { return (url, BandcampSource.sourceName) }
         if !forDownload, let id = await AudiomackSource.shared.match(for: listed, in: release) {
             return (AudiomackSource.placeholder(id: id), AudiomackSource.sourceName)
         }
-        if !forDownload, let id = await SoundCloudSource.shared.match(for: listed, in: release) {
+        if !forDownload, soundCloud == .afterBandcamp, let id = await SoundCloudSource.shared.match(for: listed, in: release) {
             return (SoundCloudSource.placeholder(id: id), SoundCloudSource.sourceName)
         }
         if let url = await HearthisSource.shared.stream(for: listed, in: release) { return (url, HearthisSource.sourceName) }

@@ -117,12 +117,24 @@ private struct PhoneRoot: View {
         }
     }
 
+    /// The tab bar's selection. Tapping Rechercher (not a link opening it)
+    /// starts a search straight away: field active, keyboard up, unless a
+    /// page is open over the search page.
+    private var tabSelection: Binding<AppSection> {
+        Binding(get: { section }, set: { new in
+            section = new
+            guard new == .search, search.path.isEmpty else { return }
+            // Once the tab's page is up, or the field ignores it.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { search.fieldActive = true }
+        })
+    }
+
     /// iOS 26.1 and later, as Apple Music: Search apart at the end of the tab
     /// bar (its field takes the bar's place), the tab bar shrinking when the
     /// page scrolls down, the player in the tab bar's accessory.
     @available(iOS 26.1, *)
     private var glassTabs: some View {
-        TabView(selection: $section) {
+        TabView(selection: tabSelection) {
             Tab(AppSection.home.title, systemImage: AppSection.home.symbol, value: AppSection.home) {
                 NavigationStack(path: $homePath) { HomeView() }
             }
@@ -144,7 +156,7 @@ private struct PhoneRoot: View {
 
     /// Before: the floating glass player docked above the tab bar.
     private var classicTabs: some View {
-        TabView(selection: $section) {
+        TabView(selection: tabSelection) {
             NavigationStack(path: $homePath) { HomeView() }
                 .modifier(MiniPlayerInset(expansion: expansion) { expansion.open() })
                 .tabItem { Label(AppSection.home.title, systemImage: AppSection.home.symbol) }
@@ -232,6 +244,11 @@ final class MacNavigation {
     func focusSearch() {
         section = .search
         searchRequests += 1
+        focusSearchField()
+    }
+
+    /// The field focused once Rechercher's first page is up.
+    func focusSearchField() {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
             // The main window, not a sheet that may be key.
             guard let window = NSApp.mainWindow ?? NSApp.keyWindow, window.attachedSheet == nil else { return }
@@ -339,6 +356,9 @@ private struct MacRoot: View {
             }
         }
         nav.section = section
+        // Rechercher picked on its first page: the field, ready to type,
+        // as Cmd-F does (a page opened from it stays as it was).
+        if section == .search, search.path.isEmpty { nav.focusSearchField() }
     }
 
     @ViewBuilder

@@ -297,3 +297,38 @@ final class TrackFileMatcherTests: XCTestCase {
         XCTAssertEqual(TextNormalizer.strippingEditionNoise("Get Lucky [feat. Pharrell Williams]"), "Get Lucky")
     }
 }
+
+final class PrefetchOrderTests: XCTestCase {
+    private let release = Release(id: "r", title: "Discovery", artists: [ArtistRef(id: "a", name: "Daft Punk")],
+                                  kind: .album, releaseDate: nil)
+
+    private func ranked(_ tag: String, seeders: Int, hash: String) -> ReleaseMatching.Ranked {
+        let c = TorrentCandidate(name: "Daft Punk - Discovery (2001) " + tag, infoHash: String(repeating: hash, count: 40),
+                                 size: 500_000_000, seeders: seeders, leechers: 0, provider: "p")
+        return .init(candidate: c, score: ReleaseMatching.score(c, for: release))
+    }
+
+    func testWellSeededFlacBeforeBusierMp3() {
+        let mp3 = ranked("[MP3 320]", seeders: 500, hash: "A")
+        let flac = ranked("[FLAC]", seeders: 8, hash: "B")
+        let list = ReleaseMatching.rank([mp3.candidate, flac.candidate], for: release)
+        // Started now: the busier MP3 first (it starts sooner).
+        XCTAssertEqual(list.first?.candidate.infoHash, mp3.candidate.infoHash)
+        // Prepared minutes ahead: the FLAC.
+        XCTAssertEqual(ReleaseMatching.prefetchOrder(list).first?.candidate.infoHash, flac.candidate.infoHash)
+    }
+
+    func testBarelySeededFlacStaysBehind() {
+        let mp3 = ranked("[MP3 320]", seeders: 500, hash: "A")
+        let flac = ranked("[FLAC]", seeders: 1, hash: "B")
+        let order = ReleaseMatching.prefetchOrder([mp3, flac])
+        XCTAssertEqual(order.first?.candidate.infoHash, mp3.candidate.infoHash)
+    }
+
+    func testTiesKeepTheRanking() {
+        let a = ranked("[FLAC]", seeders: 50, hash: "A")
+        let b = ranked("[FLAC]", seeders: 20, hash: "B")
+        XCTAssertEqual(ReleaseMatching.prefetchOrder([a, b]).map(\.candidate.infoHash),
+                       [a.candidate.infoHash, b.candidate.infoHash])
+    }
+}

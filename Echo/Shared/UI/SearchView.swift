@@ -49,7 +49,13 @@ struct SearchView: View {
         // Apple TV: the tab names the page; the bar's title would float,
         // faded, over the results.
         .monoNavigationTitle("Rechercher")
+        #if os(iOS)
+        // Bound so that tapping the Rechercher tab opens the field with its
+        // keyboard (PhoneRoot), as in Apple Music.
+        .searchable(text: $model.query, isPresented: $model.fieldActive, prompt: "Artistes, albums, titres")
+        #else
         .searchable(text: $model.query, prompt: "Artistes, albums, titres")
+        #endif
         #if os(iOS)
         // Names, not sentences: « stromae » stays as typed, in the field
         // and in the recent searches.
@@ -339,6 +345,9 @@ final class SearchModel {
     }
 
     var query = ""
+    /// The search field is active, keyboard up (iOS: set when the
+    /// Rechercher tab is chosen).
+    var fieldActive = false
     var results = SearchResults.empty
     /// hearthis.at sets for the query, loaded after the catalog's results.
     var sets: [DJSet] = []

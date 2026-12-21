@@ -81,6 +81,39 @@ final class SourceRaceTests: XCTestCase {
         XCTAssertEqual(youtube.ready(.direct, now: 2), .drop)
     }
 
+    func testSoundCloudFoundHoldsYouTube() {
+        var race = SourceRace()
+        race.holdForDirect(now: 0)
+        XCTAssertEqual(race.ready(.youtube, now: 1), .wait(SourceRace.directHold - 1))
+        XCTAssertEqual(race.ready(.direct, now: 2), .play)
+        XCTAssertEqual(race.ready(.youtube, now: 2.5), .drop)
+    }
+
+    func testSoundCloudFailedLetsYouTubePlay() {
+        var race = SourceRace()
+        race.holdForDirect(now: 0)
+        race.releaseDirectHold()
+        XCTAssertEqual(race.ready(.youtube, now: 1), .play)
+        // The torrent hold is a separate one: lifting SoundCloud's keeps it.
+        var both = SourceRace()
+        both.holdForKnownTorrent(now: 0)
+        both.holdForDirect(now: 0)
+        both.releaseDirectHold()
+        XCTAssertEqual(both.ready(.youtube, now: 1), .wait(SourceRace.knownTorrentHold - 1))
+    }
+
+    func testTorrentBehindSoundCloudFollowsTheMode() {
+        var keep = SourceRace(mode: .firstReadyKeepTorrent)
+        XCTAssertEqual(keep.ready(.direct, now: 1), .play)
+        XCTAssertEqual(keep.ready(.torrent, now: 2), .keepInBackground)
+        var switching = SourceRace(mode: .firstReadyThenSwitch)
+        XCTAssertEqual(switching.ready(.direct, now: 1), .play)
+        XCTAssertEqual(switching.ready(.torrent, now: 2), .switchWhenComplete)
+        var only = SourceRace(mode: .firstReadyOnly)
+        XCTAssertEqual(only.ready(.direct, now: 1), .play)
+        XCTAssertEqual(only.ready(.torrent, now: 2), .drop)
+    }
+
     func testTorrentsEndedClearsPendingAndHold() {
         var race = SourceRace()
         race.holdForKnownTorrent(now: 0)

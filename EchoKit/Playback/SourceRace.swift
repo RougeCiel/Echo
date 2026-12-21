@@ -39,11 +39,15 @@ public struct SourceRace: Sendable, Equatable {
 
     /// A torrent on disk or prepared starts in about a second: YouTube waits this long for it.
     public static let knownTorrentHold: TimeInterval = 4
+    /// SoundCloud found the track (AAC 160 kbit/s, better than YouTube's 128): YouTube
+    /// waits this long for its file.
+    public static let directHold: TimeInterval = 3
 
     public let mode: SourceStartMode
     public private(set) var winner: Source?
     public private(set) var torrentsFailed = false
     private var holdUntil: TimeInterval?
+    private var directHoldUntil: TimeInterval?
 
     public init(mode: SourceStartMode = .default) { self.mode = mode }
 
@@ -52,6 +56,12 @@ public struct SourceRace: Sendable, Equatable {
 
     /// The known torrent failed: YouTube no longer waits.
     public mutating func releaseHold() { holdUntil = nil }
+
+    /// A direct source of better quality than YouTube is on its way: YouTube gives it a head start.
+    public mutating func holdForDirect(now: TimeInterval) { directHoldUntil = now + Self.directHold }
+
+    /// That direct source failed: YouTube no longer waits for it.
+    public mutating func releaseDirectHold() { directHoldUntil = nil }
 
     /// Every torrent of the track failed or none was found.
     public mutating func torrentsEnded() {
@@ -65,11 +75,14 @@ public struct SourceRace: Sendable, Equatable {
     /// `source` is ready to play at `now` (a monotonic clock in seconds).
     public mutating func ready(_ source: Source, now: TimeInterval) -> Claim {
         guard let winner else {
-            if source == .youtube, let until = holdUntil, now < until { return .wait(until - now) }
+            if source == .youtube, let until = [holdUntil, directHoldUntil].compactMap({ $0 }).max(), now < until {
+                return .wait(until - now)
+            }
             self.winner = source
             return .play
         }
-        guard winner == .youtube, source == .torrent else { return .drop }
+        // A torrent ready behind YouTube or a direct source (SoundCloud) goes on as the mode says.
+        guard winner != .torrent, source == .torrent else { return .drop }
         switch mode {
         case .firstReadyKeepTorrent: return .keepInBackground
         case .firstReadyThenSwitch: return .switchWhenComplete

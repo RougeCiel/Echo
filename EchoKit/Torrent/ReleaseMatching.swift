@@ -135,8 +135,28 @@ public enum ReleaseMatching {
         if c.size > 2_500_000_000, !parsed.isCollection, parsed.bitDepth != 24 { score -= 30 }
 
         // Health.
-        score += min(40, log2(Double(c.seeders) + 1) * 8)
+        score += health(c.seeders)
         return score
+    }
+
+    /// The points for a torrent's seeders: up to 40, from about 180 seeders.
+    static func health(_ seeders: Int) -> Double { min(40, log2(Double(max(0, seeders)) + 1) * 8) }
+
+    /// Seeders enough to download the next track's file in the minutes before it plays.
+    public static let prefetchSeeders = 5
+
+    /// The ranking for the next track, prepared while the current one plays: with
+    /// minutes ahead, seeders past `prefetchSeeders` no longer count, so the best
+    /// encoding for the target comes first (a FLAC before a better-seeded MP3),
+    /// while a torrent with fewer seeders still loses points. The current track
+    /// keeps `rank`'s order (the first one ready plays). Ties keep that order.
+    public static func prefetchOrder(_ ranked: [Ranked]) -> [Ranked] {
+        let cap = health(prefetchSeeders)
+        return ranked.enumerated()
+            .map { (n: $0.offset, r: $0.element,
+                    s: $0.element.score - health($0.element.candidate.seeders) + min(health($0.element.candidate.seeders), cap)) }
+            .sorted { $0.s != $1.s ? $0.s > $1.s : $0.n < $1.n }
+            .map(\.r)
     }
 }
 

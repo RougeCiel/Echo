@@ -120,13 +120,9 @@ struct LibraryTilesGrid: View {
         .padding(.horizontal, Metrics.pagePadding)
     }
 
-    /// The page's name on the Mac; the shorter one on Apple TV and iOS,
-    /// where the longer one was cut on a small iPhone.
-    #if os(macOS)
-    private static let downloadsTitle = "Téléchargements"
-    #else
+    /// The short name everywhere: « Téléchargements » was cut on a small
+    /// iPhone and in a narrow Mac window.
     private static let downloadsTitle = "Téléchargés"
-    #endif
 
     private var downloadsDetail: String {
         if !downloads.jobs.isEmpty { return "\(Format.number(downloads.jobs.count)) en cours" }
