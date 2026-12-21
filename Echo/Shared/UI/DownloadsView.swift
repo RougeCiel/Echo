@@ -102,7 +102,7 @@ struct DownloadsView: View {
                     }
                     #endif
                     if !downloads.library.releases.isEmpty {
-                        Text("\(downloads.library.releases.count) album\(downloads.library.releases.count > 1 ? "s" : "") · \(Format.bytes(downloads.library.totalBytes))")
+                        Text("\(Format.number(downloads.library.releases.count)) album\(downloads.library.releases.count > 1 ? "s" : "") · \(Format.bytes(downloads.library.totalBytes))")
                             .foregroundStyle(Mono.mutedForeground)
                     }
                 }

@@ -29,7 +29,7 @@ struct EchoApp: App {
         NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification,
                                                object: nil, queue: .main) { _ in
             MainActor.assumeIsolated {
-                Self.flushStores()
+                Self.flushStores(synchronously: true)
                 SyncCenter.shared.wentInactive()
             }
         }
@@ -61,11 +61,11 @@ struct EchoApp: App {
         #endif
     }
 
-    /// Writes what is still waiting to be saved.
-    private static func flushStores() {
+    /// Writes what is still waiting to be saved; `synchronously` at quit.
+    private static func flushStores(synchronously: Bool = false) {
         LibraryStore.shared.flush()
         TasteStore.shared.flush()
-        StatsStore.shared.flush()
+        StatsStore.shared.flush(synchronously: synchronously)
         MixStore.shared.flush()
     }
 }
@@ -73,7 +73,7 @@ struct EchoApp: App {
 #if os(macOS)
 /// One window, as Music: no New Window (its sheets, bound to shared state,
 /// would show in every window). Réglages… and Rechercher go to the sidebar's
-/// sections, not while a sheet is up over the window. Space and Cmd-arrows are handled outside text fields by
+/// sections, not while a sheet is up over the window. Space and the Cmd-arrows (volume included) are handled outside text fields by
 /// `MacNavigation.installKeyMonitor`, so the menu shows no shortcut for them.
 private struct MacCommands: Commands {
     let player: PlayerController
@@ -111,6 +111,11 @@ private struct MacCommands: Commands {
                 .disabled(!player.hasNext)
             Button("Titre précédent") { player.previous() }
                 .disabled(player.current == nil)
+            Divider()
+            Button("Augmenter le volume") { player.stepVolume(by: 0.1) }
+                .disabled(player.outputGain >= 1)
+            Button("Diminuer le volume") { player.stepVolume(by: -0.1) }
+                .disabled(player.outputGain <= 0)
         }
     }
 

@@ -592,7 +592,7 @@ struct PlaylistTrackPicker: View {
         switch draft.tracks.count {
         case 0: return "Aucun titre"
         case 1: return "1 titre ajouté"
-        case let n: return "\(n) titres ajoutés"
+        case let n: return "\(Format.number(n)) titres ajoutés"
         }
     }
 
@@ -758,7 +758,7 @@ struct AddTracksSheet: View {
         if !tracks.isEmpty {
             store.update { $0.add(tracks, to: playlist.id) }
             ToastCenter.shared.show(tracks.count == 1 ? "1 titre ajouté à « \(playlist.name) »"
-                                                      : "\(tracks.count) titres ajoutés à « \(playlist.name) »",
+                                                      : "\(Format.number(tracks.count)) titres ajoutés à « \(playlist.name) »",
                                     symbol: "checkmark")
         }
         dismiss()

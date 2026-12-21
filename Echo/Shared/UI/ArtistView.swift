@@ -205,7 +205,7 @@ struct ArtistView: View {
             }
             let count = a.albums.count + a.singles.count + a.compilations.count
             if count > 0 {
-                Text(count > 1 ? "\(count) sorties" : "1 sortie")
+                Text(count > 1 ? "\(Format.number(count)) sorties" : "1 sortie")
                     .font(MonoFont.secondary)
                     .foregroundStyle(Mono.mutedForeground)
             }

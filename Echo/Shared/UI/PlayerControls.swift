@@ -273,6 +273,15 @@ struct VolumeSlider: View {
         UserDefaults.standard.set(Double(player.outputGain), forKey: PlayerController.volumeKey)
     }
 }
+
+extension PlayerController {
+    /// Cmd-↑ / Cmd-↓ and the Lecture menu: a tenth up or down, kept as the
+    /// slider keeps it.
+    func stepVolume(by delta: Float) {
+        outputGain = min(max(((outputGain + delta) * 10).rounded() / 10, 0), 1)
+        UserDefaults.standard.set(Double(outputGain), forKey: Self.volumeKey)
+    }
+}
 #endif
 
 // MARK: - Tool buttons

@@ -83,16 +83,40 @@ struct PageBackdrop: View {
 struct SectionHeader<Trailing: View>: View {
     let title: String
     @ViewBuilder var trailing: Trailing
+    #if os(iOS)
+    @Environment(\.dynamicTypeSize) private var typeSize
+    #endif
 
     var body: some View {
+        #if os(iOS)
+        // At accessibility sizes side by side, both would hyphenate.
+        if typeSize.isAccessibilitySize {
+            VStack(alignment: .leading, spacing: 4) {
+                titleText
+                trailing
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        } else {
+            row
+        }
+        #else
+        row
+        #endif
+    }
+
+    private var row: some View {
         HStack(alignment: .firstTextBaseline) {
-            Text(title)
-                .font(MonoFont.sectionTitle)
-                .foregroundStyle(Mono.foreground)
-                .accessibilityAddTraits(.isHeader)
+            titleText
             Spacer(minLength: 12)
             trailing
         }
+    }
+
+    private var titleText: some View {
+        Text(title)
+            .font(MonoFont.sectionTitle)
+            .foregroundStyle(Mono.foreground)
+            .accessibilityAddTraits(.isHeader)
     }
 }
 

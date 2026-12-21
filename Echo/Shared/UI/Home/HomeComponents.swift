@@ -117,7 +117,13 @@ struct PosterCard: View {
             Text(title)
                 .font(MonoFont.body.weight(.semibold))
                 .foregroundStyle(Mono.foreground)
+                #if os(tvOS)
                 .lineLimit(1)
+                #else
+                // Two lines, as in Apple Music (« … (Drumless Edition) »);
+                // shelves and grids align their cards at the top.
+                .lineLimit(2)
+                #endif
             if let subtitle, !subtitle.isEmpty {
                 Text(subtitle)
                     .font(MonoFont.secondary)
@@ -145,8 +151,16 @@ extension PosterCard {
     }
 
     init(artist: ArtistSummary, width: CGFloat = HomeMetrics.poster) {
-        self.init(artworkURL: artist.avatarURL, title: artist.name, subtitle: "Artiste", width: width, circle: true)
+        self.init(artworkURL: artist.avatarURL, title: artist.name, subtitle: Self.artistSubtitle, width: width, circle: true)
     }
+
+    /// Under an artist's name: none but on Apple TV, as every artist shelf
+    /// and grid already says « Artistes ».
+    #if os(tvOS)
+    static let artistSubtitle: String? = "Artiste"
+    #else
+    static let artistSubtitle: String? = nil
+    #endif
 }
 
 // MARK: - Quick picks

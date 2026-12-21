@@ -59,7 +59,7 @@ private struct ReleaseCardMenu: View {
 }
 #endif
 
-/// An artist's card: round avatar, centred name, "Artiste".
+/// An artist's card: round avatar, centred name ("Artiste" under it on Apple TV).
 struct ArtistCard: View {
     let name: String
     let avatarURL: URL?
@@ -67,7 +67,7 @@ struct ArtistCard: View {
     var id: String? = nil
 
     var body: some View {
-        PosterCard(artworkURL: avatarURL, title: name, subtitle: "Artiste", width: Metrics.artistCardWidth, circle: true)
+        PosterCard(artworkURL: avatarURL, title: name, subtitle: PosterCard.artistSubtitle, width: Metrics.artistCardWidth, circle: true)
             #if os(macOS)
             .contextMenu {
                 if let id { ArtistCardMenu(artist: FollowedArtist(id: id, name: name, avatarURL: avatarURL)) }

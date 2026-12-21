@@ -43,7 +43,7 @@ struct LibraryFilterBar: View {
                         HStack(spacing: 6 * Metrics.scale) {
                             Text(f.rawValue)
                             if let n = counts[f], n > 0 {
-                                Text("\(n)").monospacedDigit().opacity(0.55)
+                                Text(Format.number(n)).monospacedDigit().opacity(0.55)
                             }
                         }
                     }
@@ -106,7 +106,7 @@ struct LibraryTilesGrid: View {
             tile(.liked, symbol: "heart.fill", colors: [rgb(0.42, 0.16, 0.62), rgb(0.13, 0.40, 0.90)], title: "Titres aimés",
                  detail: library.likedTracks.isEmpty ? "Aucun titre" : Format.titles(library.likedTracks.count))
             tile(.downloads, symbol: "arrow.down.circle.fill", colors: [rgb(0.10, 0.58, 0.30), rgb(0.05, 0.53, 0.55)],
-                 title: "Téléchargés", detail: downloadsDetail)
+                 title: Self.downloadsTitle, detail: downloadsDetail)
             tile(.history, symbol: "clock.arrow.circlepath", colors: [rgb(0.91, 0.38, 0.13), rgb(0.85, 0.53, 0.05)],
                  title: "Historique", detail: library.recentTracks(limit: 1).first?.title ?? "Rien écouté")
             tile(.recap, symbol: "chart.bar.xaxis", colors: [rgb(0.42, 0.16, 0.62), rgb(0.86, 0.22, 0.42)],
@@ -115,10 +115,17 @@ struct LibraryTilesGrid: View {
         .padding(.horizontal, Metrics.pagePadding)
     }
 
+    /// The page's name (Apple TV keeps its shorter one).
+    #if os(tvOS)
+    private static let downloadsTitle = "Téléchargés"
+    #else
+    private static let downloadsTitle = "Téléchargements"
+    #endif
+
     private var downloadsDetail: String {
-        if !downloads.jobs.isEmpty { return "\(downloads.jobs.count) en cours" }
+        if !downloads.jobs.isEmpty { return "\(Format.number(downloads.jobs.count)) en cours" }
         let n = downloads.library.releases.count
-        return n == 0 ? "Rien hors ligne" : (n == 1 ? "1 album" : "\(n) albums")
+        return n == 0 ? "Rien hors ligne" : (n == 1 ? "1 album" : "\(Format.number(n)) albums")
     }
 
     private func rgb(_ r: Double, _ g: Double, _ b: Double) -> Color { Color(red: r, green: g, blue: b) }
@@ -802,11 +809,11 @@ struct PlaylistsSection: View {
                 if limited, let showAll {
                     // No colour of its own: on Apple TV the focused button turns it dark.
                     Button(action: showAll) {
-                        Text("Tout afficher (\(total))")
+                        Text("Tout afficher (\(Format.number(total)))")
                             .font(MonoFont.secondary.weight(.semibold))
                     }
                     .monoInlineActionStyle()
-                    .accessibilityLabel(total == 1 ? "Afficher la playlist" : "Afficher les \(total) playlists")
+                    .accessibilityLabel(total == 1 ? "Afficher la playlist" : "Afficher les \(Format.number(total)) playlists")
                 } else if !entries.isEmpty {
                     // Together, also when the header stacks.
                     HStack(spacing: 4 * Metrics.scale) {

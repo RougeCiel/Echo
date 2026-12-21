@@ -250,7 +250,8 @@ final class MacNavigation {
         return nil
     }
 
-    /// Space (play/pause) and Cmd-→ / Cmd-← (next/previous), as in Music,
+    /// Space (play/pause), Cmd-→ / Cmd-← (next/previous) and Cmd-↑ / Cmd-↓
+    /// (volume), as in Music,
     /// but only outside text fields: as menu shortcuts they came before the
     /// field editor, so a space typed in a search went to the player and
     /// Cmd-arrows skipped tracks instead of moving the cursor. Not over a sheet.
@@ -271,6 +272,16 @@ final class MacNavigation {
             }
             let handled = MainActor.assumeIsolated { () -> Bool in
                 let player = PlayerController.shared
+                switch (keyCode, modifiers) {
+                case (126, [.command]):
+                    player.stepVolume(by: 0.1)
+                    return true
+                case (125, [.command]):
+                    player.stepVolume(by: -0.1)
+                    return true
+                default:
+                    break
+                }
                 guard player.current != nil else { return false }
                 switch (keyCode, modifiers) {
                 case (49, []):

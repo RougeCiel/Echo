@@ -174,7 +174,7 @@ final class HomeModel {
         let liked = library.likedTracks
         if liked.count >= 8, !hasFavorites {
             extras.append(HomeMix(kind: .liked, title: "Titres aimés",
-                                  subtitle: "\(liked.count) titres, dans un nouvel ordre", artworkURL: liked.first?.item.artworkURL))
+                                  subtitle: "\(Format.number(liked.count)) titres, dans un nouvel ordre", artworkURL: liked.first?.item.artworkURL))
         }
         // Artists and genres in turn, the extras in between.
         var out: [HomeMix] = []

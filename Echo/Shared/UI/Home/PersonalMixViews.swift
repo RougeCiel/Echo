@@ -250,16 +250,27 @@ struct MixView: View {
 
     private var color: Color { kind?.color ?? MixWish.color }
 
+    private var title: String { kind?.title ?? mix?.title ?? "J'ai envie de…" }
+
     var body: some View {
         Group {
             if let mix {
                 page(mix)
+                    #if os(iOS)
+                    // The bar's title once the header's is gone, as on playlists.
+                    .modifier(ScrollRevealedTitle(title: title, after: Metrics.headerArtwork * 0.8 + 90))
+                    #endif
             } else {
                 unavailable
+                    #if os(iOS)
+                    .navigationTitle(title)
+                    #endif
             }
         }
         .background { backdrop }
-        .monoNavigationTitle(kind?.title ?? mix?.title ?? "J'ai envie de…")
+        #if !os(iOS)
+        .monoNavigationTitle(title)
+        #endif
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         #endif

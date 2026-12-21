@@ -87,12 +87,17 @@ final class StatsStore {
     }
 
     /// Shows and writes the numbers now (the recap opening, the app leaving).
-    func flush() {
+    /// `synchronously` writes before returning: at quit a detached task may never run.
+    func flush(synchronously: Bool = false) {
         saveTask?.cancel()
         saveTask = nil
         stats = others.map { live.adding($0) } ?? live
         let snapshot = live
         let url = url
-        Task.detached(priority: .utility) { try? snapshot.save(to: url) }
+        if synchronously {
+            try? snapshot.save(to: url)
+        } else {
+            Task.detached(priority: .utility) { try? snapshot.save(to: url) }
+        }
     }
 }

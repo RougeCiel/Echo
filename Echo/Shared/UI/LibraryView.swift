@@ -338,13 +338,13 @@ private struct LibrarySearchResults: View {
                 if all && results.tracks.count > 5 {
                     #if os(tvOS)
                     Button { withAnimation { scope = .tracks } } label: {
-                        Text("Afficher les \(results.tracks.count) titres")
+                        Text("Afficher les \(Format.number(results.tracks.count)) titres")
                             .monoMutedLinkForeground()
                             .libraryRowLabel()
                     }
                     .libraryListRow()
                     #else
-                    Button("Afficher les \(results.tracks.count) titres") { withAnimation { scope = .tracks } }
+                    Button("Afficher les \(Format.number(results.tracks.count)) titres") { withAnimation { scope = .tracks } }
                         .foregroundStyle(Mono.mutedForeground)
                         .monoRow()
                     #endif
@@ -715,13 +715,13 @@ struct PlaylistView: View {
             .scrollContentBackground(.hidden)
             #endif
             .background(Mono.background.ignoresSafeArea())
-            // tvOS: the header shows the name; the bar's would float, faded,
-            // over the page.
             // The bar's title once the header's is gone, as on catalog playlists
             // (none on tvOS: the header shows the name).
             .modifier(ScrollRevealedTitle(title: playlist.name, after: Metrics.headerArtwork * 0.7 + 90))
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
+            // iPad: rows stop on a firm edge under the inline title, as in Réglages.
+            .settingsTitleEdge()
             .toolbar {
                 if !playlist.tracks.isEmpty { EditButton() }
             }
@@ -1048,7 +1048,7 @@ struct AddToPlaylistSheet: View {
                     Button {
                         store.update { $0.add(tracks, to: playlist.id) }
                         ToastCenter.shared.show(tracks.count == 1 ? "Ajouté à « \(playlist.name) »"
-                                                                  : "\(tracks.count) titres ajoutés à « \(playlist.name) »",
+                                                                  : "\(Format.number(tracks.count)) titres ajoutés à « \(playlist.name) »",
                                                 symbol: "checkmark")
                         dismiss()
                     } label: {
@@ -1082,7 +1082,7 @@ struct AddToPlaylistSheet: View {
                 guard let name else { return }
                 Task {
                     try? await Task.sleep(for: .milliseconds(600))
-                    ToastCenter.shared.show(count == 1 ? "Ajouté à « \(name) »" : "\(count) titres ajoutés à « \(name) »",
+                    ToastCenter.shared.show(count == 1 ? "Ajouté à « \(name) »" : "\(Format.number(count)) titres ajoutés à « \(name) »",
                                             symbol: "checkmark")
                 }
             })
@@ -1397,7 +1397,7 @@ private struct FollowedArtistsGrid: View {
                                   alignment: .leading, spacing: 20 * Metrics.scale) {
                             ForEach(artists, id: \.item.id) { saved in
                                 NavigationLink(value: ArtistLink(id: saved.item.id)) {
-                                    PosterCard(artworkURL: saved.item.avatarURL, title: saved.item.name, subtitle: "Artiste", width: card, circle: true)
+                                    PosterCard(artworkURL: saved.item.avatarURL, title: saved.item.name, subtitle: PosterCard.artistSubtitle, width: card, circle: true)
                                 }
                                 .buttonStyle(MonoCardButtonStyle())
                             }

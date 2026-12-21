@@ -5,6 +5,9 @@ import Observation
 #if canImport(UIKit)
 import UIKit
 #endif
+#if os(macOS)
+import SystemConfiguration
+#endif
 
 /// Keeps the library, the history, the recap and the tastes the same on the
 /// listener's devices, without a server or an account: through a folder they
@@ -365,7 +368,8 @@ final class SyncCenter {
 
     static var defaultName: String {
         #if os(macOS)
-        Host.current().localizedName ?? "Mac"
+        // Not Host.current(): it can wait on DNS, on the main thread at launch.
+        SCDynamicStoreCopyComputerName(nil, nil) as String? ?? "Mac"
         #else
         platform
         #endif

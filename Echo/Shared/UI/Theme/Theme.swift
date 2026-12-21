@@ -191,5 +191,6 @@ enum Format {
         }
     }
 
-    static func titles(_ count: Int) -> String { count > 1 ? "\(count) titres" : "\(count) titre" }
+    /// "4 016 titres".
+    static func titles(_ count: Int) -> String { count > 1 ? "\(number(count)) titres" : "\(count) titre" }
 }
