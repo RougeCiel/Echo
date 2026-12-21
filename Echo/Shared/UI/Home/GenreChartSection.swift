@@ -44,7 +44,7 @@ struct GenreChartSection: View {
 
     private var pills: some View {
         ScrollViewReader { reader in
-            ScrollView(.horizontal, showsIndicators: false) {
+            ScrollView(.horizontal, showsIndicators: shelfIndicators) {
                 HStack(spacing: 8 * Metrics.scale) {
                     ForEach(model.chartGenres) { g in
                         Button(g.name) { model.selectedGenreId = g.id }

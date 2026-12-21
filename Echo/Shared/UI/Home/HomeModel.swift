@@ -103,6 +103,40 @@ final class HomeModel {
         return Array(slides.filter { seen.insert($0.id).inserted }.prefix(9))
     }
 
+    // MARK: Library shelves
+
+    /// The shelves made from the library (quick picks, albums of the moment,
+    /// songs to rediscover), worked out again only when the plays or the
+    /// liked tracks change: each normalizes song titles, too slow to run on
+    /// every redraw of the page.
+    struct LibraryShelves {
+        var quickPicks: [Track] = []
+        var heavyRotation: [Release] = []
+        var rediscover: [Track] = []
+    }
+
+    @ObservationIgnored private var shelvesCache: (key: [String], shelves: LibraryShelves)?
+
+    func libraryShelves(_ library: UserLibrary) -> LibraryShelves {
+        let last: String = library.history.first.map { "\($0.track.id)@\($0.playedAt.timeIntervalSinceReferenceDate)" } ?? ""
+        let liked: [String] = [String(library.likedTracks.count),
+                               library.likedTracks.first?.item.id ?? "", library.likedTracks.last?.item.id ?? ""]
+        let key: [String] = [String(library.history.count), last] + liked
+        if let cache = shelvesCache, cache.key == key { return cache.shelves }
+        var songs = Set<String>()
+        var releases = Set<String>()
+        // The same song heard from two releases shows once, and an album once.
+        let picks = library.recentTracks(limit: 40)
+            .filter { songs.insert(TextNormalizer.songKey(title: $0.title, artist: $0.primaryArtist)).inserted }
+            .filter { $0.releaseId.map { releases.insert($0).inserted } ?? true }
+            .prefix(8).map { $0 }
+        let shelves = LibraryShelves(quickPicks: picks,
+                                     heavyRotation: TasteEngine.heavyRotation(library),
+                                     rediscover: TasteEngine.rediscover(library))
+        shelvesCache = (key, shelves)
+        return shelves
+    }
+
     // MARK: Mixes
 
     /// "Vos mix": a mix per favourite artist (their radio: them and similar

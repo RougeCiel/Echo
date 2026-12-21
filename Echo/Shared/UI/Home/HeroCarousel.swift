@@ -48,6 +48,8 @@ struct HeroCarousel: View {
     /// The slide on show (its colour tints the page).
     @Binding var current: HeroSlide.ID?
     @State private var interacting = false
+    /// A finger is down on a slide (a tap does not change the scroll phase).
+    @State private var pressing = false
     /// The carousel's width, page margins included (nil until measured).
     @State private var width: CGFloat?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -70,32 +72,46 @@ struct HeroCarousel: View {
 
     var body: some View {
         VStack(spacing: 14 * Metrics.scale) {
-            ScrollView(.horizontal, showsIndicators: false) {
-                LazyHStack(spacing: spacing) {
-                    ForEach(slides) { slide in
-                        HeroSlideView(slide: slide, compact: compact, width: layout.slideWidth)
-                            .containerRelativeFrame(.horizontal, count: perPage, spacing: spacing)
+            ScrollViewReader { proxy in
+                ScrollView(.horizontal, showsIndicators: false) {
+                    LazyHStack(spacing: spacing) {
+                        ForEach(slides) { slide in
+                            #if os(tvOS)
+                            HeroSlideView(slide: slide, compact: compact, width: layout.slideWidth)
+                                .containerRelativeFrame(.horizontal, count: perPage, spacing: spacing)
+                            #else
+                            // A finger down on a slide holds the turn: the slide
+                            // under it is the one that opens.
+                            HeroSlideView(slide: slide, compact: compact, width: layout.slideWidth) { pressing = $0 }
+                                .containerRelativeFrame(.horizontal, count: perPage, spacing: spacing)
+                            #endif
+                        }
                     }
+                    .scrollTargetLayout()
+                    #if os(tvOS)
+                    .padding(.vertical, 30)
+                    #endif
                 }
-                .scrollTargetLayout()
+                .contentMargins(.horizontal, Metrics.pagePadding, for: .scrollContent)
+                .scrollTargetBehavior(.viewAligned(limitBehavior: .always))
                 #if os(tvOS)
-                .padding(.vertical, 30)
+                .scrollPosition(id: $current)
+                #else
+                // The slide on show is the one at the leading edge: without an
+                // anchor, the next slide of a pair counts as already in place, and
+                // turning to it leaves the carousel stuck mid-scroll.
+                .scrollPosition(id: $current, anchor: .leading)
+                #endif
+                .modifier(ScrollInteraction(interacting: $interacting))
+                #if os(tvOS)
+                .scrollClipDisabled()
+                #else
+                // New slide widths (rotation, Split View) keep the old pixel
+                // offset: the carousel lines up on the slide on show again.
+                .onChange(of: layout.slideWidth) { realign(proxy) }
+                .onChange(of: perPage) { realign(proxy) }
                 #endif
             }
-            .contentMargins(.horizontal, Metrics.pagePadding, for: .scrollContent)
-            .scrollTargetBehavior(.viewAligned(limitBehavior: .always))
-            #if os(tvOS)
-            .scrollPosition(id: $current)
-            #else
-            // The slide on show is the one at the leading edge: without an
-            // anchor, the next slide of a pair counts as already in place, and
-            // turning to it leaves the carousel stuck mid-scroll.
-            .scrollPosition(id: $current, anchor: .leading)
-            #endif
-            .modifier(ScrollInteraction(interacting: $interacting))
-            #if os(tvOS)
-            .scrollClipDisabled()
-            #endif
 
             #if !os(tvOS)
             if slides.count > perPage {
@@ -117,13 +133,37 @@ struct HeroCarousel: View {
         .onChange(of: slides.first?.id) { old, new in
             if current == nil || current == old { current = new }
         }
-        #endif
         .task(id: "\(current ?? "")|\(interacting)") { await advanceLater() }
+        #else
+        // Back from a slide's page, a scroll or a press that never ended
+        // (the page was pushed meanwhile) must not hold the turn for good.
+        .onAppear { interacting = false; pressing = false }
+        .onDisappear { interacting = false; pressing = false }
+        // Slides added in front move the one on show: the turn starts over.
+        .task(id: "\(current ?? "")|\(interacting || pressing)|\(slides.count)") { await advanceLater() }
+        #endif
     }
+
+    #if !os(tvOS)
+    /// Puts the slide on show back at the leading edge, at once, after the
+    /// slides changed width; a pair that grew past the last slide shows the
+    /// last pair.
+    private func realign(_ proxy: ScrollViewProxy) {
+        guard !slides.isEmpty else { return }
+        let target = slides[min(index, max(slides.count - perPage, 0))].id
+        if target != current { current = target }
+        // After the layout pass that gave the slides their new width.
+        Task { @MainActor in
+            var transaction = Transaction()
+            transaction.disablesAnimations = true
+            withTransaction(transaction) { proxy.scrollTo(target, anchor: .leading) }
+        }
+    }
+    #endif
 
     private func advanceLater() async {
         #if !os(tvOS)
-        guard !reduceMotion, !interacting, slides.count > perPage else { return }
+        guard !reduceMotion, !interacting, !pressing, slides.count > perPage else { return }
         try? await Task.sleep(for: Self.interval)
         guard !Task.isCancelled else { return }
         let next = index + 1 > slides.count - perPage ? 0 : index + 1
@@ -151,6 +191,9 @@ struct HeroLayout {
     /// Below this room beside the cover (narrow pairs, Split View halves),
     /// a wide slide's title takes a smaller size, so that it reads whole.
     static let minLargeTitleCaption: CGFloat = 240
+    /// A wide slide's height on an iPhone in landscape (about 230 pt between
+    /// the title bar and the mini player).
+    static let landscapePhoneHeight: CGFloat = 200
     /// The most of a wide slide its cover takes.
     static let maxCoverShare: CGFloat = 0.42
 
@@ -200,6 +243,18 @@ private struct ScrollInteraction: ViewModifier {
     }
 }
 
+#if !os(tvOS)
+/// The slides' button style, which also says when a finger is down.
+private struct PressReportingStyle: ButtonStyle {
+    let onPress: ((Bool) -> Void)?
+
+    func makeBody(configuration: Configuration) -> some View {
+        MonoTileButtonStyle(focusScale: 1.04).makeBody(configuration: configuration)
+            .onChange(of: configuration.isPressed) { _, pressed in onPress?(pressed) }
+    }
+}
+#endif
+
 /// A slide: the cover on its own colour, the type of item, its title, and a
 /// play disc. Tapping the slide opens the album or the playlist.
 struct HeroSlideView: View {
@@ -208,6 +263,21 @@ struct HeroSlideView: View {
     /// The slide's width, when known: the cover of a wide slide leaves its
     /// text room in it.
     var width: CGFloat? = nil
+    /// Told when a finger goes down on the slide and up again.
+    var onPress: ((Bool) -> Void)? = nil
+    #if os(iOS)
+    @Environment(\.verticalSizeClass) private var verticalClass
+    #endif
+
+    /// A wide slide's height: lower on an iPhone in landscape, so that the
+    /// whole slide shows between the title bar and the mini player.
+    private var wideHeight: CGFloat {
+        #if os(iOS)
+        verticalClass == .compact ? HeroLayout.landscapePhoneHeight : HomeMetrics.heroWideHeight
+        #else
+        HomeMetrics.heroWideHeight
+        #endif
+    }
 
     var body: some View {
         ArtworkTinted(url: slide.artworkURL) { tint in
@@ -224,7 +294,11 @@ struct HeroSlideView: View {
                     .modifier(FocusRing(cornerRadius: HomeMetrics.heroRadius))
                     .shadow(color: tint.shade(0.4).opacity(0.55), radius: 22, y: 12)
                 }
+                #if os(tvOS)
                 .buttonStyle(MonoTileButtonStyle(focusScale: 1.04))
+                #else
+                .buttonStyle(PressReportingStyle(onPress: onPress))
+                #endif
                 #if !os(tvOS)
                 play
                     .padding(compact ? 18 : 22 * Metrics.scale)
@@ -283,7 +357,7 @@ struct HeroSlideView: View {
     /// Wide screens: the cover on the left, the text beside it, on the cover's
     /// colour and a blur of it.
     private func wide(_ tint: ArtworkColor) -> some View {
-        let height = HomeMetrics.heroWideHeight
+        let height = wideHeight
         let inset = 24 * Metrics.scale
         #if os(tvOS)
         // Two slides share the TV's width: a smaller cover leaves the title room.
@@ -323,7 +397,9 @@ struct HeroSlideView: View {
                     .frame(maxHeight: .infinity, alignment: .bottomLeading)
                     .padding(.bottom, 4)
                 #else
-                caption(titleFont: titleFont)
+                // Three lines: a long title beside the cover of a pair
+                // reads whole rather than cut after two.
+                caption(titleFont: titleFont, titleLines: 3)
                     .frame(maxHeight: .infinity, alignment: .bottomLeading)
                     .padding(.bottom, 4)
                     .padding(.trailing, trailing)
@@ -335,7 +411,7 @@ struct HeroSlideView: View {
         .frame(height: height)
     }
 
-    private func caption(titleFont: Font) -> some View {
+    private func caption(titleFont: Font, titleLines: Int = 2) -> some View {
         VStack(alignment: .leading, spacing: 4 * Metrics.scale) {
             Text(slide.eyebrow.uppercased())
                 .font(MonoFont.eyebrow)
@@ -347,8 +423,8 @@ struct HeroSlideView: View {
             Text(slide.title)
                 .font(titleFont)
                 .foregroundStyle(.white)
-                .lineLimit(2)
-                .minimumScaleFactor(0.8)
+                .lineLimit(titleLines)
+                .minimumScaleFactor(titleLines > 2 ? 0.7 : 0.8)
             Text(slide.subtitle)
                 .font(MonoFont.secondary)
                 .foregroundStyle(.white.opacity(0.75))

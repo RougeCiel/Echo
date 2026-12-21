@@ -99,7 +99,7 @@ struct RecapView: View {
     }
 
     private var periodPicker: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
+        ScrollView(.horizontal, showsIndicators: shelfIndicators) {
             HStack(spacing: 8 * Metrics.scale) {
                 ForEach(periods, id: \.self) { p in
                     Button(Self.label(p)) { withAnimation(.easeInOut(duration: 0.2)) { period = p } }

@@ -537,9 +537,17 @@ private struct BubbleFace: View {
     let picked: Bool
     let placeholderSymbol: String
 
+    /// Deezer's stand-in for an artist without a photo (an empty picture
+    /// hash, "/images/artist//") is a bright white disc on the dark page:
+    /// the app's own dark placeholder shows instead.
+    private var picture: URL? {
+        guard let url = artist.avatarURL, !url.absoluteString.contains("/images/artist//") else { return nil }
+        return url
+    }
+
     var body: some View {
         VStack(spacing: 6 * Metrics.scale) {
-            ArtworkView(url: artist.avatarURL, circle: true, placeholderSymbol: placeholderSymbol)
+            ArtworkView(url: picture, circle: true, placeholderSymbol: placeholderSymbol)
                 .frame(width: 84 * Metrics.scale, height: 84 * Metrics.scale)
                 .overlay {
                     Circle().stroke(Mono.foreground, lineWidth: picked ? 3 : 0)

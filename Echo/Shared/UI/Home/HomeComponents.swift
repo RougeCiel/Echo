@@ -158,7 +158,13 @@ struct QuickPicksGrid: View {
     let tracks: [Track]
     #if os(iOS)
     @Environment(\.horizontalSizeClass) private var sizeClass
-    private var columns: Int { sizeClass == .regular ? 4 : HomeMetrics.quickPickColumns }
+    @Environment(\.dynamicTypeSize) private var typeSize
+    /// Half the columns at accessibility text sizes (one on an iPhone): more
+    /// cut the titles to a few letters.
+    private var columns: Int {
+        let columns = sizeClass == .regular ? 4 : HomeMetrics.quickPickColumns
+        return typeSize.isAccessibilitySize ? max(columns / 2, 1) : columns
+    }
     #else
     private let columns = HomeMetrics.quickPickColumns
     #endif
@@ -236,7 +242,7 @@ struct RankedTrackColumns: View {
     private var textInset: CGFloat { (ranked ? 62 : 26) * Metrics.scale + Metrics.rowArtwork }
 
     var body: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
+        ScrollView(.horizontal, showsIndicators: shelfIndicators) {
             LazyHStack(alignment: .top, spacing: 16 * Metrics.scale) {
                 ForEach(Array(stride(from: 0, to: tracks.count, by: rows)), id: \.self) { start in
                     column(from: start)
@@ -429,35 +435,49 @@ struct HomeBackdrop: View {
 
 /// Grey blocks in the shape of the page while the catalog answers.
 struct HomeSkeleton: View {
+    enum Part { case all, hero, shelves }
+    var part = Part.all
     @State private var dimmed = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         VStack(alignment: .leading, spacing: Metrics.sectionSpacing) {
-            RoundedRectangle(cornerRadius: HomeMetrics.heroRadius, style: .continuous)
-                .fill(Mono.card)
-                .frame(height: HomeMetrics.heroWideHeight * (Metrics.scale == 1 ? 1.3 : 1))
-                .padding(.horizontal, Metrics.pagePadding)
-            ForEach(0..<2, id: \.self) { _ in
-                VStack(alignment: .leading, spacing: 14 * Metrics.scale) {
-                    RoundedRectangle(cornerRadius: 4).fill(Mono.card)
-                        .frame(width: 180 * Metrics.scale, height: 22 * Metrics.scale)
-                    HStack(spacing: 16 * Metrics.scale) {
-                        ForEach(0..<6, id: \.self) { _ in
-                            RoundedRectangle(cornerRadius: HomeMetrics.posterRadius, style: .continuous).fill(Mono.card)
-                                .frame(width: HomeMetrics.poster, height: HomeMetrics.poster)
-                        }
-                    }
-                }
-                .padding(.horizontal, Metrics.pagePadding)
+            if part != .shelves {
+                RoundedRectangle(cornerRadius: HomeMetrics.heroRadius, style: .continuous)
+                    .fill(Mono.card)
+                    .frame(height: HomeMetrics.heroWideHeight * (Metrics.scale == 1 ? 1.3 : 1))
+                    .padding(.horizontal, Metrics.pagePadding)
             }
+            if part != .hero { shelves }
         }
+        #if os(tvOS)
         .frame(maxWidth: .infinity, alignment: .leading)
+        #else
+        // The page's width, whatever the row of six posters asks: wider, it
+        // widened the whole page, shifted left and cut (iPhone, iPad).
+        .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+        #endif
         .clipped()
         .opacity(dimmed ? 0.45 : 1)
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.9).repeatForever(autoreverses: true), value: dimmed)
         .onAppear { dimmed = true }
         .accessibilityElement()
         .accessibilityLabel("Chargement")
+    }
+
+    private var shelves: some View {
+        ForEach(0..<2, id: \.self) { _ in
+            VStack(alignment: .leading, spacing: 14 * Metrics.scale) {
+                RoundedRectangle(cornerRadius: 4).fill(Mono.card)
+                    .frame(width: 180 * Metrics.scale, height: 22 * Metrics.scale)
+                HStack(spacing: 16 * Metrics.scale) {
+                    ForEach(0..<6, id: \.self) { _ in
+                        RoundedRectangle(cornerRadius: HomeMetrics.posterRadius, style: .continuous).fill(Mono.card)
+                            .frame(width: HomeMetrics.poster, height: HomeMetrics.poster)
+                    }
+                }
+            }
+            .padding(.horizontal, Metrics.pagePadding)
+        }
     }
 }

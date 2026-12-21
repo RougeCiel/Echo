@@ -13,18 +13,83 @@ struct ReleaseCard: View {
 
     var body: some View {
         PosterCard(release: release, width: Metrics.cardWidth, showsArtist: showsArtist)
+            #if os(macOS)
+            .contextMenu { ReleaseCardMenu(release: release) }
+            #endif
     }
 }
+
+#if os(macOS)
+/// A right-click on an album's card (Mac): what its page's buttons do.
+private struct ReleaseCardMenu: View {
+    @Environment(PlayerController.self) private var player
+    @State private var library = LibraryStore.shared
+    let release: Release
+
+    var body: some View {
+        Button { play(shuffled: false) } label: { Label("Lire", systemImage: "play.fill") }
+        Button { play(shuffled: true) } label: { Label("Aléatoire", systemImage: "shuffle") }
+        Divider()
+        let saved = library.library.isSaved(release: release.id)
+        Button { library.update { $0.toggleSave(release) } } label: {
+            Label(saved ? "Retirer de la bibliothèque" : "Ajouter à la bibliothèque",
+                  systemImage: saved ? "heart.slash" : "heart")
+        }
+    }
+
+    private func play(shuffled: Bool) {
+        Task {
+            let tracks = (try? await Catalog.shared.release(id: release.id).tracks) ?? []
+            guard !tracks.isEmpty else { return }
+            if shuffled { player.playShuffled(tracks) } else { player.play(tracks) }
+        }
+    }
+}
+#endif
 
 /// An artist's card: round avatar, centred name, "Artiste".
 struct ArtistCard: View {
     let name: String
     let avatarURL: URL?
+    /// The artist's id, when known: a right-click on the Mac follows them.
+    var id: String? = nil
 
     var body: some View {
         PosterCard(artworkURL: avatarURL, title: name, subtitle: "Artiste", width: Metrics.artistCardWidth, circle: true)
+            #if os(macOS)
+            .contextMenu {
+                if let id { ArtistCardMenu(artist: FollowedArtist(id: id, name: name, avatarURL: avatarURL)) }
+            }
+            #endif
     }
 }
+
+#if os(macOS)
+/// A right-click on an artist's card (Mac): their radio, follow or not.
+private struct ArtistCardMenu: View {
+    @Environment(PlayerController.self) private var player
+    @State private var library = LibraryStore.shared
+    let artist: FollowedArtist
+
+    var body: some View {
+        Button { player.startRadio(artist: ArtistRef(id: artist.id, name: artist.name)) } label: {
+            Label("Radio", systemImage: "dot.radiowaves.left.and.right")
+        }
+        let following = library.library.isFollowing(artist.id)
+        Button { library.update { $0.toggleFollow(artist) } } label: {
+            Label(following ? "Ne plus suivre" : "Suivre", systemImage: following ? "person.badge.minus" : "person.badge.plus")
+        }
+    }
+}
+#endif
+
+/// Shelves show their scroll bar on the Mac: a mouse wheel does not scroll
+/// sideways, and the bar is the visible way to the cards past the edge.
+#if os(macOS)
+let shelfIndicators = true
+#else
+let shelfIndicators = false
+#endif
 
 /// A titled horizontal row of cards (the web's card grids, as a shelf).
 struct Shelf<Item: Identifiable, Card: View>: View {
@@ -54,7 +119,7 @@ struct Shelf<Item: Identifiable, Card: View>: View {
                 // a card scrolled far right lands on it, not on the shelf above.
                 .focusSection()
                 #endif
-                ScrollView(.horizontal, showsIndicators: false) {
+                ScrollView(.horizontal, showsIndicators: shelfIndicators) {
                     LazyHStack(alignment: .top, spacing: 16 * Metrics.scale) {
                         ForEach(items) { card($0) }
                     }

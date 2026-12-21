@@ -17,15 +17,8 @@ struct HomeView: View {
     @State private var mixStore = MixStore.shared
     @State private var heroSlide: HeroSlide.ID?
 
-    /// The same song heard from two releases shows once, and an album once.
-    private var quickPicks: [Track] {
-        var songs = Set<String>()
-        var releases = Set<String>()
-        return store.library.recentTracks(limit: 40)
-            .filter { songs.insert(TextNormalizer.songKey(title: $0.title, artist: $0.primaryArtist)).inserted }
-            .filter { $0.releaseId.map { releases.insert($0).inserted } ?? true }
-            .prefix(8).map { $0 }
-    }
+    /// Quick picks, albums of the moment, songs to rediscover (cached).
+    private var shelves: HomeModel.LibraryShelves { model.libraryShelves(store.library) }
 
     private var heroArtwork: URL? {
         let slides = model.heroSlides
@@ -63,6 +56,7 @@ struct HomeView: View {
 
     var body: some View {
         let profile = taste.profile
+        let quickPicks = shelves.quickPicks
         ScrollView {
             VStack(alignment: .leading, spacing: Metrics.sectionSpacing) {
                 HomeGreeting()
@@ -103,8 +97,16 @@ struct HomeView: View {
                     .frame(maxWidth: .infinity)
                     .padding(.top, 40)
                 } else {
+                    #if os(tvOS)
                     ForYouShelf()
                     HomeSkeleton()
+                    #else
+                    // The hero's place first, where the hero comes in: the
+                    // page does not jump when the feed arrives.
+                    HomeSkeleton(part: .hero)
+                    ForYouShelf()
+                    HomeSkeleton(part: .shelves)
+                    #endif
                 }
                 #if os(tvOS)
                 // The other platforms open « Vos goûts » from the title bar,
@@ -125,6 +127,10 @@ struct HomeView: View {
                     .frame(height: 1000 * Metrics.scale)
                     .offset(y: -360 * Metrics.scale)
                     .allowsHitTesting(false)
+                    #if !os(tvOS)
+                    // To the screen's edges (an iPhone in landscape), not the safe area's.
+                    .ignoresSafeArea(.container, edges: .horizontal)
+                    #endif
             }
         }
         .scrollIndicators(.hidden)
@@ -203,7 +209,7 @@ struct HomeView: View {
     @ViewBuilder
     private func personalShelves(_ profile: TasteProfile) -> some View {
         // « En boucle » is the name of a mix now (« Faits pour vous »).
-        Shelf(title: "Vos albums du moment", items: TasteEngine.heavyRotation(store.library)) { release in
+        Shelf(title: "Vos albums du moment", items: shelves.heavyRotation) { release in
             NavigationLink(value: release) { PosterCard(release: release) }
                 .buttonStyle(MonoTileButtonStyle())
         }
@@ -234,7 +240,7 @@ struct HomeView: View {
 
     @ViewBuilder
     private var rediscover: some View {
-        let tracks = TasteEngine.rediscover(store.library)
+        let tracks = shelves.rediscover
         if tracks.count >= 4 {
             VStack(alignment: .leading, spacing: 10 * Metrics.scale) {
                 VStack(alignment: .leading, spacing: 2 * Metrics.scale) {

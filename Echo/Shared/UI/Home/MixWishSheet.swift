@@ -147,7 +147,23 @@ private struct MixWishPresenter: ViewModifier {
         #if os(tvOS)
         content.fullScreenCover(isPresented: shown) { MixWishSheet() }
         #else
-        content.sheet(isPresented: shown) { MixWishSheet() }
+        content.sheet(isPresented: shown) { MixWishSheet().modifier(WishSheetSizing()) }
+        #endif
+    }
+}
+
+/// On an iPad, the page's height rather than the small form sheet's: the
+/// whole form fits, and the footer does not sit on the « Découverte » chips.
+private struct WishSheetSizing: ViewModifier {
+    func body(content: Content) -> some View {
+        #if os(iOS)
+        if #available(iOS 18.0, *) {
+            content.presentationSizing(.page)
+        } else {
+            content
+        }
+        #else
+        content
         #endif
     }
 }
@@ -262,6 +278,9 @@ struct MixWishSheet: View {
             .monoNavigationTitle("J'ai envie de…")
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
+            // An opaque bar: the choices scrolled up do not show through it.
+            .toolbarBackground(Mono.background, for: .navigationBar)
+            .toolbarBackground(.visible, for: .navigationBar)
             #endif
             #if !os(tvOS)
             // Apple TV: the remote's BACK closes the cover; « Annuler »
