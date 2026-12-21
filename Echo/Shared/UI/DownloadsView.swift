@@ -7,6 +7,9 @@ struct DownloadsView: View {
     @Environment(PlayerController.self) private var player
     @State private var downloads = DownloadManager.shared
     @State private var confirmRemoveAll = false
+    /// The album whose « Supprimer » waits for a yes: its files cannot come
+    /// back without network.
+    @State private var pendingRemoval: OfflineRelease?
     #if !os(tvOS)
     @State private var exportFolder: ExportFolder?
     @State private var showExporter = false
@@ -16,6 +19,8 @@ struct DownloadsView: View {
 
     #if os(tvOS)
     private static let emptyMessage = "Aucun album sur l'appareil. Sur la page d'un album, sélectionnez Télécharger pour l'écouter sans réseau."
+    #elseif os(macOS)
+    private static let emptyMessage = "Aucun album sur l'appareil. Sur la page d'un album, cliquez sur Télécharger pour l'écouter sans réseau."
     #else
     private static let emptyMessage = "Aucun album sur l'appareil. Sur la page d'un album, touchez Télécharger pour l'écouter sans réseau."
     #endif
@@ -64,11 +69,25 @@ struct DownloadsView: View {
                                 Button { export(offline) } label: { Label("Exporter…", systemImage: "square.and.arrow.up") }
                                     .disabled(exporting != nil)
                                 #endif
+                                #if os(tvOS)
                                 Button(role: .destructive) { downloads.remove(offline.id) } label: { Label("Supprimer", systemImage: "trash") }
+                                #else
+                                Button(role: .destructive) { pendingRemoval = offline } label: { Label("Supprimer", systemImage: "trash") }
+                                #endif
                             }
                             #if !os(tvOS)
-                            .swipeActions {
-                                Button(role: .destructive) { downloads.remove(offline.id) } label: { Label("Supprimer", systemImage: "trash") }
+                            // No full swipe: asked first, as « Tout supprimer ».
+                            .swipeActions(allowsFullSwipe: false) {
+                                Button(role: .destructive) { pendingRemoval = offline } label: { Label("Supprimer", systemImage: "trash") }
+                            }
+                            // On the row: on iPad its popover points at the album.
+                            .confirmationDialog("Supprimer « \(offline.release.title) » de l'appareil ?",
+                                                isPresented: Binding(get: { pendingRemoval?.id == offline.id },
+                                                                     set: { if !$0 { pendingRemoval = nil } }),
+                                                titleVisibility: .visible) {
+                                Button("Supprimer", role: .destructive) { downloads.remove(offline.id) }
+                            } message: {
+                                Text("L'album ne sera plus disponible sans réseau.")
                             }
                             #endif
                             .monoRow()

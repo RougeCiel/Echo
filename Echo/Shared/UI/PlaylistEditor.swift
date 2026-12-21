@@ -62,7 +62,7 @@ struct PlaylistEditorSheet: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(spacing: 24 * Metrics.scale) {
+                EditorStack(spacing: 24 * Metrics.scale) {
                     #if os(macOS)
                     Text(title)
                         .font(MonoFont.pageTitle)
@@ -127,7 +127,8 @@ struct PlaylistEditorSheet: View {
         .preferredColorScheme(.dark)
         .tint(Mono.foreground)
         #if os(macOS)
-        .frame(minWidth: 480, minHeight: 640)
+        // Within the smallest window (560 pt high); its content scrolls.
+        .frame(minWidth: 480, idealWidth: 520, minHeight: 480, idealHeight: 640)
         #endif
         #if os(iOS)
         .interactiveDismissDisabled(asksBeforeLeaving)
@@ -176,8 +177,12 @@ struct PlaylistEditorSheet: View {
     }
 
     private var tracksBlock: some View {
-        VStack(alignment: .leading, spacing: 6 * Metrics.scale) {
-            Button { picking = true } label: {
+        EditorStack(alignment: .leading, spacing: 6 * Metrics.scale) {
+            Button {
+                // Not focused again on the way back: the keyboard hid the tracks added.
+                nameFocused = false
+                picking = true
+            } label: {
                 HStack(spacing: 12 * Metrics.scale) {
                     Image(systemName: "plus")
                         .font(.system(size: 18 * Metrics.scale, weight: .semibold))
@@ -313,6 +318,14 @@ struct PlaylistEditorSheet: View {
     }
 }
 
+/// The editor's stacks: lazy, so a queue of thousands opens at once with only
+/// the rows on screen built. Plain on Apple TV, as before (focus).
+#if os(tvOS)
+private typealias EditorStack<Content: View> = VStack<Content>
+#else
+private typealias EditorStack<Content: View> = LazyVStack<Content>
+#endif
+
 /// A track chosen for the new playlist, with a button to take it out.
 private struct DraftTrackRow: View {
     let track: Track
@@ -380,6 +393,9 @@ struct PlaylistTrackPicker: View {
     @State private var suggestion: Suggestion = TasteStore.shared.profile.topArtists(1).isEmpty ? .recent : .forYou
     /// nil while loading.
     @State private var forYou: [Track]?
+    /// The library's matches for the query, searched off the main thread
+    /// when it changes, not on each tap that adds a track.
+    @State private var mine: [Track] = []
 
     private var trimmedQuery: String { query.trimmingCharacters(in: .whitespaces) }
     private var isSearching: Bool { !trimmedQuery.isEmpty }
@@ -408,6 +424,7 @@ struct PlaylistTrackPicker: View {
         .safeAreaInset(edge: .bottom, spacing: 0) { footer }
         #endif
         .task(id: trimmedQuery) { await search() }
+        .task(id: trimmedQuery) { await searchLibrary() }
         .task { await loadForYou() }
     }
 
@@ -482,7 +499,6 @@ struct PlaylistTrackPicker: View {
 
     @ViewBuilder
     private var results: some View {
-        let mine = Array(LibrarySearch.search(trimmedQuery, in: store.library).tracks.prefix(5))
         let mineIds = Set(mine.map(\.id))
         let catalog = catalogTracks.filter { !mineIds.contains($0.id) }
         if !mine.isEmpty {
@@ -501,6 +517,20 @@ struct PlaylistTrackPicker: View {
             MonoMessage(symbol: "magnifyingglass", title: "Aucun résultat", message: "Rien ne correspond à « \(trimmedQuery) ».")
                 .padding(.top, 30 * Metrics.scale)
         }
+    }
+
+    private func searchLibrary() async {
+        let q = trimmedQuery
+        guard !q.isEmpty else { mine = []; return }
+        // A pass over the whole library: once typing pauses, not per letter.
+        try? await Task.sleep(for: .milliseconds(150))
+        guard !Task.isCancelled else { return }
+        let library = store.library
+        let found = await Task.detached(priority: .userInitiated) {
+            Array(LibrarySearch.search(q, in: library, limit: 5).tracks)
+        }.value
+        guard !Task.isCancelled else { return }
+        mine = found
     }
 
     private func search() async {
@@ -713,7 +743,8 @@ struct AddTracksSheet: View {
         .preferredColorScheme(.dark)
         .tint(Mono.foreground)
         #if os(macOS)
-        .frame(minWidth: 480, minHeight: 640)
+        // Within the smallest window (560 pt high); its content scrolls.
+        .frame(minWidth: 480, idealWidth: 520, minHeight: 480, idealHeight: 640)
         #endif
     }
 
@@ -734,8 +765,9 @@ struct AddTracksSheet: View {
     }
 }
 
-/// Stable row identities for track lists that may hold a song twice.
-private enum TrackKeys {
+/// Stable row identities for track lists that may hold a song twice (the
+/// editor, a playlist's page).
+enum TrackKeys {
     /// Each track with its index and a key: its id and which copy it is.
     static func keyed(_ tracks: [Track]) -> [(key: String, index: Int, track: Track)] {
         var copies: [String: Int] = [:]

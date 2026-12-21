@@ -23,6 +23,15 @@ struct TrackRemoval {
 struct TrackRow: View {
     @Environment(PlayerController.self) private var player
     @Environment(\.monoFocused) private var focused
+    #if os(iOS)
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.editMode) private var editMode
+    /// At accessibility sizes, or beside the delete and reorder controls, the
+    /// title needs the room: the duration column cut it to a few letters.
+    private var showsDuration: Bool { !typeSize.isAccessibilitySize && editMode?.wrappedValue.isEditing != true }
+    #else
+    private let showsDuration = true
+    #endif
     let track: Track
     var leading: TrackLeading = .artwork
     /// An extra "remove" item at the end of the track's menu.
@@ -58,10 +67,12 @@ struct TrackRow: View {
                     .help("Aucune source")
                     .accessibilityLabel("Aucune source")
             }
-            Text(Format.duration(track.duration))
-                .font(MonoFont.secondary)
-                .monospacedDigit()
-                .foregroundStyle(muted)
+            if showsDuration {
+                Text(Format.duration(track.duration))
+                    .font(MonoFont.secondary)
+                    .monospacedDigit()
+                    .foregroundStyle(muted)
+            }
         }
         .padding(.vertical, 8 * Metrics.scale)
         .padding(.horizontal, 12 * Metrics.scale)
@@ -122,7 +133,9 @@ struct TrackRow: View {
                 if isCurrent {
                     RoundedRectangle(cornerRadius: Mono.radiusSmall, style: .continuous)
                         .fill(.black.opacity(0.55))
+                    // Within the cover, which keeps its size at any text size.
                     NowPlayingGlyph(color: .white)
+                        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
                 }
             }
     }

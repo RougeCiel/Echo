@@ -49,6 +49,14 @@ struct LibraryView: View {
     @State private var query = ""
     @State private var scope: LibraryScope = .all
     @State private var filter: LibraryFilter?
+    #if !os(tvOS)
+    /// The matches for `searchedQuery`, worked out off the main thread once
+    /// typing pauses (`search()`), never in the body: thousands of tracks.
+    @State private var results: LibrarySearch.Results?
+    /// Bumped when the library changes, to search it again.
+    @State private var libraryRevision = 0
+    #endif
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     init(path: Binding<NavigationPath>? = nil) {
         outerPath = path
@@ -63,7 +71,13 @@ struct LibraryView: View {
             Group {
                 if isSearching {
                     List {
+                        #if os(tvOS)
                         LibrarySearchResults(results: LibrarySearch.search(query, in: library), scope: $scope)
+                        #else
+                        if let results {
+                            LibrarySearchResults(results: results, scope: $scope)
+                        }
+                        #endif
                     }
                     #if !os(tvOS)
                     .scrollContentBackground(.hidden)
@@ -84,6 +98,8 @@ struct LibraryView: View {
             .searchScopes($scope, activation: .onSearchPresentation) {
                 ForEach(LibraryScope.allCases) { Text($0.rawValue).tag($0) }
             }
+            .task(id: "\(libraryRevision)|\(query)") { await search() }
+            .onChange(of: store.library) { if isSearching { libraryRevision += 1 } }
             #endif
             .navigationDestination(for: LibraryRoute.self) { LibraryDestination(route: $0) }
             .navigationDestination(for: Release.self) { ReleaseView(releaseId: $0.id, preview: $0) }
@@ -136,6 +152,23 @@ struct LibraryView: View {
         }
     }
 
+    #if !os(tvOS)
+    /// The matches, once typing pauses, searched off the main thread.
+    private func search() async {
+        let q = query.trimmingCharacters(in: .whitespaces)
+        guard !q.isEmpty else { results = nil; return }
+        // The first letters come at once; later ones wait for a pause.
+        if results != nil {
+            try? await Task.sleep(for: .milliseconds(150))
+            guard !Task.isCancelled else { return }
+        }
+        let library = self.library
+        let found = await Task.detached(priority: .userInitiated) { LibrarySearch.search(q, in: library) }.value
+        guard !Task.isCancelled else { return }
+        results = found
+    }
+    #endif
+
     /// The library when not searching.
     private var collection: some View {
         ScrollViewReader { proxy in
@@ -184,19 +217,30 @@ struct LibraryView: View {
         let recent = library.recentTracks(limit: 12)
         if !recent.isEmpty {
             VStack(alignment: .leading, spacing: 10 * Metrics.scale) {
-                SectionHeader(title: "Écoutés récemment") {
-                    // No colour of its own: on Apple TV the focused button
-                    // turns it dark.
-                    NavigationLink(value: LibraryRoute.history) {
-                        Text("Tout afficher")
-                            .font(MonoFont.secondary.weight(.semibold))
+                Group {
+                    // At accessibility sizes, side by side, both were hyphenated.
+                    if typeSize.isAccessibilitySize {
+                        VStack(alignment: .leading, spacing: 4 * Metrics.scale) {
+                            SectionHeader("Écoutés récemment")
+                            seeAllHistory
+                        }
+                    } else {
+                        SectionHeader(title: "Écoutés récemment") { seeAllHistory }
                     }
-                    .monoInlineActionStyle()
                 }
                 .padding(.horizontal, Metrics.pagePadding)
                 RankedTrackColumns(tracks: recent, ranked: false)
             }
         }
+    }
+
+    private var seeAllHistory: some View {
+        // No colour of its own: on Apple TV the focused button turns it dark.
+        NavigationLink(value: LibraryRoute.history) {
+            Text("Tout afficher")
+                .font(MonoFont.secondary.weight(.semibold))
+        }
+        .monoInlineActionStyle()
     }
 
     private var albumsShelf: some View {
@@ -571,6 +615,8 @@ private struct FolderView: View {
         .padding(.horizontal, Metrics.pagePadding)
         .padding(.top, 16 * Metrics.scale)
     }
+    #elseif os(macOS)
+    private static let emptyMessage = "Faites un clic droit sur une playlist, puis choisissez Déplacer vers."
     #else
     private static let emptyMessage = "Touchez longuement une playlist, puis Déplacer vers."
     #endif
@@ -622,7 +668,10 @@ struct PlaylistView: View {
                     if playlist.tracks.isEmpty {
                         emptyState.listRowBackground(Color.clear)
                     }
-                    ForEach(Array(playlist.tracks.enumerated()), id: \.offset) { i, track in
+                    // Keyed by track (and copy): a row removed or moved takes its
+                    // own identity along, not its neighbour's.
+                    ForEach(TrackKeys.keyed(playlist.tracks), id: \.key) { row in
+                        let i = row.index, track = row.track
                         let removal = TrackRemoval(title: "Retirer de la playlist") {
                             store.update { $0.removeTracks(at: [i], from: id) }
                         }
@@ -668,9 +717,9 @@ struct PlaylistView: View {
             .background(Mono.background.ignoresSafeArea())
             // tvOS: the header shows the name; the bar's would float, faded,
             // over the page.
-            #if !os(tvOS)
-            .navigationTitle(playlist.name)
-            #endif
+            // The bar's title once the header's is gone, as on catalog playlists
+            // (none on tvOS: the header shows the name).
+            .modifier(ScrollRevealedTitle(title: playlist.name, after: Metrics.headerArtwork * 0.7 + 90))
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -683,12 +732,11 @@ struct PlaylistView: View {
             #else
             .sheet(isPresented: $addingTracks) { AddTracksSheet(playlist: playlist) }
             #endif
+            #if os(tvOS)
             .confirmationDialog("Supprimer « \(playlist.name) » ?", isPresented: $confirmDelete, titleVisibility: .visible) {
-                Button("Supprimer", role: .destructive) {
-                    dismiss()
-                    store.update { $0.deletePlaylist(id) }
-                }
+                deleteButton
             }
+            #endif
             .confirmationDialog("Mettre à jour « \(playlist.name) » ?", isPresented: $confirmUpdate, titleVisibility: .visible) {
                 Button("Mettre à jour") { Task { await update(playlist) } }
             } message: {
@@ -696,6 +744,13 @@ struct PlaylistView: View {
             }
         } else {
             MonoMessage(symbol: "music.note.list", title: "Playlist supprimée")
+        }
+    }
+
+    private var deleteButton: some View {
+        Button("Supprimer", role: .destructive) {
+            dismiss()
+            store.update { $0.deletePlaylist(id) }
         }
     }
 
@@ -826,6 +881,15 @@ struct PlaylistView: View {
                 }
                 .monoSecondaryButtonStyle()
                 .accessibilityLabel("Plus")
+                #if !os(tvOS)
+                // From the button that asked (not over the cover); the name in
+                // the message, where a long one wraps well.
+                .confirmationDialog("Supprimer la playlist ?", isPresented: $confirmDelete, titleVisibility: .visible) {
+                    deleteButton
+                } message: {
+                    Text("« \(playlist.name) » sera supprimée de la bibliothèque.")
+                }
+                #endif
             }
             .buttonStyle(.borderless)
         }
@@ -1006,7 +1070,23 @@ struct AddToPlaylistSheet: View {
                 ToolbarItem(placement: .cancellationAction) { Button("Annuler") { dismiss() } }
             }
             // A playlist created here already holds the tracks.
+            #if os(tvOS)
             .playlistNaming($naming, onCreate: { _ in dismiss() })
+            #else
+            // Said once the sheets are gone: shown under them, the editor's
+            // toast was missed.
+            .playlistNaming($naming, onCreate: { id in
+                let name = store.library.playlist(id: id)?.name
+                let count = tracks.count
+                dismiss()
+                guard let name else { return }
+                Task {
+                    try? await Task.sleep(for: .milliseconds(600))
+                    ToastCenter.shared.show(count == 1 ? "Ajouté à « \(name) »" : "\(count) titres ajoutés à « \(name) »",
+                                            symbol: "checkmark")
+                }
+            })
+            #endif
         }
         #if os(macOS)
         .frame(minWidth: 360, minHeight: 420)
@@ -1021,57 +1101,158 @@ private struct TrackListPage<Empty: View>: View {
     let title: String
     let tracks: [Track]
     @ViewBuilder var empty: Empty
-    var trailing: AnyView?
+    /// The row's last button; `true`: icon only, for a narrow row.
+    var trailing: ((_ iconOnly: Bool) -> AnyView)?
     /// The order chosen, when the page offers one.
     var order: Binding<LibrarySearch.Order>?
     @Environment(PlayerController.self) private var player
+    #if os(iOS)
+    @Environment(\.horizontalSizeClass) private var sizeClass
+    private var compact: Bool { sizeClass == .compact }
+    #else
+    private let compact = false
+    #endif
+    #if !os(tvOS)
+    @Environment(\.dynamicTypeSize) private var typeSize
+    #endif
     @State private var query = ""
+    /// The tracks shown, and what they were worked out from: filtered and
+    /// sorted off the body (thousands of liked tracks), again only when the
+    /// query, the order or the tracks change.
+    @State private var shown: (key: ShownKey, tracks: [Track])?
 
-    /// The tracks matching the search, in the order chosen.
-    private var shown: [Track] {
-        let found = LibrarySearch.filter(tracks, query: query) { [$0.title, $0.artistLine, $0.releaseTitle ?? ""] }
-        guard let order else { return found }
-        return LibrarySearch.sorted(found, by: order.wrappedValue, title: \.title, artist: \.primaryArtist)
+    private struct ShownKey: Equatable, Sendable {
+        let query: String
+        let order: LibrarySearch.Order?
+        let tracks: [Track]
     }
 
+    private static var topID: String { "track-list-top" }
+
+    private var key: ShownKey { ShownKey(query: query, order: order?.wrappedValue, tracks: tracks) }
+
     var body: some View {
-        let tracks = shown
-        ScrollView {
-            VStack(alignment: .leading, spacing: 16 * Metrics.scale) {
-                TVPageTitle(title)
-                if self.tracks.isEmpty {
-                    empty.padding(.top, 60)
-                } else if tracks.isEmpty {
-                    MonoMessage(symbol: "magnifyingglass", title: "Aucun résultat", message: "Rien ne correspond à « \(query) ».")
-                        .padding(.top, 60)
-                } else {
-                    HStack(spacing: 10 * Metrics.scale) {
-                        Button { player.play(tracks) } label: { Label("Lire", systemImage: "play.fill") }
-                            .buttonStyle(MonoPrimaryButtonStyle())
-                        Button { player.playShuffled(tracks) } label: { Label("Aléatoire", systemImage: "shuffle") }
-                            .monoSecondaryButtonStyle()
-                            .disabled(tracks.count < 2)
-                        #if os(tvOS)
-                        // The order menu sits in the toolbar elsewhere.
-                        if let order {
-                            LibrarySortMenu(selection: order, options: [(.recent, "Ajout récent"), (.title, "Titre"), (.artist, "Artiste")])
-                        }
-                        #endif
-                        Spacer()
-                        trailing
+        #if os(tvOS)
+        // As before on Apple TV: in the body, the buttons there from the first
+        // frame for the focus.
+        let tracks = Self.filtered(key)
+        let pending = false
+        let searched = query
+        #else
+        let tracks = shown?.tracks ?? []
+        let pending = shown == nil
+        // What the shown list was searched for: typing, `query` runs ahead.
+        let searched = shown?.key.query ?? query
+        #endif
+        ScrollViewReader { proxy in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16 * Metrics.scale) {
+                    TVPageTitle(title)
+                    if self.tracks.isEmpty {
+                        empty.padding(.top, 60)
+                    } else if pending {
+                        // Worked out in a moment: no « Aucun résultat » meanwhile.
+                        EmptyView()
+                    } else if tracks.isEmpty {
+                        MonoMessage(symbol: "magnifyingglass", title: "Aucun résultat", message: "Rien ne correspond à « \(searched) ».")
+                            .padding(.top, 60)
+                    } else {
+                        actionRow(tracks)
+                            .padding(.horizontal, Metrics.pagePadding)
+                        TrackList(tracks: tracks, numbered: false)
+                            .padding(.horizontal, Metrics.pagePadding - 12 * Metrics.scale)
                     }
-                    .padding(.horizontal, Metrics.pagePadding)
-                    TrackList(tracks: tracks, numbered: false)
-                        .padding(.horizontal, Metrics.pagePadding - 12 * Metrics.scale)
                 }
+                .padding(.vertical, 16 * Metrics.scale)
+                .id(Self.topID)
             }
-            .padding(.vertical, 16 * Metrics.scale)
+            #if !os(tvOS)
+            // A new order reads from its start, not from where the old one was.
+            .onChange(of: order?.wrappedValue) { proxy.scrollTo(Self.topID, anchor: .top) }
+            #endif
         }
         .scrollIndicators(.hidden)
         .background(Mono.background.ignoresSafeArea())
         .monoNavigationTitle(title)
         .modifier(LibraryPageControls(query: $query, order: self.tracks.isEmpty ? nil : order,
                                       prompt: "Titre, artiste ou album"))
+        #if !os(tvOS)
+        .task(id: key) { await update() }
+        #endif
+    }
+
+    /// Lire, Aléatoire (and the order menu on tvOS), then `trailing`. On a
+    /// narrow phone the secondary buttons lose their titles; at accessibility
+    /// sizes the buttons stack.
+    @ViewBuilder
+    private func actionRow(_ tracks: [Track]) -> some View {
+        #if os(tvOS)
+        HStack(spacing: 10 * Metrics.scale) {
+            Button { player.play(tracks) } label: { Label("Lire", systemImage: "play.fill") }
+                .buttonStyle(MonoPrimaryButtonStyle())
+            Button { player.playShuffled(tracks) } label: { Label("Aléatoire", systemImage: "shuffle") }
+                .monoSecondaryButtonStyle()
+                .disabled(tracks.count < 2)
+            // The order menu sits in the toolbar elsewhere.
+            if let order {
+                LibrarySortMenu(selection: order, options: [(.recent, "Ajout récent"), (.title, "Titre"), (.artist, "Artiste")])
+            }
+            Spacer()
+            trailing?(false)
+        }
+        #else
+        // Chosen from the environment rather than a ViewThatFits: that one
+        // builds `trailing` once per candidate, and the download button reads
+        // every liked track against the jobs at each progress tick.
+        if typeSize.isAccessibilitySize {
+            VStack(alignment: .leading, spacing: 10 * Metrics.scale) {
+                actionButtons(tracks, iconOnly: false)
+                trailing?(false)
+            }
+        } else {
+            HStack(spacing: 10 * Metrics.scale) {
+                actionButtons(tracks, iconOnly: compact)
+                Spacer()
+                trailing?(compact)
+            }
+        }
+        #endif
+    }
+
+    #if !os(tvOS)
+    @ViewBuilder
+    private func actionButtons(_ tracks: [Track], iconOnly: Bool) -> some View {
+        Button { player.play(tracks) } label: { Label("Lire", systemImage: "play.fill").lineLimit(1) }
+            .buttonStyle(MonoPrimaryButtonStyle())
+        Button { player.playShuffled(tracks) } label: {
+            Label("Aléatoire", systemImage: "shuffle").labelStyle(CompactLabelStyle(iconOnly: iconOnly))
+        }
+        .monoSecondaryButtonStyle()
+        .disabled(tracks.count < 2)
+        .accessibilityLabel("Aléatoire")
+    }
+    #endif
+
+    /// `shown` for the current query, order and tracks; typing waits for a pause.
+    private func update() async {
+        let key = self.key
+        if let shown {
+            if shown.key == key { return }
+            if shown.key.query != key.query {
+                try? await Task.sleep(for: .milliseconds(150))
+                guard !Task.isCancelled else { return }
+            }
+        }
+        let found = await Task.detached(priority: .userInitiated) { Self.filtered(key) }.value
+        guard !Task.isCancelled else { return }
+        shown = (key, found)
+    }
+
+    /// The tracks matching the search, in the order chosen.
+    nonisolated private static func filtered(_ key: ShownKey) -> [Track] {
+        let found = LibrarySearch.filter(key.tracks, query: key.query) { [$0.title, $0.artistLine, $0.releaseTitle ?? ""] }
+        guard let order = key.order else { return found }
+        return LibrarySearch.sorted(found, by: order, title: \.title, artist: \.primaryArtist)
     }
 }
 
@@ -1084,11 +1265,13 @@ private struct LikedTracksView: View {
         TrackListPage(title: "Titres aimés", tracks: tracks, empty: {
             MonoMessage(symbol: "heart", title: "Aucun titre aimé",
                         message: Self.emptyMessage)
-        }, trailing: AnyView(TracksDownloadButton(tracks: tracks)), order: $order)
+        }, trailing: { AnyView(TracksDownloadButton(tracks: tracks, iconOnly: $0)) }, order: $order)
     }
 
     #if os(tvOS)
     private static let emptyMessage = "Sélectionnez le cœur dans À l'écoute, ou appuyez longuement sur un titre, puis J'aime."
+    #elseif os(macOS)
+    private static let emptyMessage = "Cliquez sur le cœur dans le lecteur, ou faites un clic droit sur un titre."
     #else
     private static let emptyMessage = "Touchez le cœur sur l'écran de lecture, ou touchez longuement un titre."
     #endif
@@ -1101,10 +1284,10 @@ private struct HistoryView: View {
     var body: some View {
         TrackListPage(title: "Historique", tracks: store.library.history.map(\.track), empty: {
             MonoMessage(symbol: "clock", title: "Rien écouté pour l'instant")
-        }, trailing: AnyView(
+        }, trailing: { _ in AnyView(
             Button("Effacer") { confirmClear = true }
                 .monoSecondaryButtonStyle()
-        ))
+        ) })
         .confirmationDialog("Effacer l'historique ?", isPresented: $confirmClear, titleVisibility: .visible) {
             Button("Effacer", role: .destructive) { store.update { $0.clearHistory() } }
         }
@@ -1115,6 +1298,10 @@ private struct HistoryView: View {
 private struct SavedReleasesGrid: View {
     @State private var store = LibraryStore.shared
     @AppStorage("library.albums.order") private var order: LibrarySearch.Order = .recent
+    #if os(iOS)
+    @Environment(\.horizontalSizeClass) private var sizeClass
+    @State private var width: CGFloat = 0
+    #endif
 
     var body: some View {
         let all = store.library.savedReleases.map(\.item)
@@ -1131,6 +1318,29 @@ private struct SavedReleasesGrid: View {
                             message: Self.emptyMessage)
                     .padding(.top, 20)
             } else {
+                #if os(iOS)
+                // The Playlists grid's columns, each cover as wide as its
+                // column: fixed-width covers sat inset in wider cells.
+                let count = LibraryGridColumns.count(width: width, compact: sizeClass == .compact)
+                let card = LibraryGridColumns.cardWidth(width: width, count: count)
+                Group {
+                    if width > 0 {
+                        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: LibraryGridColumns.spacing, alignment: .top), count: count),
+                                  alignment: .leading, spacing: 20 * Metrics.scale) {
+                            ForEach(releases) { release in
+                                NavigationLink(value: release) { PosterCard(release: release, width: card) }
+                                    .buttonStyle(MonoCardButtonStyle())
+                            }
+                        }
+                    } else {
+                        // Nothing until measured: one column of small cards
+                        // first, then the real columns, jumped.
+                        Color.clear.frame(height: 1)
+                    }
+                }
+                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+                .padding(.horizontal, Metrics.pagePadding)
+                #else
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: Metrics.cardWidth), spacing: 16 * Metrics.scale, alignment: .top)],
                           alignment: .leading, spacing: 20 * Metrics.scale) {
                     ForEach(releases) { release in
@@ -1139,12 +1349,15 @@ private struct SavedReleasesGrid: View {
                     }
                 }
                 .padding(.horizontal, Metrics.pagePadding)
+                #endif
             }
         }
     }
 
     #if os(tvOS)
     private static let emptyMessage = "Sélectionnez le cœur sur la page d'un album pour l'ajouter ici."
+    #elseif os(macOS)
+    private static let emptyMessage = "Cliquez sur le cœur sur la page d'un album pour l'ajouter ici."
     #else
     private static let emptyMessage = "Touchez le cœur sur la page d'un album pour l'ajouter ici."
     #endif
@@ -1154,6 +1367,10 @@ private struct SavedReleasesGrid: View {
 private struct FollowedArtistsGrid: View {
     @State private var store = LibraryStore.shared
     @AppStorage("library.artists.order") private var order: LibrarySearch.Order = .recent
+    #if os(iOS)
+    @Environment(\.horizontalSizeClass) private var sizeClass
+    @State private var width: CGFloat = 0
+    #endif
 
     var body: some View {
         let all = store.library.followedArtists
@@ -1170,6 +1387,30 @@ private struct FollowedArtistsGrid: View {
                             message: Self.emptyMessage)
                     .padding(.top, 20)
             } else {
+                #if os(iOS)
+                // The Playlists grid's columns, each photo as wide as its column.
+                let count = LibraryGridColumns.count(width: width, compact: sizeClass == .compact)
+                let card = LibraryGridColumns.cardWidth(width: width, count: count)
+                Group {
+                    if width > 0 {
+                        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: LibraryGridColumns.spacing, alignment: .top), count: count),
+                                  alignment: .leading, spacing: 20 * Metrics.scale) {
+                            ForEach(artists, id: \.item.id) { saved in
+                                NavigationLink(value: ArtistLink(id: saved.item.id)) {
+                                    PosterCard(artworkURL: saved.item.avatarURL, title: saved.item.name, subtitle: "Artiste", width: card, circle: true)
+                                }
+                                .buttonStyle(MonoCardButtonStyle())
+                            }
+                        }
+                    } else {
+                        // Nothing until measured: one column of small cards
+                        // first, then the real columns, jumped.
+                        Color.clear.frame(height: 1)
+                    }
+                }
+                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+                .padding(.horizontal, Metrics.pagePadding)
+                #else
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: Metrics.artistCardWidth), spacing: 16 * Metrics.scale, alignment: .top)],
                           alignment: .leading, spacing: 20 * Metrics.scale) {
                     ForEach(artists, id: \.item.id) { saved in
@@ -1180,12 +1421,15 @@ private struct FollowedArtistsGrid: View {
                     }
                 }
                 .padding(.horizontal, Metrics.pagePadding)
+                #endif
             }
         }
     }
 
     #if os(tvOS)
     private static let emptyMessage = "Sélectionnez Suivre sur la page d'un artiste."
+    #elseif os(macOS)
+    private static let emptyMessage = "Cliquez sur Suivre sur la page d'un artiste."
     #else
     private static let emptyMessage = "Touchez Suivre sur la page d'un artiste."
     #endif
