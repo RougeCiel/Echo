@@ -210,7 +210,7 @@ struct LibraryView: View {
     private var artistsShelf: some View {
         Shelf(title: "Artistes", items: Array(library.followedArtists.prefix(12).map(\.item)),
               onSeeAll: { withAnimation(.easeInOut(duration: 0.2)) { filter = .artists } }) { artist in
-            NavigationLink(value: ArtistLink(id: artist.id)) { ArtistCard(name: artist.name, avatarURL: artist.avatarURL) }
+            NavigationLink(value: ArtistLink(id: artist.id)) { ArtistCard(name: artist.name, avatarURL: artist.avatarURL, id: artist.id) }
                 .buttonStyle(MonoCardButtonStyle())
         }
     }
@@ -1174,7 +1174,7 @@ private struct FollowedArtistsGrid: View {
                           alignment: .leading, spacing: 20 * Metrics.scale) {
                     ForEach(artists, id: \.item.id) { saved in
                         NavigationLink(value: ArtistLink(id: saved.item.id)) {
-                            ArtistCard(name: saved.item.name, avatarURL: saved.item.avatarURL)
+                            ArtistCard(name: saved.item.name, avatarURL: saved.item.avatarURL, id: saved.item.id)
                         }
                         .buttonStyle(MonoCardButtonStyle())
                     }

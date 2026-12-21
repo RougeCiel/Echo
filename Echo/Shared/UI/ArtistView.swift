@@ -42,7 +42,7 @@ struct ArtistView: View {
                             SetCard(set: set, shelf: sets)
                         }
                         Shelf(title: "Artistes similaires", items: related) { artist in
-                            NavigationLink(value: ArtistLink(id: artist.id)) { ArtistCard(name: artist.name, avatarURL: artist.avatarURL) }
+                            NavigationLink(value: ArtistLink(id: artist.id)) { ArtistCard(name: artist.name, avatarURL: artist.avatarURL, id: artist.id) }
                                 .buttonStyle(MonoCardButtonStyle())
                         }
                     }

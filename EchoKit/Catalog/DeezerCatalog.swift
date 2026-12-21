@@ -554,7 +554,13 @@ struct DArtist: Decodable {
 
     var idString: String { String(id) }
     var ref: ArtistRef { ArtistRef(id: idString, name: name ?? "") }
-    var pictureURL: URL? { picture_xl.flatMap(URL.init(string:)) }
+    /// No picture for Deezer's stand-in (an empty picture hash,
+    /// "/images/artist//1000x1000-…"): a white disc on the dark pages, where
+    /// the app's own dark placeholder shows instead.
+    var pictureURL: URL? {
+        guard let picture_xl, !picture_xl.contains("/images/artist//") else { return nil }
+        return URL(string: picture_xl)
+    }
     var summary: ArtistSummary { ArtistSummary(id: idString, name: name ?? "", avatarURL: pictureURL) }
 }
 
