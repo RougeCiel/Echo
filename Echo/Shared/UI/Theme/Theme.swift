@@ -160,29 +160,26 @@ enum Format {
         return minutes >= 60 ? "\(minutes / 60) h \(String(format: "%02d", minutes % 60)) min" : "\(minutes) min"
     }
 
-    private static let bytes: ByteCountFormatter = {
-        let f = ByteCountFormatter()
-        f.countStyle = .file
-        f.allowsNonnumericFormatting = false // "0 octet", not "Zero KB"
-        return f
-    }()
+    /// French conventions whatever the region: the interface is in French,
+    /// and « 8,850 casques » or « 191.5 Mo » read wrong in a French sentence.
+    static let locale = Locale(identifier: "fr_FR")
+
+    /// "8 850": a count in a sentence.
+    static func number(_ value: Int) -> String { value.formatted(.number.locale(locale)) }
 
     /// "0 octet", "2,1 Go": the system's own formatter says "Zéro ko" for 0.
-    static func bytes(_ count: Int64) -> String { bytes.string(fromByteCount: count) }
-
-    private static let binaryBytes: ByteCountFormatter = {
-        let f = ByteCountFormatter()
-        f.countStyle = .memory
-        f.allowsNonnumericFormatting = false
-        return f
-    }()
+    static func bytes(_ count: Int64) -> String {
+        count.formatted(.byteCount(style: .file, spellsOutZero: false).locale(locale))
+    }
 
     /// A size counted in powers of 1024, as the cache's choices are: "2 Go",
     /// not "2,15 Go".
-    static func binaryBytes(_ count: Int64) -> String { binaryBytes.string(fromByteCount: count) }
+    static func binaryBytes(_ count: Int64) -> String {
+        count.formatted(.byteCount(style: .memory, spellsOutZero: false).locale(locale))
+    }
 
     static func speed(_ bytesPerSecond: Int) -> String {
-        bytes.string(fromByteCount: Int64(bytesPerSecond)) + "/s"
+        bytes(Int64(bytesPerSecond)) + "/s"
     }
 
     /// .detail-header-info .title, smaller for long titles (.long-title / .very-long-title).

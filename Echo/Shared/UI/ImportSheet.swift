@@ -150,10 +150,16 @@ struct ImportSheet: View {
         .scrollContentBackground(.hidden)
     }
 
+    #if os(macOS)
+    private static let unzipHint = "double-cliquez dessus dans le Finder"
+    #else
+    private static let unzipHint = "touchez-le dans Fichiers"
+    #endif
+
     /// How each service hands a library over.
     private static let guides: [(title: String, steps: String)] = [
         ("Comment exporter depuis Spotify", """
-        Sur spotify.com : Compte › Confidentialité › « Télécharger vos données » (données du compte). Spotify envoie un e-mail sous quelques jours. Décompressez le fichier .zip (touchez-le dans Fichiers), puis choisissez YourLibrary.json et les fichiers Playlist….json.
+        Sur spotify.com : Compte › Confidentialité › « Télécharger vos données » (données du compte). Spotify envoie un e-mail sous quelques jours. Décompressez le fichier .zip (\(unzipHint)), puis choisissez YourLibrary.json et les fichiers Playlist….json.
         Plus rapide : le fichier CSV d'Exportify, de TuneMyMusic ou de Soundiiz.
         """),
         ("Comment exporter depuis Apple Music", """
@@ -174,7 +180,7 @@ struct ImportSheet: View {
             if total > 0 {
                 ProgressView(value: Double(done), total: Double(total))
                     .tint(Mono.foreground)
-                Text("\(label) : \(done) sur \(total)")
+                Text("\(label) : \(Format.number(done)) sur \(Format.number(total))")
                     .font(MonoFont.secondary)
                     .monospacedDigit()
                     .foregroundStyle(Mono.mutedForeground)
@@ -254,7 +260,7 @@ struct ImportSheet: View {
                             HStack {
                                 Label("Pas encore trouvés", systemImage: "questionmark.circle").foregroundStyle(Mono.foreground)
                                 Spacer()
-                                Text("\(s.unverified.count)").monospacedDigit().foregroundStyle(Mono.mutedForeground)
+                                Text(Format.number(s.unverified.count)).monospacedDigit().foregroundStyle(Mono.mutedForeground)
                             }
                         }
                         .monoRow()
@@ -304,7 +310,7 @@ struct ImportSheet: View {
         HStack {
             Label(title, systemImage: symbol).foregroundStyle(Mono.foreground)
             Spacer()
-            Text("\(count)").monospacedDigit().foregroundStyle(Mono.mutedForeground)
+            Text(Format.number(count)).monospacedDigit().foregroundStyle(Mono.mutedForeground)
         }
         .monoRow()
     }

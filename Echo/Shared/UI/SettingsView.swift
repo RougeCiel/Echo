@@ -14,6 +14,10 @@ struct SettingsView: View {
     @State private var sources = SourceSettings.shared
     @State private var sync = SyncCenter.shared
     @State private var importing = false
+    @State private var importer = LibraryImporter.shared
+    /// The public address last shown: its rows stay, dimmed, while it is
+    /// checked again, so the list below does not jump.
+    @State private var shownAddress: PublicAddress.Info?
     @State private var ownPath = NavigationPath()
     /// Apple TV: the root view owns the stack, so BACK from the tab bar
     /// closes the page on top instead of leaving the app.
@@ -38,6 +42,8 @@ struct SettingsView: View {
                     .monoRow()
                     #if !os(tvOS)
                     Button {
+                        // On its choices, not on the last import's summary.
+                        importer.reset()
                         importing = true
                     } label: {
                         Label("Importer depuis un autre service", systemImage: "square.and.arrow.down")
@@ -64,6 +70,11 @@ struct SettingsView: View {
                     Button(role: .destructive) { confirmClear = true } label: {
                         Text("Vider le cache").destructiveRowLabel()
                     }
+                    #if os(iOS)
+                    // The iPhone shows it as a popover: next to the button
+                    // that asks, not at the top of the page.
+                    .clearCacheConfirmation(isPresented: $confirmClear, cache: cache)
+                    #endif
                     .monoRow()
                 } header: {
                     sectionTitle("Cache d'écoute")
@@ -228,6 +239,7 @@ struct SettingsView: View {
                 #endif
             }
             .formStyle(.grouped)
+            .settingsFormLayout()
             #if !os(tvOS)
             .scrollContentBackground(.hidden)
             #endif
@@ -239,7 +251,10 @@ struct SettingsView: View {
             }
             .onAppear { cache.refresh() }
             #if !os(tvOS)
-            .sheet(isPresented: $importing) { ImportSheet() }
+            // Not the importer's own flag: the Bibliothèque presents its sheet with it.
+            .sheet(isPresented: $importing, onDismiss: openImportedPlaylist) { ImportSheet() }
+            // « Voir la playlist » after an import started here.
+            .navigationDestination(for: LibraryRoute.self) { LibraryDestination(route: $0) }
             #endif
             // « Vos goûts », its artist pages, and what they open in turn
             // (the stack registers them itself, once: not in each page).
@@ -259,22 +274,27 @@ struct SettingsView: View {
             .navigationDestination(for: DiscographyLink.self) { DiscographyView(artist: $0.artist, filter: $0.filter) }
             .navigationDestination(for: Genre.self) { GenreView(genre: $0) }
             .navigationDestination(for: CatalogPlaylist.self) { CatalogPlaylistView(playlist: $0) }
-            .confirmationDialog("Supprimer les albums et les titres YouTube gardés sur l'appareil ?", isPresented: $confirmClear,
-                                titleVisibility: Self.dialogTitleVisibility) {
-                Button("Vider le cache", role: .destructive) { cache.clear() }
-            } message: {
-                Text("Le titre en cours de lecture est conservé.")
-            }
+            #if !os(iOS)
+            .clearCacheConfirmation(isPresented: $confirmClear, cache: cache)
+            #endif
         }
     }
 
+    #if !os(tvOS)
+    /// « Voir la playlist »: the playlist opens here, in Réglages; the
+    /// finished import is cleared for the next time.
+    private func openImportedPlaylist() {
+        importer.reset()
+        guard let id = importer.playlistToOpen else { return }
+        importer.playlistToOpen = nil
+        (outerPath ?? $ownPath).wrappedValue.append(LibraryRoute.playlist(id))
+    }
+    #endif
+
     #if os(tvOS)
     private static let intro = "Sélectionnez un réglage : son explication s'affiche ici."
-    /// The dialogs' question: Apple TV shows only the buttons otherwise.
-    private static let dialogTitleVisibility = Visibility.visible
     #else
     private static let intro = ""
-    private static let dialogTitleVisibility = Visibility.automatic
     #endif
 
     private static let cacheFooter = "Les albums écoutés restent sur l'appareil et redémarrent sans réseau. Les titres lus depuis YouTube y sont gardés aussi (au plus un dixième de la taille maximale) : réécoutés, ils repartent sans nouveau téléchargement. Au-delà, les moins récemment écoutés sont supprimés. Rien n'est partagé en dehors de la lecture."
@@ -330,22 +350,22 @@ struct SettingsView: View {
     private var publicAddressRows: some View {
         switch address.state {
         case .idle, .loading:
-            HStack {
-                Text("Adresse IP publique")
-                Spacer()
-                ProgressView().controlSize(.small)
+            #if !os(tvOS)
+            if let shownAddress {
+                addressRows(shownAddress, checking: true)
+            } else {
+                addressPlaceholder
             }
-            .monoRow()
+            #else
+            addressPlaceholder
+            #endif
         case .failed:
             LabeledContent("Adresse IP publique") {
                 Text("Introuvable (hors ligne ?)").foregroundStyle(Mono.mutedForeground)
             }
             .monoRow()
         case .loaded(let info):
-            if let ip = info.ipv4 { addressRow("Adresse IPv4", ip) }
-            if let ip = info.ipv6 { addressRow("Adresse IPv6", ip) }
-            if let org = info.organization { addressRow("Opérateur", org) }
-            if let place = info.place { addressRow("Localisation", place) }
+            addressRows(info)
         }
         Button {
             address.refresh()
@@ -355,11 +375,33 @@ struct SettingsView: View {
         .disabled(address.state == .loading)
         .monoRow()
         .onAppear { if address.state == .idle { address.refresh() } }
+        .onChange(of: address.state, initial: true) { _, state in
+            if case .loaded(let info) = state { shownAddress = info }
+        }
     }
 
-    private func addressRow(_ title: String, _ value: String) -> some View {
+    private var addressPlaceholder: some View {
+        HStack {
+            Text("Adresse IP publique")
+            Spacer()
+            ProgressView().controlSize(.small)
+        }
+        .monoRow()
+    }
+
+    @ViewBuilder
+    private func addressRows(_ info: PublicAddress.Info, checking: Bool = false) -> some View {
+        if let ip = info.ipv4 { addressRow("Adresse IPv4", ip, checking: checking) }
+        if let ip = info.ipv6 { addressRow("Adresse IPv6", ip, checking: checking) }
+        if let org = info.organization { addressRow("Opérateur", org, checking: checking) }
+        if let place = info.place { addressRow("Localisation", place, checking: checking) }
+    }
+
+    /// `checking`: the value is being checked again, shown as a placeholder.
+    private func addressRow(_ title: String, _ value: String, checking: Bool = false) -> some View {
         LabeledContent(title) {
             Text(value)
+                .redacted(reason: checking ? .placeholder : [])
                 .monospacedDigit()
                 .lineLimit(1)
                 .truncationMode(.middle)
@@ -405,7 +447,24 @@ struct SettingsView: View {
     }
 }
 
+#if os(macOS)
+private let clearCacheTitleVisibility = Visibility.automatic
+#else
+private let clearCacheTitleVisibility = Visibility.visible
+#endif
+
 extension View {
+    /// « Vider le cache ? », with its question shown: on iPhone the popover
+    /// showed only the message, and Apple TV only the buttons.
+    func clearCacheConfirmation(isPresented: Binding<Bool>, cache: StreamCache) -> some View {
+        confirmationDialog("Supprimer les albums et les titres YouTube gardés sur l'appareil ?", isPresented: isPresented,
+                           titleVisibility: clearCacheTitleVisibility) {
+            Button("Vider le cache", role: .destructive) { cache.clear() }
+        } message: {
+            Text("Le titre en cours de lecture est conservé.")
+        }
+    }
+
     /// A row's value: muted grey, or on Apple TV the system's secondary
     /// style, which turns dark on the white platter of the focused row.
     @ViewBuilder

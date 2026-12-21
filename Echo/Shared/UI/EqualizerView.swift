@@ -68,6 +68,7 @@ struct EqualizerView: View {
             #endif
         }
         .formStyle(.grouped)
+        .settingsFormLayout()
         #if !os(tvOS)
         .scrollContentBackground(.hidden)
         #endif
@@ -139,15 +140,25 @@ struct EqualizerView: View {
         .focusSection()
     }
     #else
+    /// Spread across the card when they fit (a wide iPad or Mac window),
+    /// scrolling sideways only when they do not.
     private var bands: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(alignment: .bottom, spacing: store.settings.bandCount > 16 ? 6 : 12) {
-                ForEach(Array(store.settings.frequencies.enumerated()), id: \.offset) { i, frequency in
-                    BandSlider(gain: gainBinding(i), label: Self.hz(frequency))
-                }
+        ViewThatFits(in: .horizontal) {
+            bandRow(spread: true)
+            ScrollView(.horizontal, showsIndicators: false) {
+                bandRow(spread: false)
             }
-            .padding(.vertical, 8)
         }
+    }
+
+    private func bandRow(spread: Bool) -> some View {
+        HStack(alignment: .bottom, spacing: store.settings.bandCount > 16 ? 6 : 12) {
+            ForEach(Array(store.settings.frequencies.enumerated()), id: \.offset) { i, frequency in
+                BandSlider(gain: gainBinding(i), label: Self.hz(frequency))
+                    .frame(maxWidth: spread ? .infinity : nil)
+            }
+        }
+        .padding(.vertical, 8)
     }
     #endif
 
