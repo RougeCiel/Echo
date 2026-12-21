@@ -55,6 +55,7 @@ struct GenreChartSection: View {
                 .padding(.horizontal, Metrics.pagePadding)
                 .padding(.vertical, 6 * Metrics.scale)
             }
+            .shelfScrollIndicators()
             #if os(tvOS)
             .scrollClipDisabled()
             // Up and down from the charts land on the pills, whichever column.

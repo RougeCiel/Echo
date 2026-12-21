@@ -255,6 +255,7 @@ struct RankedTrackColumns: View {
             .scrollTargetLayout()
             .padding(.vertical, 6 * Metrics.scale)
         }
+        .shelfScrollIndicators()
         .contentMargins(.horizontal, Metrics.pagePadding - 12 * Metrics.scale, for: .scrollContent)
         .scrollTargetBehavior(.viewAligned)
         #if os(tvOS)
@@ -439,14 +440,26 @@ struct HomeSkeleton: View {
     var part = Part.all
     @State private var dimmed = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    #if !os(tvOS)
+    /// The page's width (nil until measured): the hero's layout follows it.
+    @State private var width: CGFloat?
+    #endif
+    #if os(iOS)
+    @Environment(\.horizontalSizeClass) private var sizeClass
+    @Environment(\.verticalSizeClass) private var verticalClass
+    #endif
 
     var body: some View {
         VStack(alignment: .leading, spacing: Metrics.sectionSpacing) {
             if part != .shelves {
                 RoundedRectangle(cornerRadius: HomeMetrics.heroRadius, style: .continuous)
                     .fill(Mono.card)
-                    .frame(height: HomeMetrics.heroWideHeight * (Metrics.scale == 1 ? 1.3 : 1))
+                    .frame(height: heroHeight)
                     .padding(.horizontal, Metrics.pagePadding)
+                    #if !os(tvOS)
+                    // The page dots' room under the slides.
+                    .padding(.bottom, 28 * Metrics.scale)
+                    #endif
             }
             if part != .hero { shelves }
         }
@@ -456,6 +469,7 @@ struct HomeSkeleton: View {
         // The page's width, whatever the row of six posters asks: wider, it
         // widened the whole page, shifted left and cut (iPhone, iPad).
         .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         #endif
         .clipped()
         .opacity(dimmed ? 0.45 : 1)
@@ -463,6 +477,23 @@ struct HomeSkeleton: View {
         .onAppear { dimmed = true }
         .accessibilityElement()
         .accessibilityLabel("Chargement")
+        // Split around « Pour vous », the page still says it once.
+        .accessibilityHidden(part == .shelves)
+    }
+
+    /// The hero's own height, from the same layout as the carousel: the tall
+    /// slide's shape on an iPhone, the wide slide's height elsewhere (lower
+    /// on an iPhone in landscape), so the page does not jump when it comes.
+    private var heroHeight: CGFloat {
+        #if os(tvOS)
+        HomeMetrics.heroWideHeight * (Metrics.scale == 1 ? 1.3 : 1)
+        #elseif os(iOS)
+        let layout = HeroLayout(width: width, compactClass: sizeClass == .compact)
+        if layout.tall, let slideWidth = layout.slideWidth { return slideWidth / 0.86 }
+        return verticalClass == .compact ? HeroLayout.landscapePhoneHeight : HomeMetrics.heroWideHeight
+        #else
+        HomeMetrics.heroWideHeight
+        #endif
     }
 
     private var shelves: some View {

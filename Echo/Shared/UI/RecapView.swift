@@ -109,6 +109,7 @@ struct RecapView: View {
             .padding(.horizontal, Metrics.pagePadding)
             .padding(.vertical, 4 * Metrics.scale)
         }
+        .shelfScrollIndicators()
         #if os(tvOS)
         .scrollClipDisabled()
         #endif

@@ -180,7 +180,7 @@ struct SearchView: View {
                     .buttonStyle(MonoCardButtonStyle())
             }
             Shelf(title: "Artistes", items: results.artists) { artist in
-                NavigationLink(value: ArtistLink(id: artist.id)) { ArtistCard(name: artist.name, avatarURL: artist.avatarURL) }
+                NavigationLink(value: ArtistLink(id: artist.id)) { ArtistCard(name: artist.name, avatarURL: artist.avatarURL, id: artist.id) }
                     .buttonStyle(MonoCardButtonStyle())
             }
             Shelf(title: "SoundCloud", items: model.soundcloud) { item in
@@ -207,7 +207,7 @@ struct SearchView: View {
         case .artists:
             grid(minimum: Metrics.artistCardWidth) {
                 ForEach(results.artists) { artist in
-                    NavigationLink(value: ArtistLink(id: artist.id)) { ArtistCard(name: artist.name, avatarURL: artist.avatarURL) }
+                    NavigationLink(value: ArtistLink(id: artist.id)) { ArtistCard(name: artist.name, avatarURL: artist.avatarURL, id: artist.id) }
                         .buttonStyle(MonoCardButtonStyle())
                 }
             }

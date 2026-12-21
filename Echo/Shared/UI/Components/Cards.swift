@@ -37,10 +37,22 @@ private struct ReleaseCardMenu: View {
         }
     }
 
+    /// The album page's own play, its tracks loaded first; a menu has no
+    /// page to show the failure on, so a toast says it (as the album page's
+    /// « Album indisponible »).
     private func play(shuffled: Bool) {
         Task {
-            let tracks = (try? await Catalog.shared.release(id: release.id).tracks) ?? []
-            guard !tracks.isEmpty else { return }
+            let tracks: [Track]
+            do {
+                tracks = try await Catalog.shared.release(id: release.id).tracks
+            } catch {
+                ToastCenter.shared.show("Album indisponible", symbol: "exclamationmark.triangle")
+                return
+            }
+            guard !tracks.isEmpty else {
+                ToastCenter.shared.show("Aucun titre à lire", symbol: "exclamationmark.triangle")
+                return
+            }
             if shuffled { player.playShuffled(tracks) } else { player.play(tracks) }
         }
     }
@@ -91,6 +103,21 @@ let shelfIndicators = true
 let shelfIndicators = false
 #endif
 
+extension View {
+    /// The pages hide their own scroll bars (`.scrollIndicators(.hidden)` on
+    /// the page), and that reaches the shelves inside: `showsIndicators: true`
+    /// alone does not bring the bar back. On the Mac the shelf asks for it
+    /// again, for its own axis (shown as the system setting says: with a
+    /// mouse, or always).
+    func shelfScrollIndicators() -> some View {
+        #if os(macOS)
+        scrollIndicators(.automatic, axes: .horizontal)
+        #else
+        self
+        #endif
+    }
+}
+
 /// A titled horizontal row of cards (the web's card grids, as a shelf).
 struct Shelf<Item: Identifiable, Card: View>: View {
     let title: String
@@ -127,6 +154,7 @@ struct Shelf<Item: Identifiable, Card: View>: View {
                     // Room for the hover lift / focus scale and shadows.
                     .padding(.vertical, 14 * Metrics.scale)
                 }
+                .shelfScrollIndicators()
                 #if os(tvOS)
                 .scrollClipDisabled()
                 .focusSection()

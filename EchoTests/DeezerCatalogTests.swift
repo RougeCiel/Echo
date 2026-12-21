@@ -278,6 +278,18 @@ final class DeezerCatalogTests: XCTestCase {
         XCTAssertFalse(bare.contains("genreId"))
     }
 
+    func testArtistWithoutPictureHasNoAvatar() throws {
+        let blank = try JSONDecoder().decode(DArtist.self, from: Data(#"""
+        {"id":1,"name":"A","picture_xl":"https://e-cdns-images.dzcdn.net/images/artist//1000x1000-000000-80-0-0.jpg"}
+        """#.utf8))
+        XCTAssertNil(blank.pictureURL)
+        XCTAssertNil(blank.summary.avatarURL)
+        let real = try JSONDecoder().decode(DArtist.self, from: Data(#"""
+        {"id":2,"name":"B","picture_xl":"https://e-cdns-images.dzcdn.net/images/artist/f2bc007e9133c946ac3c3907ddc5d2ea/1000x1000-000000-80-0-0.jpg"}
+        """#.utf8))
+        XCTAssertNotNil(real.pictureURL)
+    }
+
     func testAlbumReleaseCarriesGenreId() async throws {
         let c = catalog()
         let discovery = try await c.release(id: "302127")
