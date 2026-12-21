@@ -245,15 +245,18 @@ struct VolumeRow: View {
 /// launches; the player bar and À l'écoute share it.
 struct VolumeSlider: View {
     @Environment(PlayerController.self) private var player
-    @AppStorage("player.volume") private var stored: Double = 1
 
     var body: some View {
         HStack(spacing: 8) {
             Image(systemName: "speaker.fill")
                 .accessibilityHidden(true)
+            // Saved once the drag ends, not on every tick; the player reads
+            // it back at launch.
             Slider(value: Binding(get: { Double(player.outputGain) },
-                                  set: { player.outputGain = Float($0); stored = $0 }),
-                   in: 0...1)
+                                  set: { player.outputGain = Float($0) }),
+                   in: 0...1) { editing in
+                if !editing { save() }
+            }
                 .controlSize(.small)
                 .tint(Color.white.opacity(0.8))
                 .accessibilityLabel("Volume")
@@ -264,11 +267,10 @@ struct VolumeSlider: View {
         .font(.system(size: 11, weight: .semibold))
         .foregroundStyle(Color.white.opacity(0.55))
         .help("Volume")
-        // The level left last time (the player starts at full).
-        .onAppear {
-            let level = Float(min(max(stored, 0), 1))
-            if player.outputGain != level { player.outputGain = level }
-        }
+    }
+
+    private func save() {
+        UserDefaults.standard.set(Double(player.outputGain), forKey: PlayerController.volumeKey)
     }
 }
 #endif

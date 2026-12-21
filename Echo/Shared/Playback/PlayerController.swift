@@ -101,6 +101,10 @@ final class PlayerController {
     /// The volume bar found that the current output takes no volume from
     /// apps. Both reset when the output device changes.
     var volumeRefused = false
+    #if os(macOS)
+    /// Where the Mac keeps `outputGain` between launches.
+    static let volumeKey = "player.volume"
+    #endif
     @ObservationIgnored private var outputDevices: [String] = []
     /// Seconds of crossfade between tracks; 0: gapless (`TransitionPolicy`).
     var crossfade: TimeInterval = UserDefaults.standard.double(forKey: "playback.crossfade") {
@@ -342,6 +346,14 @@ final class PlayerController {
         configureAudioSession()
         observeAudioSession()
         configureRemoteCommands()
+        #if os(macOS)
+        // The level left last time (`VolumeSlider` keeps it), before
+        // anything plays, whichever view shows first.
+        if let stored = UserDefaults.standard.object(forKey: Self.volumeKey) as? Double {
+            outputGain = Float(min(max(stored, 0), 1))
+            player.volume = outputGain
+        }
+        #endif
         stallTimer = Self.timer(every: 1) { [weak self] in
             MainActor.assumeIsolated { self?.watchStall() }
         }

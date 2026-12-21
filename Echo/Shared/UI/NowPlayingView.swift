@@ -43,6 +43,8 @@ struct NowPlayingBar: View {
     @State private var library = LibraryStore.shared
     /// What À l'écoute shows beside the cover (the full player's own setting).
     @AppStorage("player.panel") private var panel: NowPlayingView.Panel = .cover
+    /// The bar's width: the volume goes when the window is too narrow for it.
+    @State private var barWidth: CGFloat = 0
     #endif
 
     var body: some View {
@@ -149,7 +151,13 @@ struct NowPlayingBar: View {
                 .monospacedDigit()
                 .foregroundStyle(Mono.mutedForeground)
             }
+            #if os(macOS)
+            // The Mac's right group is wider (like, queue, volume): the
+            // middle gives way first in the smallest window.
+            .frame(minWidth: 200, maxWidth: 460)
+            #else
             .frame(minWidth: 260, maxWidth: 460)
+            #endif
             .barContent(self)
 
             HStack(spacing: 8) {
@@ -164,8 +172,12 @@ struct NowPlayingBar: View {
                     .buttonStyle(MonoIconButtonStyle(diameter: 32))
                     .help("File d'attente")
                     .accessibilityLabel("File d'attente")
-                VolumeSlider()
-                    .frame(width: 110)
+                // Not in a narrow window (smallest size, wide sidebar): the
+                // bar would overflow its glass.
+                if barWidth >= 560 {
+                    VolumeSlider()
+                        .frame(width: 84)
+                }
                 #endif
                 Button(action: onExpand) { Image(systemName: "arrow.up.left.and.arrow.down.right").font(.system(size: 13, weight: .semibold)) }
                     .buttonStyle(MonoIconButtonStyle(diameter: 32))
@@ -182,6 +194,9 @@ struct NowPlayingBar: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
+        #if os(macOS)
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { barWidth = $0 }
+        #endif
     }
 
     private func titles(_ track: Track) -> some View {
@@ -924,7 +939,10 @@ struct NowPlayingView: View {
             #endif
             Group {
                 #if !os(tvOS)
-                if dynamicTypeSize.isAccessibilitySize {
+                // Not on a phone on its side: its rows fill the height
+                // exactly (`landscape()`), a second line would push the
+                // bottom row off screen.
+                if dynamicTypeSize.isAccessibilitySize && !isLandscapePhone {
                     // The times alone fill the row at these sizes: the badge
                     // goes under them instead of over them.
                     VStack(spacing: 4) {
@@ -972,7 +990,7 @@ struct NowPlayingView: View {
                 Label("Sur l'appareil", systemImage: "arrow.down.circle.fill")
             } else if player.isYouTube {
                 Label(player.youtubeLabel, systemImage: "play.rectangle.fill")
-            } else if player.isTorrent, let source = player.sourceName, player.streamStatus.isIdle {
+            } else if player.isTorrent, let source = player.sourceName, playsFromReceived {
                 Label(source, systemImage: "antenna.radiowaves.left.and.right")
             } else if player.isTorrent {
                 let s = player.streamStatus
@@ -985,6 +1003,13 @@ struct NowPlayingView: View {
         .lineLimit(1)
         .truncationMode(.middle)
         .accessibilityLabel(sourceDetail ?? player.phase.label)
+    }
+
+    /// No peer and nothing coming in while the track plays (or is paused):
+    /// it plays from what was already received. Connecting looks the same
+    /// at first, and nothing has been received then.
+    private var playsFromReceived: Bool {
+        player.streamStatus.isIdle && (player.phase == .playing || player.phase == .paused)
     }
 
     /// The source, in full: the torrent's name and health, the site, or the YouTube video.
@@ -1002,7 +1027,7 @@ struct NowPlayingView: View {
         guard let source = player.sourceName else { return nil }
         guard player.isTorrent else { return "\(source) · source directe, sans pairs" }
         let s = player.streamStatus
-        if s.isIdle { return "\(source) · torrent, lu depuis les données déjà reçues" }
+        if playsFromReceived { return "\(source) · torrent, lu depuis les données déjà reçues" }
         return "\(source) · \(s.seeds) seeds · \(s.peers) pairs · \(Format.speed(s.downloadSpeed)) · \(Int(s.totalProgress * 100)) %"
     }
 
