@@ -1,5 +1,8 @@
 import EchoKit
 import SwiftUI
+#if os(macOS)
+import AppKit
+#endif
 
 /// The app's sections (the web sidebar's Home / Settings, plus the player).
 enum AppSection: Hashable, CaseIterable {
@@ -213,47 +216,140 @@ private struct MiniPlayerInset: ViewModifier {
 // MARK: - macOS
 
 #if os(macOS)
+/// The Mac window's section, shared with the menu commands (Réglages…,
+/// Rechercher): they live in the App, outside the window's views.
+@MainActor @Observable
+final class MacNavigation {
+    static let shared = MacNavigation()
+    var section: AppSection = .home
+    /// Bumped by Cmd-F: Rechercher goes back to its first page, the one
+    /// carrying the field (`search.path` is the window's).
+    private(set) var searchRequests = 0
+    private var keyMonitor: Any?
+
+    /// Rechercher, its field focused (Cmd-F). The field is the toolbar's
+    /// (`.searchable`), only there once the page is up: a moment later.
+    func focusSearch() {
+        section = .search
+        searchRequests += 1
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+            // The main window, not a sheet that may be key.
+            guard let window = NSApp.mainWindow ?? NSApp.keyWindow, window.attachedSheet == nil else { return }
+            if let item = window.toolbar?.items.lazy.compactMap({ $0 as? NSSearchToolbarItem }).first {
+                item.beginSearchInteraction()
+            } else if let field = Self.searchField(in: window.contentView?.superview) {
+                window.makeFirstResponder(field)
+            }
+        }
+    }
+
+    private static func searchField(in view: NSView?) -> NSSearchField? {
+        guard let view else { return nil }
+        if let field = view as? NSSearchField { return field }
+        for sub in view.subviews { if let field = searchField(in: sub) { return field } }
+        return nil
+    }
+
+    /// Space (play/pause) and Cmd-→ / Cmd-← (next/previous), as in Music,
+    /// but only outside text fields: as menu shortcuts they came before the
+    /// field editor, so a space typed in a search went to the player and
+    /// Cmd-arrows skipped tracks instead of moving the cursor. Not over a sheet.
+    /// With the window closed (no `event.window`), the keys still work.
+    func installKeyMonitor() {
+        guard keyMonitor == nil else { return }
+        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+                .subtracting([.function, .numericPad, .capsLock])
+            let keyCode = event.keyCode, isRepeat = event.isARepeat
+            if let window = event.window {
+                guard !(window is NSPanel), window.attachedSheet == nil, window.sheetParent == nil,
+                      !(window.firstResponder is NSText) else { return event }
+                // Space presses a focused AppKit control (Tab, Full Keyboard
+                // Access); lists keep it for the player, as in Music.
+                if keyCode == 49, let control = window.firstResponder as? NSControl,
+                   !(control is NSTableView) { return event }
+            }
+            let handled = MainActor.assumeIsolated { () -> Bool in
+                let player = PlayerController.shared
+                guard player.current != nil else { return false }
+                switch (keyCode, modifiers) {
+                case (49, []):
+                    if !isRepeat { player.togglePlayPause() }
+                case (124, [.command]):
+                    if player.hasNext { player.next() }
+                case (123, [.command]):
+                    player.previous()
+                default:
+                    return false
+                }
+                return true
+            }
+            return handled ? nil : event
+        }
+    }
+}
+
 private struct MacRoot: View {
     @Environment(PlayerController.self) private var player
-    @State private var section: AppSection = .home
+    @Bindable private var nav = MacNavigation.shared
     @State private var search = SearchModel()
     @State private var homePath = NavigationPath()
+    /// Every section keeps its page while another is shown, as Home and Search.
+    @State private var libraryPath = NavigationPath()
+    @State private var settingsPath = NavigationPath()
 
     var body: some View {
         NavigationSplitView {
-            Sidebar(selection: $section)
+            Sidebar(selection: Binding(get: { nav.section }, set: { select($0) }))
                 .navigationSplitViewColumnWidth(min: 200, ideal: 230, max: 280)
         } detail: {
             detail
                 .background(Mono.background.ignoresSafeArea())
         }
+        .onAppear { nav.installKeyMonitor() }
+        .onChange(of: nav.searchRequests) { search.path = NavigationPath() }
         .onOpenURL { url in
             guard let link = DeepLink(url: url) else { return }
-            section = .search
+            nav.section = .search
             Task { await search.open(link, player: player) }
         }
     }
 
+    /// The section shown again from its first page when picked once more,
+    /// as a tab bar does.
+    private func select(_ section: AppSection) {
+        if section == nav.section {
+            switch section {
+            case .home: homePath = NavigationPath()
+            case .search: search.path = NavigationPath()
+            case .downloads: libraryPath = NavigationPath()
+            case .settings: settingsPath = NavigationPath()
+            case .nowPlaying: break
+            }
+        }
+        nav.section = section
+    }
+
     @ViewBuilder
     private var detail: some View {
-        switch section {
+        switch nav.section {
         case .home:
             NavigationStack(path: $homePath) { HomeView() }
-                .modifier(MiniPlayerInset { section = .nowPlaying })
+                .modifier(MiniPlayerInset { nav.section = .nowPlaying })
         case .search:
             NavigationStack(path: $search.path) { SearchView(model: search) }
-                .modifier(MiniPlayerInset { section = .nowPlaying })
+                .modifier(MiniPlayerInset { nav.section = .nowPlaying })
         case .downloads:
-            LibraryView()
-                .modifier(MiniPlayerInset { section = .nowPlaying })
+            LibraryView(path: $libraryPath)
+                .modifier(MiniPlayerInset { nav.section = .nowPlaying })
         case .nowPlaying:
             NowPlayingView(onOpen: { link in
-                section = .search
+                nav.section = .search
                 Task { await search.open(link, player: player) }
             })
         case .settings:
-            SettingsView()
-                .modifier(MiniPlayerInset { section = .nowPlaying })
+            SettingsView(path: $settingsPath)
+                .modifier(MiniPlayerInset { nav.section = .nowPlaying })
         }
     }
 }
