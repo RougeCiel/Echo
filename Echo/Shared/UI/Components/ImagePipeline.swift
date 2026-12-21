@@ -12,7 +12,9 @@ final class ImagePipeline {
 
     private final class Box { let image: CGImage; init(_ image: CGImage) { self.image = image } }
     private let memory = NSCache<NSString, Box>()
-    private var inFlight: [String: Task<CGImage?, Never>] = [:]
+    /// A download and how many views still wait for it: when the last one
+    /// goes (its row scrolled away), the download is cancelled.
+    private var inFlight: [String: (task: Task<CGImage?, Never>, waiters: Int)] = [:]
     private let session: URLSession
 
     private init() {
@@ -42,18 +44,40 @@ final class ImagePipeline {
     func image(_ url: URL, size: Int) async -> CGImage? {
         let key = Self.key(url, size)
         if let hit = memory.object(forKey: key as NSString) { return hit.image }
-        if let running = inFlight[key] { return await running.value }
-        let source = ArtworkSizing.url(url, size: size)
-        let session = self.session
-        let task = Task.detached(priority: .userInitiated) { () -> CGImage? in
-            guard let (data, _) = try? await session.data(from: source) else { return nil }
-            return Self.decode(data, maxPixels: size)
+        let task: Task<CGImage?, Never>
+        if let running = inFlight[key] {
+            task = running.task
+            inFlight[key]?.waiters += 1
+        } else {
+            let source = ArtworkSizing.url(url, size: size)
+            let session = self.session
+            task = Task.detached(priority: .userInitiated) { () -> CGImage? in
+                guard let (data, _) = try? await session.data(from: source) else { return nil }
+                guard !Task.isCancelled else { return nil }
+                return Self.decode(data, maxPixels: size)
+            }
+            inFlight[key] = (task, 1)
         }
-        inFlight[key] = task
-        let image = await task.value
-        inFlight[key] = nil
+        let image = await withTaskCancellationHandler {
+            await task.value
+        } onCancel: {
+            Task { @MainActor in self.leave(key, task) }
+        }
+        // Done (or cancelled): a later request starts afresh.
+        if inFlight[key]?.task == task { inFlight[key] = nil }
         if let image { memory.setObject(Box(image), forKey: key as NSString, cost: image.bytesPerRow * image.height) }
         return image
+    }
+
+    /// A view stopped waiting: the download stops with the last one.
+    private func leave(_ key: String, _ task: Task<CGImage?, Never>) {
+        guard let entry = inFlight[key], entry.task == task else { return }
+        if entry.waiters > 1 {
+            inFlight[key]?.waiters -= 1
+        } else {
+            inFlight[key] = nil
+            task.cancel()
+        }
     }
 
     /// Decoded now (not at first draw) and no larger than `maxPixels`.
@@ -100,7 +124,8 @@ struct CachedImage<Placeholder: View>: View {
             }
             let image = await ImagePipeline.shared.image(url, size: size)
             // Shown even when the task was cancelled meanwhile (a re-layout):
-            // the body only uses it while the key still matches.
+            // the body only uses it while the key still matches. A row
+            // scrolled away cancels its download (`ImagePipeline.leave`).
             guard let image else { return }
             withAnimation(.easeInOut(duration: fade)) { loaded = (key, image) }
         }

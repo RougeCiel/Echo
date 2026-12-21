@@ -45,6 +45,14 @@ final class LibrarySearchTests: XCTestCase {
         XCTAssertEqual(LibrarySearch.search("beyo", in: library()).artists.map(\.name), ["Beyoncé"])
     }
 
+    func testArtistsKnownFromTracksStopAtTheLimit() {
+        var library = UserLibrary()
+        let tracks = (1...10).map { track("\($0)", "Song \($0)", ArtistRef(id: "a\($0)", name: "Duo \($0)")) }
+        library.createPlaylist(named: "Duos", tracks: tracks)
+        XCTAssertEqual(LibrarySearch.search("duo", in: library, limit: 3).artists.map(\.id), ["a1", "a2", "a3"])
+        XCTAssertEqual(LibrarySearch.search("duo", in: library).artists.count, 10)
+    }
+
     func testEmptyQueryFindsNothing() {
         XCTAssertTrue(LibrarySearch.search("  ", in: library()).isEmpty)
         XCTAssertTrue(LibrarySearch.search("?!", in: library()).isEmpty)

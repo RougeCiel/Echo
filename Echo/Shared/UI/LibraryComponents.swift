@@ -16,6 +16,7 @@ struct LibraryFilterBar: View {
     let counts: [LibraryFilter: Int]
 
     var body: some View {
+        ScrollViewReader { proxy in
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8 * Metrics.scale) {
                 #if os(tvOS)
@@ -48,6 +49,7 @@ struct LibraryFilterBar: View {
                     }
                     .buttonStyle(MonoPillButtonStyle(selected: filter == f))
                     .accessibilityAddTraits(filter == f ? .isSelected : [])
+                    .id(f)
                 }
                 #if os(tvOS)
                 // The library search, on a page of its own: the tab carries
@@ -63,7 +65,14 @@ struct LibraryFilterBar: View {
         }
         #if os(tvOS)
         .scrollClipDisabled()
+        #else
+        // The chip chosen whole on screen: the last ones start cut at the edge.
+        .onChange(of: filter) { _, f in
+            guard let f else { return }
+            withAnimation(.easeInOut(duration: 0.25)) { proxy.scrollTo(f, anchor: .center) }
+        }
         #endif
+        }
     }
 
     private func choose(_ f: LibraryFilter?) {
@@ -80,7 +89,12 @@ struct LibraryTilesGrid: View {
     @State private var downloads = DownloadManager.shared
     #if os(iOS)
     @Environment(\.horizontalSizeClass) private var sizeClass
-    private var columns: Int { sizeClass == .regular ? 4 : HomeMetrics.quickPickColumns }
+    @Environment(\.dynamicTypeSize) private var typeSize
+    /// One column at accessibility text sizes: two cut every title to a few letters.
+    private var columns: Int {
+        if typeSize.isAccessibilitySize { return 1 }
+        return sizeClass == .regular ? 4 : HomeMetrics.quickPickColumns
+    }
     #else
     private let columns = HomeMetrics.quickPickColumns
     #endif
@@ -591,9 +605,9 @@ struct PlaylistGrid: View {
     private var columns: [GridItem] {
         #if os(iOS)
         if sizeClass == .compact {
-            return Array(repeating: GridItem(.flexible(), spacing: 16, alignment: .top), count: 2)
+            return Array(repeating: GridItem(.flexible(), spacing: LibraryGridColumns.spacing, alignment: .top), count: 2)
         }
-        return [GridItem(.adaptive(minimum: 170), spacing: 16, alignment: .top)]
+        return [GridItem(.adaptive(minimum: LibraryGridColumns.minimum), spacing: LibraryGridColumns.spacing, alignment: .top)]
         #else
         return [GridItem(.adaptive(minimum: Metrics.cardWidth), spacing: 16 * Metrics.scale, alignment: .top)]
         #endif
@@ -745,34 +759,57 @@ struct PlaylistsSection: View {
     var showAll: (() -> Void)?
     #if os(iOS)
     @Environment(\.horizontalSizeClass) private var sizeClass
-    /// A row and a half of the grid on iPhone (two rows with « Nouvelle playlist »), one row on iPad.
-    private var overviewCount: Int { sizeClass == .compact ? 3 : 5 }
+    @Environment(\.dynamicTypeSize) private var typeSize
+    /// The page's width, for the grid's columns on iPad.
+    @State private var width: CGFloat = 0
+    /// A row and a half of the grid on iPhone (two rows with « Nouvelle playlist »);
+    /// on iPad one full row of as many columns as the grid lays out, « Nouvelle
+    /// playlist » included (4 columns in portrait: 3, not 5 and a half-empty row).
+    private var overviewCount: Int {
+        if sizeClass == .compact { return 3 }
+        guard width > 0 else { return 5 }
+        let columns = LibraryGridColumns.count(width: width - 2 * Metrics.pagePadding, compact: false)
+        return max(columns - 1, 3)
+    }
+    /// At accessibility sizes the title and its controls stack: side by side
+    /// both were hyphenated.
+    private var headerLayout: AnyLayout {
+        typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4 * Metrics.scale))
+                                     : AnyLayout(HStackLayout(alignment: .center, spacing: 4 * Metrics.scale))
+    }
+    private var stacksHeader: Bool { typeSize.isAccessibilitySize }
     #else
     private let overviewCount = 5
+    private var headerLayout: AnyLayout { AnyLayout(HStackLayout(alignment: .center, spacing: 4 * Metrics.scale)) }
+    private let stacksHeader = false
     #endif
 
     var body: some View {
         let all = store.library.playlistEntries(order: order)
         let limited = showAll != nil && all.count > overviewCount
         let entries = limited ? Array(all.prefix(overviewCount)) : all
+        // Every playlist, those in folders too: the number the Playlists chip shows.
+        let total = store.library.playlists.count
         VStack(alignment: .leading, spacing: 14 * Metrics.scale) {
-            HStack(alignment: .center, spacing: 4 * Metrics.scale) {
+            headerLayout {
                 if showsTitle {
                     Text("Playlists")
                         .font(MonoFont.sectionTitle)
                         .foregroundStyle(Mono.foreground)
                         .accessibilityAddTraits(.isHeader)
                 }
-                Spacer(minLength: 12)
+                if !stacksHeader { Spacer(minLength: 12) }
                 if limited, let showAll {
                     // No colour of its own: on Apple TV the focused button turns it dark.
                     Button(action: showAll) {
-                        Text("Tout afficher (\(all.count))")
+                        Text("Tout afficher (\(total))")
                             .font(MonoFont.secondary.weight(.semibold))
                     }
                     .monoInlineActionStyle()
-                    .accessibilityLabel("Afficher les \(all.count) playlists")
+                    .accessibilityLabel(total == 1 ? "Afficher la playlist" : "Afficher les \(total) playlists")
                 } else if !entries.isEmpty {
+                    // Together, also when the header stacks.
+                    HStack(spacing: 4 * Metrics.scale) {
                     LibrarySortMenu(selection: $order, options: [(.recent, "Récentes"), (.name, "Nom"), (.created, "Date de création")])
                     Button {
                         withAnimation(.easeInOut(duration: 0.2)) { asList.toggle() }
@@ -794,6 +831,7 @@ struct PlaylistsSection: View {
                     .buttonStyle(.plain)
                     #endif
                     .accessibilityLabel(asList ? "Afficher en grille" : "Afficher en liste")
+                    }
                 }
             }
             .padding(.horizontal, Metrics.pagePadding)
@@ -803,8 +841,31 @@ struct PlaylistsSection: View {
                     .padding(.horizontal, Metrics.pagePadding)
             }
         }
+        #if os(iOS)
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+        #endif
     }
 }
+
+#if os(iOS)
+/// The columns of the library's grids (PlaylistGrid, Albums, Artistes): two
+/// on a phone, as many 170 pt columns as fit wider, so they all line up.
+enum LibraryGridColumns {
+    static let spacing: CGFloat = 16
+    static let minimum: CGFloat = 170
+
+    /// The columns in `width` (the grid's own width, inside the margins).
+    static func count(width: CGFloat, compact: Bool) -> Int {
+        if compact { return 2 }
+        return max(1, Int((width + spacing) / (minimum + spacing)))
+    }
+
+    /// A column's width, for cards of a fixed width that should fill it.
+    static func cardWidth(width: CGFloat, count: Int) -> CGFloat {
+        max(0, (width - spacing * CGFloat(count - 1)) / CGFloat(count))
+    }
+}
+#endif
 
 /// No playlist yet: an invitation to make one, or to let Echo make a mix.
 struct PlaylistsEmptyState: View {

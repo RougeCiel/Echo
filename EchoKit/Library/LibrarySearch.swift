@@ -40,7 +40,9 @@ public enum LibrarySearch {
         for saved in library.followedArtists where matches(words, [saved.item.name]) {
             if seenArtists.insert(saved.item.id).inserted { results.artists.append(saved.item) }
         }
-        for track in tracks {
+        // Artists only met in tracks: up to `limit` too, not a pass over every
+        // artist of every track once enough are found.
+        for track in tracks where results.artists.count < limit {
             for artist in track.artists where !artist.id.isEmpty && !artist.id.contains(":") && !seenArtists.contains(artist.id) {
                 if matches(words, [artist.name]) {
                     seenArtists.insert(artist.id)
