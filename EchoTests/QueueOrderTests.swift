@@ -33,6 +33,21 @@ final class QueueOrderTests: XCTestCase {
         XCTAssertNotEqual(result.items, [5] + items.filter { $0 != 5 })
     }
 
+    func testShuffleWhilePlayingKeepsThePlayedItemsBehind() {
+        var generator = SeededGenerator(seed: 7)
+        let items = Array(0..<20)
+        let result = QueueOrder.shuffledUpcoming(items, after: 5, using: &generator)
+        XCTAssertEqual(Array(result[...5]), Array(0...5))
+        XCTAssertEqual(result[6...].sorted(), Array(6..<20))
+        XCTAssertNotEqual(Array(result[6...]), Array(6..<20))
+        // Back in order, the current item where it was.
+        let restored = QueueOrder.unshuffled(result, original: items, current: 5) { $0 }
+        XCTAssertEqual(restored.items, items)
+        XCTAssertEqual(restored.current, 5)
+        // Nothing playing: all of it.
+        XCTAssertEqual(QueueOrder.shuffledUpcoming(items, after: nil, using: &generator).sorted(), items)
+    }
+
     func testUnshuffleRestoresTheOrderAndFollowsTheCurrentItem() {
         let original = ["a", "b", "c", "d"]
         let shuffled = ["c", "a", "d", "b", "e"] // "e" queued after shuffling

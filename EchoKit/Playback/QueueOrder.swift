@@ -57,6 +57,15 @@ public enum QueueOrder {
         return ([kept] + rest, 0)
     }
 
+    /// Shuffles only the items after `current`, as shuffle turned on while
+    /// a queue plays: those already played stay behind the current one, so
+    /// "previous" still goes back to them and they do not come round again.
+    public static func shuffledUpcoming<T>(_ items: [T], after current: Int?,
+                                           using generator: inout some RandomNumberGenerator) -> [T] {
+        guard let current, items.indices.contains(current) else { return items.shuffled(using: &generator) }
+        return Array(items[...current]) + items[(current + 1)...].shuffled(using: &generator)
+    }
+
     /// Puts back the order from before shuffling, keeping only the items still
     /// queued and appending any added since. Returns the current item's index
     /// in the restored order.
