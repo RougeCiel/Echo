@@ -32,6 +32,7 @@ struct ScrobblingView: View {
             .settingsHelp("Connectez-vous avec le nom d'utilisateur et le mot de passe de votre compte libre.fm.")
         }
         .formStyle(.grouped)
+        .settingsFormLayout()
         #if !os(tvOS)
         .scrollContentBackground(.hidden)
         #endif

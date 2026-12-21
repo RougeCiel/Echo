@@ -49,7 +49,13 @@ struct SearchView: View {
         // Apple TV: the tab names the page; the bar's title would float,
         // faded, over the results.
         .monoNavigationTitle("Rechercher")
-        .searchable(text: $model.query, prompt: "Artistes, albums, titres")
+        .searchable(text: $model.query, placement: Self.fieldPlacement, prompt: "Artistes, albums, titres")
+        #if os(iOS)
+        // Names, not sentences: « stromae » stays as typed, in the field
+        // and in the recent searches.
+        .textInputAutocapitalization(.never)
+        .autocorrectionDisabled()
+        #endif
         .onSubmit(of: .search) { if hasResults || isSearching { model.remember(query) } }
         // Opened or played from the results: the search led somewhere.
         .onChange(of: model.path.count) { old, new in
@@ -76,6 +82,17 @@ struct SearchView: View {
             Text(model.linkError ?? "")
         }
     }
+
+    #if os(iOS)
+    /// iPad: the field always shown at the top of the page; in the toolbar
+    /// it was only a magnifier to tap once more after the Rechercher tab.
+    /// iPhone: in the tab bar, as before.
+    private static var fieldPlacement: SearchFieldPlacement {
+        UIDevice.current.userInterfaceIdiom == .pad ? .navigationBarDrawer(displayMode: .always) : .automatic
+    }
+    #else
+    private static let fieldPlacement = SearchFieldPlacement.automatic
+    #endif
 
     // MARK: Recent searches
 
@@ -161,6 +178,9 @@ struct SearchView: View {
     private var content: some View {
         switch availableFilters.contains(filter) ? filter : .all {
         case .all:
+            if let named = namedArtist {
+                artistsShelf(named)
+            }
             if !results.tracks.isEmpty {
                 VStack(alignment: .leading, spacing: 10 * Metrics.scale) {
                     SectionHeader(title: "Titres") {
@@ -179,9 +199,8 @@ struct SearchView: View {
                 NavigationLink(value: release) { ReleaseCard(release: release) }
                     .buttonStyle(MonoCardButtonStyle())
             }
-            Shelf(title: "Artistes", items: results.artists) { artist in
-                NavigationLink(value: ArtistLink(id: artist.id)) { ArtistCard(name: artist.name, avatarURL: artist.avatarURL, id: artist.id) }
-                    .buttonStyle(MonoCardButtonStyle())
+            if namedArtist == nil {
+                artistsShelf(nil)
             }
             Shelf(title: "SoundCloud", items: model.soundcloud) { item in
                 SoundCloudCard(item: item, shelf: model.soundcloud)
@@ -212,6 +231,23 @@ struct SearchView: View {
                 }
             }
             more(.artists)
+        }
+    }
+
+    /// The artist the query names (« daft punk »), if one of the results:
+    /// the listener most likely wants them, not their tracks' namesakes.
+    private var namedArtist: ArtistSummary? {
+        let wanted = TextNormalizer.normalize(query)
+        guard !wanted.isEmpty else { return nil }
+        return results.artists.first { TextNormalizer.normalize($0.name) == wanted }
+    }
+
+    /// The Artistes shelf; above the tracks, the artist named first.
+    private func artistsShelf(_ named: ArtistSummary?) -> some View {
+        let artists = named.map { n in [n] + results.artists.filter { $0.id != n.id } } ?? results.artists
+        return Shelf(title: "Artistes", items: artists) { artist in
+            NavigationLink(value: ArtistLink(id: artist.id)) { ArtistCard(name: artist.name, avatarURL: artist.avatarURL, id: artist.id) }
+                .buttonStyle(MonoCardButtonStyle())
         }
     }
 

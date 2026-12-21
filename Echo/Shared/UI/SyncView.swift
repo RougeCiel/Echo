@@ -41,6 +41,7 @@ struct SyncView: View {
         }
         #endif
         .formStyle(.grouped)
+        .settingsFormLayout()
         #if !os(tvOS)
         .scrollContentBackground(.hidden)
         .fileImporter(isPresented: $choosingFolder, allowedContentTypes: [.folder]) { result in

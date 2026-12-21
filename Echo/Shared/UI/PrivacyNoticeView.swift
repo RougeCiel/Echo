@@ -91,10 +91,17 @@ struct PrivacyNoticeView: View {
                     .padding(.top, 8 * Metrics.scale)
                 }
             }
-            .padding(Metrics.pagePadding / 2)
+            // The page's margin, as the title and the other pages.
+            .padding(.horizontal, Metrics.pagePadding)
+            .padding(.vertical, Metrics.pagePadding / 2)
             .frame(maxWidth: 640 * Metrics.scale, alignment: .leading)
+            // The scroll view across the whole page (the text column
+            // centred): narrower, it showed as a lighter band on iPad and
+            // kept the bar's title from showing.
+            .frame(maxWidth: .infinity)
         }
-        .background(Mono.background)
+        .background(Mono.background.ignoresSafeArea())
+        .settingsTitleEdge()
         .navigationTitle("Confidentialité")
     }
 }
@@ -110,12 +117,13 @@ private struct PrivacyNoticeOnFirstLaunch: ViewModifier {
     @AppStorage(PrivacyNotice.acceptedKey) private var accepted = false
 
     func body(content: Content) -> some View {
-        #if os(tvOS)
+        #if os(tvOS) || os(macOS)
         // Over the whole app rather than a cover, which Menu would close
         // without saving. The app behind cannot take the focus, so the notice
         // keeps it; Menu is left alone and goes back to the Home screen, as on
         // any first screen, and the notice comes back at the next launch. Only
-        // « J'ai compris » records it.
+        // « J'ai compris » records it. On the Mac, rather than a sheet that
+        // cannot be closed: the app would not quit while it was open.
         ZStack {
             content
                 .disabled(!accepted)
@@ -129,9 +137,6 @@ private struct PrivacyNoticeOnFirstLaunch: ViewModifier {
         content.sheet(isPresented: Binding(get: { !accepted }, set: { _ in })) {
             PrivacyNoticeView { accepted = true }
                 .interactiveDismissDisabled()
-                #if os(macOS)
-                .frame(minWidth: 480, minHeight: 420)
-                #endif
                 .preferredColorScheme(.dark)
         }
         #endif

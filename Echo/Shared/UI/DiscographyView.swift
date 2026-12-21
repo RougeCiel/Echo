@@ -30,16 +30,17 @@ struct DiscographyView: View {
 
     var body: some View {
         let sections = Discography.sections(releases, filter: filter, sort: sort)
+        let shared = Self.sharedTitles(sections.flatMap(\.releases))
         ScrollView {
             VStack(alignment: .leading, spacing: 8 * Metrics.scale) {
                 TVPageTitle("Discographie")
                 controls
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: Metrics.cardWidth), spacing: 16 * Metrics.scale, alignment: .top)],
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: Metrics.cardWidth), spacing: 16 * Metrics.scale, alignment: Self.cardAlignment)],
                           alignment: .leading, spacing: 20 * Metrics.scale, pinnedViews: pinned) {
                     ForEach(sections) { section in
                         Section {
                             ForEach(section.releases) { r in
-                                NavigationLink(value: r) { ReleaseCard(release: r, showsArtist: false) }
+                                NavigationLink(value: r) { card(r, shared: shared) }
                                     .buttonStyle(MonoCardButtonStyle())
                             }
                         } header: {
@@ -57,6 +58,58 @@ struct DiscographyView: View {
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         #endif
+    }
+
+    #if os(tvOS)
+    private static let cardAlignment = Alignment.top
+    #else
+    /// Cards on the headers' edge, not centred in their wider columns.
+    private static let cardAlignment = Alignment.topLeading
+    #endif
+
+    /// A release whose title another one shown shares, but for an edition
+    /// in brackets (« Random Access Memories (Drumless Edition) »): the card
+    /// cuts the title, so its line says the edition instead of the kind.
+    @ViewBuilder
+    private func card(_ release: Release, shared: Set<String>) -> some View {
+        #if os(tvOS)
+        ReleaseCard(release: release, showsArtist: false)
+        #else
+        if let edition = Self.edition(of: release.title),
+           shared.contains(Self.baseTitle(release.title)) {
+            PosterCard(artworkURL: release.artworkURL, title: release.title,
+                       subtitle: [edition, release.year.map(String.init)].compactMap { $0 }.joined(separator: " · "),
+                       width: Metrics.cardWidth)
+        } else {
+            ReleaseCard(release: release, showsArtist: false)
+        }
+        #endif
+    }
+
+    private static func baseTitle(_ title: String) -> String {
+        TextNormalizer.normalize(TextNormalizer.strippingEditionNoise(title))
+    }
+
+    /// The base titles held by more than one of the releases. None on tvOS,
+    /// whose cards do not use them.
+    private static func sharedTitles(_ releases: [Release]) -> Set<String> {
+        #if os(tvOS)
+        return []
+        #else
+        var seen = Set<String>(), shared = Set<String>()
+        for r in releases {
+            let base = baseTitle(r.title)
+            if !seen.insert(base).inserted { shared.insert(base) }
+        }
+        return shared
+        #endif
+    }
+
+    /// "Drumless Edition": the last part in brackets, when the title has one.
+    private static func edition(of title: String) -> String? {
+        guard let range = title.range(of: #"[\(\[]([^\)\]]+)[\)\]]\s*$"#, options: .regularExpression) else { return nil }
+        let inside = title[range].trimmingCharacters(in: CharacterSet(charactersIn: "()[] "))
+        return inside.isEmpty ? nil : inside
     }
 
     private var pinned: PinnedScrollableViews {

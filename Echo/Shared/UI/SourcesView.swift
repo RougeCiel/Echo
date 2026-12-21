@@ -75,13 +75,13 @@ struct SourcesView: View {
                 }
                 .opacity(settings.audiomackTest == .running ? 0.5 : 1)
                 #else
-                TextField("Consumer Key", text: $settings.audiomackKey)
+                TextField("Clé (consumer key)", text: $settings.audiomackKey)
                     #if os(iOS)
                     .textInputAutocapitalization(.never)
                     #endif
                     .autocorrectionDisabled()
                     .monoRow()
-                SecureField("Consumer Secret", text: $settings.audiomackSecret)
+                SecureField("Secret (consumer secret)", text: $settings.audiomackSecret)
                     .monoRow()
                 Button("Tester") { settings.runAudiomackTest() }
                     .disabled(settings.audiomackKey.isEmpty || settings.audiomackSecret.isEmpty || settings.audiomackTest == .running)
@@ -98,6 +98,7 @@ struct SourcesView: View {
             .settingsHelp(Self.audiomackFooter)
         }
         .formStyle(.grouped)
+        .settingsFormLayout()
         #if !os(tvOS)
         .scrollContentBackground(.hidden)
         #endif
@@ -166,11 +167,21 @@ struct SourcesView: View {
 extension SourceStartMode {
     /// The choice in Réglages › Sources.
     var label: String {
+        #if os(tvOS)
         switch self {
         case .firstReadyKeepTorrent: return "Le premier prêt, torrent gardé en cache"
         case .firstReadyThenSwitch: return "Le premier prêt, puis passage au torrent"
         case .firstReadyOnly: return "Le premier prêt uniquement"
         }
+        #else
+        // Short enough for the iPhone's menu picker, which cut the longer
+        // ones in the middle; the footer explains each.
+        switch self {
+        case .firstReadyKeepTorrent: return "Premier prêt, torrent gardé"
+        case .firstReadyThenSwitch: return "Premier prêt, puis torrent"
+        case .firstReadyOnly: return "Premier prêt uniquement"
+        }
+        #endif
     }
 
     /// What it does when YouTube starts first, for the footer.

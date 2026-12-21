@@ -24,7 +24,7 @@ struct HeadphoneView: View {
                     }
                     .monoRow()
                     LabeledContent("Filtres") {
-                        Text("\(profile.filters.count) · préampli \(String(format: "%.1f", profile.preamp)) dB")
+                        Text("\(profile.filters.count) · préampli \(EqualizerView.db(profile.preamp))")
                             .monospacedDigit()
                             .foregroundStyle(Mono.mutedForeground)
                     }
@@ -63,7 +63,7 @@ struct HeadphoneView: View {
                     .monoRow()
                 case .ready:
                     if query.trimmingCharacters(in: .whitespaces).isEmpty {
-                        Text("\(entries.count) casques mesurés. Cherchez le vôtre par sa marque ou son modèle.")
+                        Text("\(Format.number(entries.count)) casques mesurés. Cherchez le vôtre par sa marque ou son modèle.")
                             .foregroundStyle(Mono.mutedForeground).monoRow()
                     } else if results.isEmpty {
                         Text("Aucun casque ne correspond.").foregroundStyle(Mono.mutedForeground).monoRow()
@@ -82,6 +82,7 @@ struct HeadphoneView: View {
             #endif
         }
         .formStyle(.grouped)
+        .settingsFormLayout()
         #if !os(tvOS)
         .scrollContentBackground(.hidden)
         #endif
