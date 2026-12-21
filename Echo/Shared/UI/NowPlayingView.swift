@@ -11,6 +11,13 @@ private extension PlayerController {
     var youtubeLabel: String { youtubeDetail.map { "\(YouTubeSource.sourceName) · \($0.codec)" } ?? YouTubeSource.sourceName }
 }
 
+private extension TorrentStreamSession.Status {
+    /// No peer and nothing coming in: a track that plays like this plays from
+    /// what is already on disk (the cache, a finished prefetch), so its swarm
+    /// counters, all zero, would only suggest a stalled stream.
+    var isIdle: Bool { peers == 0 && downloadSpeed == 0 }
+}
+
 // MARK: - Mini player
 
 /// The floating player bar (.now-playing-bar): a glass slab over the page,
@@ -32,6 +39,11 @@ struct NowPlayingBar: View {
     private let compact = false
     #endif
     @State private var scrubbing: TimeInterval?
+    #if os(macOS)
+    @State private var library = LibraryStore.shared
+    /// What À l'écoute shows beside the cover (the full player's own setting).
+    @AppStorage("player.panel") private var panel: NowPlayingView.Panel = .cover
+    #endif
 
     var body: some View {
         if let track = player.current {
@@ -56,7 +68,9 @@ struct NowPlayingBar: View {
         .glassPanel(cornerRadius: compact ? 22 : 16, interactive: true)
         #if os(iOS)
         .expansionMiniSurface(expansion, cornerRadius: compact ? 22 : 16)
-        .expansionSwipeUp(expansion)
+        // The wide bar takes the swipe on its sides only: over the whole bar
+        // it won over the progress bar's drag, which then could not seek.
+        .expansionSwipeUp(compact ? expansion : nil)
         #endif
         .shadow(color: .black.opacity(0.35), radius: 24, y: 10)
         .transition(.move(edge: .bottom).combined(with: .opacity))
@@ -112,6 +126,7 @@ struct NowPlayingBar: View {
             .buttonStyle(.plain)
             .frame(maxWidth: .infinity, alignment: .leading)
             .accessibilityHint("Ouvre le lecteur")
+            .barSwipeUp(self)
 
             VStack(spacing: 2) {
                 HStack(spacing: 10) {
@@ -139,13 +154,31 @@ struct NowPlayingBar: View {
 
             HStack(spacing: 8) {
                 streamBadge
+                #if os(macOS)
+                // As in Music: like, the queue and the volume on the right.
+                likeButton(track)
+                Button {
+                    panel = .queue
+                    onExpand()
+                } label: { Image(systemName: "list.bullet").font(.system(size: 13, weight: .semibold)) }
+                    .buttonStyle(MonoIconButtonStyle(diameter: 32))
+                    .help("File d'attente")
+                    .accessibilityLabel("File d'attente")
+                VolumeSlider()
+                    .frame(width: 110)
+                #endif
                 Button(action: onExpand) { Image(systemName: "arrow.up.left.and.arrow.down.right").font(.system(size: 13, weight: .semibold)) }
                     .buttonStyle(MonoIconButtonStyle(diameter: 32))
+                    #if os(macOS)
+                    .help("Ouvrir À l'écoute")
+                    #else
                     .help("Lecteur plein écran")
+                    #endif
                     .accessibilityLabel("Ouvrir le lecteur")
             }
             .barContent(self)
             .frame(maxWidth: .infinity, alignment: .trailing)
+            .barSwipeUp(self)
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
@@ -164,6 +197,18 @@ struct NowPlayingBar: View {
                 .contentTransition(.opacity)
         }
     }
+
+    #if os(macOS)
+    private func likeButton(_ track: Track) -> some View {
+        let liked = library.isLiked(track)
+        return Button { library.toggleLike(track) } label: {
+            Image(systemName: liked ? "heart.fill" : "heart").font(.system(size: 13, weight: .semibold))
+        }
+        .buttonStyle(MonoIconButtonStyle(diameter: 32))
+        .help(liked ? "Retirer des titres aimés" : "Ajouter aux titres aimés")
+        .accessibilityLabel(liked ? "Retirer des titres aimés" : "Ajouter aux titres aimés")
+    }
+    #endif
 
     private func playPause(size: CGFloat) -> some View {
         Button { player.togglePlayPause() } label: {
@@ -200,12 +245,21 @@ struct NowPlayingBar: View {
                 .foregroundStyle(Mono.mutedForeground)
                 .help(player.sourceName ?? "")
                 .accessibilityLabel(player.sourceName ?? "")
-        } else if player.sourceName != nil {
+        } else if let source = player.sourceName {
             let s = player.streamStatus
-            Label("\(s.peers)", systemImage: "antenna.radiowaves.left.and.right")
-                .font(.caption.monospacedDigit())
-                .foregroundStyle(Mono.mutedForeground)
-                .help("\(s.seeds) seeds · \(s.peers) pairs · \(Format.speed(s.downloadSpeed))")
+            if s.isIdle {
+                // Playing from what is already on disk: no peer count to show.
+                Image(systemName: "antenna.radiowaves.left.and.right")
+                    .font(.caption)
+                    .foregroundStyle(Mono.mutedForeground)
+                    .help(source)
+                    .accessibilityLabel(source)
+            } else {
+                Label("\(s.peers)", systemImage: "antenna.radiowaves.left.and.right")
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(Mono.mutedForeground)
+                    .help("\(s.seeds) seeds · \(s.peers) pairs · \(Format.speed(s.downloadSpeed))")
+            }
         }
     }
 
@@ -221,6 +275,16 @@ private extension View {
     func barArtwork(_ bar: NowPlayingBar) -> some View {
         #if os(iOS)
         opacity(bar.isCopy ? 0 : 1).expansionMiniArtwork(bar.expansion, cornerRadius: 6)
+        #else
+        self
+        #endif
+    }
+
+    /// A swipe up here opens the full player (iOS, the wide bar's sides).
+    @ViewBuilder
+    func barSwipeUp(_ bar: NowPlayingBar) -> some View {
+        #if os(iOS)
+        expansionSwipeUp(bar.expansion)
         #else
         self
         #endif
@@ -290,6 +354,19 @@ struct ArtworkShadow: Equatable {
     }
 }
 
+#if !os(tvOS)
+private extension View {
+    /// Shuffle and repeat: grey when off; on, bright on a soft disc, as in
+    /// Music, so the state reads at a glance (the colour alone barely did).
+    func toggleLook(on: Bool) -> some View {
+        foregroundStyle(on ? Mono.foreground : Mono.mutedForeground.opacity(0.7))
+            .frame(width: 34 * Metrics.scale, height: 34 * Metrics.scale)
+            .background { Circle().fill(Color.white.opacity(on ? 0.22 : 0)) }
+            .animation(.easeOut(duration: 0.15), value: on)
+    }
+}
+#endif
+
 private extension View {
     func artworkShadow(_ shadow: ArtworkShadow) -> some View {
         self.shadow(color: .black.opacity(shadow.opacity), radius: shadow.radius, y: shadow.y)
@@ -324,6 +401,9 @@ struct NowPlayingView: View {
     #if os(iOS)
     /// Compact on an iPhone on its side.
     @Environment(\.verticalSizeClass) private var verticalSizeClass
+    #endif
+    #if !os(tvOS)
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     #endif
     #if os(tvOS)
     /// Where the focus lands when it comes down from the tab bar.
@@ -412,8 +492,10 @@ struct NowPlayingView: View {
             transport.padding(.top, 8)
             #if os(iOS)
             VolumeRow().padding(.top, 12)
+            #elseif os(macOS)
+            VolumeSlider().padding(.top, 12)
             #endif
-            bottomBar.padding(.top, 10)
+            bottomBar().padding(.top, 10)
         }
         .padding(.horizontal, 24)
         .padding(.bottom, 6)
@@ -467,7 +549,7 @@ struct NowPlayingView: View {
                 #if os(iOS)
                 VolumeRow().padding(.top, 8)
                 #endif
-                bottomBar.padding(.top, 6)
+                bottomBar().padding(.top, 6)
                 Spacer(minLength: 0)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -493,53 +575,81 @@ struct NowPlayingView: View {
         // leaves, centred.
         let column: CGFloat = 640
         let spacing: CGFloat = 24
-        #else
-        let column = min(size.height * 0.5, 440 * Metrics.scale)
-        let spacing = 18 * Metrics.scale
-        #endif
         return HStack(alignment: .center, spacing: 64 * Metrics.scale) {
             VStack(alignment: .leading, spacing: spacing) {
-                #if os(tvOS)
                 cover(track)
                     .frame(maxWidth: column * Self.wideCoverScale)
                     .frame(maxWidth: .infinity)
-                #else
-                cover(track)
-                    .frame(width: column * Self.wideCoverScale, height: column * Self.wideCoverScale)
-                    .expansionDismissDrag()
-                #endif
                 titleRow(track)
                 progress
                 transport
-                #if os(iOS)
-                VolumeRow()
-                #endif
-                bottomBar
+                bottomBar()
             }
             .frame(width: column)
-            Group {
-                if panel == .lyrics {
-                    LyricsPanel(track: track)
-                        .padding(.horizontal, 24 * Metrics.scale)
-                        .glassPanel(cornerRadius: 20 * Metrics.scale)
-                } else {
-                    QueuePanel()
-                        .padding(16 * Metrics.scale)
-                        .glassPanel(cornerRadius: 20 * Metrics.scale)
-                }
-            }
-            .frame(maxWidth: 620 * Metrics.scale, maxHeight: size.height * 0.8)
-            #if os(tvOS)
-            // Else right from the progress bar would seek and leave for the panel.
-            .disabled(scrubFocused)
-            #endif
+            widePanel(track)
+                .frame(maxWidth: 620 * Metrics.scale, maxHeight: size.height * 0.8)
+                // Else right from the progress bar would seek and leave for the panel.
+                .disabled(scrubFocused)
         }
         .padding(.horizontal, 56 * Metrics.scale)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .overlay(alignment: .top) { topBar.padding(.horizontal, 16) }
-        #if os(tvOS)
         .defaultFocus($playFocused, true, priority: .userInitiated)
+        #else
+        let margin = 56 * Metrics.scale
+        let gap = 64 * Metrics.scale
+        // Half the width at most, never narrower than the transport row.
+        let column = min(440 * Metrics.scale, max(320, (size.width - 2 * margin - gap) / 2))
+        let panelWidth = max(0, min(620 * Metrics.scale, size.width - 2 * margin - gap - column))
+        // The close button above, not over the cover; the cover takes the
+        // height the controls leave (up to the column's width), so they all
+        // stay on screen in a short window; the panel spans the column's
+        // height, so both share their top and bottom edges, as in Music.
+        return VStack(spacing: 0) {
+            topBar.padding(.horizontal, 16)
+            HStack(alignment: .top, spacing: gap) {
+                VStack(alignment: .leading, spacing: 18 * Metrics.scale) {
+                    cover(track)
+                        .frame(maxWidth: column, maxHeight: column)
+                        .expansionDismissDrag()
+                    titleRow(track)
+                    progress
+                    transport
+                    #if os(iOS)
+                    VolumeRow()
+                    #elseif os(macOS)
+                    VolumeSlider()
+                    #endif
+                    bottomBar(wide: true)
+                }
+                .frame(width: column)
+                // The panel's room: it is laid over it, at the column's height.
+                Color.clear.frame(width: panelWidth, height: 0)
+            }
+            .overlay(alignment: .topTrailing) {
+                widePanel(track)
+                    .frame(width: panelWidth)
+                    .frame(maxHeight: .infinity)
+            }
+            .padding(.horizontal, margin)
+            .padding(.vertical, 16 * Metrics.scale)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
         #endif
+    }
+
+    /// Beside the cover: the lyrics, else the queue.
+    @ViewBuilder
+    private func widePanel(_ track: Track) -> some View {
+        if panel == .lyrics {
+            LyricsPanel(track: track)
+                .padding(.horizontal, 24 * Metrics.scale)
+                .glassPanel(cornerRadius: 20 * Metrics.scale)
+        } else {
+            QueuePanel()
+                .padding(16 * Metrics.scale)
+                .glassPanel(cornerRadius: 20 * Metrics.scale)
+        }
     }
 
     /// The cover's share of the column width beside the queue. Smaller on
@@ -812,18 +922,41 @@ struct NowPlayingView: View {
             ScrubBar(elapsed: player.elapsed, duration: player.duration, enabled: player.canSeek,
                      scrubbing: $scrubbing) { player.seek(to: $0) }
             #endif
-            ZStack {
-                HStack {
-                    Text(Format.position(scrubbing ?? player.elapsed))
-                    Spacer()
-                    Text(Format.duration(player.duration))
+            Group {
+                #if !os(tvOS)
+                if dynamicTypeSize.isAccessibilitySize {
+                    // The times alone fill the row at these sizes: the badge
+                    // goes under them instead of over them.
+                    VStack(spacing: 4) {
+                        times
+                        statusBadge
+                    }
+                } else {
+                    timesAndBadge
                 }
-                statusBadge
-                    .frame(maxWidth: 200 * Metrics.scale)
+                #else
+                timesAndBadge
+                #endif
             }
             .font(MonoFont.caption)
             .monospacedDigit()
             .foregroundStyle(Mono.mutedForeground)
+        }
+    }
+
+    private var times: some View {
+        HStack {
+            Text(Format.position(scrubbing ?? player.elapsed))
+            Spacer()
+            Text(Format.duration(player.duration))
+        }
+    }
+
+    private var timesAndBadge: some View {
+        ZStack {
+            times
+            statusBadge
+                .frame(maxWidth: 200 * Metrics.scale)
         }
     }
 
@@ -839,6 +972,8 @@ struct NowPlayingView: View {
                 Label("Sur l'appareil", systemImage: "arrow.down.circle.fill")
             } else if player.isYouTube {
                 Label(player.youtubeLabel, systemImage: "play.rectangle.fill")
+            } else if player.isTorrent, let source = player.sourceName, player.streamStatus.isIdle {
+                Label(source, systemImage: "antenna.radiowaves.left.and.right")
             } else if player.isTorrent {
                 let s = player.streamStatus
                 Label("\(s.peers) pairs · \(Format.speed(s.downloadSpeed))", systemImage: "antenna.radiowaves.left.and.right")
@@ -867,6 +1002,7 @@ struct NowPlayingView: View {
         guard let source = player.sourceName else { return nil }
         guard player.isTorrent else { return "\(source) · source directe, sans pairs" }
         let s = player.streamStatus
+        if s.isIdle { return "\(source) · torrent, lu depuis les données déjà reçues" }
         return "\(source) · \(s.seeds) seeds · \(s.peers) pairs · \(Format.speed(s.downloadSpeed)) · \(Int(s.totalProgress * 100)) %"
     }
 
@@ -894,7 +1030,7 @@ struct NowPlayingView: View {
         Button { player.toggleShuffle() } label: {
             Image(systemName: "shuffle").font(.system(size: 16 * Metrics.scale, weight: .semibold))
                 #if !os(tvOS)
-                .foregroundStyle(player.isShuffled ? Mono.foreground : Mono.mutedForeground.opacity(0.7))
+                .toggleLook(on: player.isShuffled)
                 #endif
         }
         #if os(tvOS)
@@ -912,7 +1048,7 @@ struct NowPlayingView: View {
             Image(systemName: player.repeatMode == .one ? "repeat.1" : "repeat")
                 .font(.system(size: 16 * Metrics.scale, weight: .semibold))
                 #if !os(tvOS)
-                .foregroundStyle(player.repeatMode == .off ? Mono.mutedForeground.opacity(0.7) : Mono.foreground)
+                .toggleLook(on: player.repeatMode != .off)
                 #endif
         }
         #if os(tvOS)
@@ -961,9 +1097,11 @@ struct NowPlayingView: View {
 
     // MARK: Bottom bar
 
-    /// Lyrics · AirPlay · queue.
-    private var bottomBar: some View {
-        HStack {
+    /// Lyrics · AirPlay · queue. `wide`: the queue stands beside the cover
+    /// unless the lyrics do (iPad, Mac), and its button says so.
+    private func bottomBar(wide: Bool = false) -> some View {
+        let queueShown = wide ? panel != .lyrics : panel == .queue
+        return HStack {
             PlayerToolButton(symbol: panel == .lyrics ? "quote.bubble.fill" : "quote.bubble",
                              label: panel == .lyrics ? "Masquer les paroles" : "Paroles",
                              active: panel == .lyrics) { show(panel == .lyrics ? .cover : .lyrics) }
@@ -973,8 +1111,8 @@ struct NowPlayingView: View {
                 .frame(width: 40, height: 40)
             Spacer()
             #endif
-            PlayerToolButton(symbol: "list.bullet", label: "File d'attente", active: panel == .queue) {
-                show(panel == .queue ? .cover : .queue)
+            PlayerToolButton(symbol: "list.bullet", label: "File d'attente", active: queueShown) {
+                show(wide ? .queue : panel == .queue ? .cover : .queue)
             }
         }
         .padding(.horizontal, 16)

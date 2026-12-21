@@ -239,6 +239,40 @@ struct VolumeRow: View {
 }
 #endif
 
+#if os(macOS)
+/// The Mac's volume: Echo's own level (`PlayerController.outputGain`, the
+/// player's volume), under the system's, as Music's slider is. Kept between
+/// launches; the player bar and À l'écoute share it.
+struct VolumeSlider: View {
+    @Environment(PlayerController.self) private var player
+    @AppStorage("player.volume") private var stored: Double = 1
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "speaker.fill")
+                .accessibilityHidden(true)
+            Slider(value: Binding(get: { Double(player.outputGain) },
+                                  set: { player.outputGain = Float($0); stored = $0 }),
+                   in: 0...1)
+                .controlSize(.small)
+                .tint(Color.white.opacity(0.8))
+                .accessibilityLabel("Volume")
+                .accessibilityValue("\(Int((player.outputGain * 100).rounded())) %")
+            Image(systemName: "speaker.wave.3.fill")
+                .accessibilityHidden(true)
+        }
+        .font(.system(size: 11, weight: .semibold))
+        .foregroundStyle(Color.white.opacity(0.55))
+        .help("Volume")
+        // The level left last time (the player starts at full).
+        .onAppear {
+            let level = Float(min(max(stored, 0), 1))
+            if player.outputGain != level { player.outputGain = level }
+        }
+    }
+}
+#endif
+
 // MARK: - Tool buttons
 
 /// One of the player's bottom buttons (lyrics, queue): plain until it is on,
@@ -349,7 +383,8 @@ extension PlayerController {
 }
 
 /// What plays next: the tracks queued, then those autoplay found. Drag to
-/// reorder (touch and hold), swipe to remove, touch to play.
+/// reorder (touch and hold), swipe to remove, touch to play (on a Mac: drag,
+/// the context menu, click).
 struct QueuePanel: View {
     @Environment(PlayerController.self) private var player
 
@@ -378,6 +413,8 @@ struct QueuePanel: View {
 
     #if os(tvOS)
     private static let queueHint = "Appuyez longuement sur un titre, puis Lire ensuite ou Ajouter à la file."
+    #elseif os(macOS)
+    private static let queueHint = "Faites un clic droit (ou Contrôle-clic) sur un titre, puis Lire ensuite ou Ajouter à la file."
     #else
     private static let queueHint = "Touchez longuement un titre, puis Lire ensuite ou Ajouter à la file."
     #endif
