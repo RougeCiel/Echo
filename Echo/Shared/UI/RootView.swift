@@ -222,14 +222,19 @@ private struct MiniPlayerInset: ViewModifier {
 final class MacNavigation {
     static let shared = MacNavigation()
     var section: AppSection = .home
+    /// Bumped by Cmd-F: Rechercher goes back to its first page, the one
+    /// carrying the field (`search.path` is the window's).
+    private(set) var searchRequests = 0
     private var keyMonitor: Any?
 
     /// Rechercher, its field focused (Cmd-F). The field is the toolbar's
     /// (`.searchable`), only there once the page is up: a moment later.
     func focusSearch() {
         section = .search
+        searchRequests += 1
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
-            guard let window = NSApp.keyWindow ?? NSApp.mainWindow else { return }
+            // The main window, not a sheet that may be key.
+            guard let window = NSApp.mainWindow ?? NSApp.keyWindow, window.attachedSheet == nil else { return }
             if let item = window.toolbar?.items.lazy.compactMap({ $0 as? NSSearchToolbarItem }).first {
                 item.beginSearchInteraction()
             } else if let field = Self.searchField(in: window.contentView?.superview) {
@@ -249,14 +254,21 @@ final class MacNavigation {
     /// but only outside text fields: as menu shortcuts they came before the
     /// field editor, so a space typed in a search went to the player and
     /// Cmd-arrows skipped tracks instead of moving the cursor. Not over a sheet.
+    /// With the window closed (no `event.window`), the keys still work.
     func installKeyMonitor() {
         guard keyMonitor == nil else { return }
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
-            guard let window = event.window, !(window is NSPanel), window.attachedSheet == nil, window.sheetParent == nil,
-                  !(window.firstResponder is NSText) else { return event }
             let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
                 .subtracting([.function, .numericPad, .capsLock])
             let keyCode = event.keyCode, isRepeat = event.isARepeat
+            if let window = event.window {
+                guard !(window is NSPanel), window.attachedSheet == nil, window.sheetParent == nil,
+                      !(window.firstResponder is NSText) else { return event }
+                // Space presses a focused AppKit control (Tab, Full Keyboard
+                // Access); lists keep it for the player, as in Music.
+                if keyCode == 49, let control = window.firstResponder as? NSControl,
+                   !(control is NSTableView) { return event }
+            }
             let handled = MainActor.assumeIsolated { () -> Bool in
                 let player = PlayerController.shared
                 guard player.current != nil else { return false }
@@ -288,18 +300,34 @@ private struct MacRoot: View {
 
     var body: some View {
         NavigationSplitView {
-            Sidebar(selection: $nav.section)
+            Sidebar(selection: Binding(get: { nav.section }, set: { select($0) }))
                 .navigationSplitViewColumnWidth(min: 200, ideal: 230, max: 280)
         } detail: {
             detail
                 .background(Mono.background.ignoresSafeArea())
         }
         .onAppear { nav.installKeyMonitor() }
+        .onChange(of: nav.searchRequests) { search.path = NavigationPath() }
         .onOpenURL { url in
             guard let link = DeepLink(url: url) else { return }
             nav.section = .search
             Task { await search.open(link, player: player) }
         }
+    }
+
+    /// The section shown again from its first page when picked once more,
+    /// as a tab bar does.
+    private func select(_ section: AppSection) {
+        if section == nav.section {
+            switch section {
+            case .home: homePath = NavigationPath()
+            case .search: search.path = NavigationPath()
+            case .downloads: libraryPath = NavigationPath()
+            case .settings: settingsPath = NavigationPath()
+            case .nowPlaying: break
+            }
+        }
+        nav.section = section
     }
 
     @ViewBuilder

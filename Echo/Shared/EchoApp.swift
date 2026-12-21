@@ -23,6 +23,17 @@ struct EchoApp: App {
         #if os(iOS)
         WidgetBridge.refreshControls()
         #endif
+        #if os(macOS)
+        // Cmd-Q does not reliably go through an inactive phase first. Here and
+        // not on the window's views: music plays on once the window is closed.
+        NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification,
+                                               object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated {
+                Self.flushStores()
+                SyncCenter.shared.wentInactive()
+            }
+        }
+        #endif
         _player = State(initialValue: PlayerController.shared)
     }
 
@@ -43,13 +54,6 @@ struct EchoApp: App {
                         SyncCenter.shared.becameActive()
                     }
                 }
-                #if os(macOS)
-                // Cmd-Q does not reliably go through an inactive phase first.
-                .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in
-                    Self.flushStores()
-                    SyncCenter.shared.wentInactive()
-                }
-                #endif
         }
         #if os(macOS)
         .handlesExternalEvents(matching: ["*"])
@@ -69,24 +73,26 @@ struct EchoApp: App {
 #if os(macOS)
 /// One window, as Music: no New Window (its sheets, bound to shared state,
 /// would show in every window). Réglages… and Rechercher go to the sidebar's
-/// sections. Space and Cmd-arrows are handled outside text fields by
+/// sections, not while a sheet is up over the window. Space and Cmd-arrows are handled outside text fields by
 /// `MacNavigation.installKeyMonitor`, so the menu shows no shortcut for them.
 private struct MacCommands: Commands {
     let player: PlayerController
     @Environment(\.openWindow) private var openWindow
 
     var body: some Commands {
-        CommandGroup(replacing: .newItem) {
-            // In Fichier, before Édition's own Find items take Cmd-F.
+        CommandGroup(replacing: .newItem) {}
+        // In Édition, as Music, in place of the Find items (only search fields
+        // use them here), so Cmd-F is not shown twice.
+        CommandGroup(replacing: .textEditing) {
             Button("Rechercher") {
-                showWindow()
+                guard showWindow() else { return }
                 MacNavigation.shared.focusSearch()
             }
             .keyboardShortcut("f")
         }
         CommandGroup(replacing: .appSettings) {
             Button("Réglages…") {
-                showWindow()
+                guard showWindow() else { return }
                 MacNavigation.shared.section = .settings
             }
             .keyboardShortcut(",")
@@ -108,13 +114,16 @@ private struct MacCommands: Commands {
         }
     }
 
-    /// The main window brought forward, or opened again once closed.
-    private func showWindow() {
-        if let window = NSApp.windows.first(where: { $0.canBecomeMain && ($0.isVisible || $0.isMiniaturized) }) {
+    /// The main window brought forward, or opened again once closed. False
+    /// with a sheet up over it: the section behind the sheet stays as it is.
+    private func showWindow() -> Bool {
+        if let window = NSApp.windows.first(where: { $0.canBecomeMain && $0.sheetParent == nil && ($0.isVisible || $0.isMiniaturized) }) {
             window.deminiaturize(nil)
             window.makeKeyAndOrderFront(nil)
+            return window.attachedSheet == nil
         } else {
             openWindow(id: "main")
+            return true
         }
     }
 }

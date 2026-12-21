@@ -71,9 +71,15 @@ final class LibraryStore {
         }
     }
 
-    /// Writes now (the app going to the background).
+    /// Writes now (the app going to the background). On iOS and macOS only
+    /// if a write is waiting: the Mac flushes both on leaving the active
+    /// phase and at quit, and the library is large.
     func flush() {
+        #if !os(tvOS)
+        guard saveTask != nil else { return }
+        #endif
         saveTask?.cancel()
+        saveTask = nil
         try? library.save(to: url)
         #if os(tvOS)
         if TopShelfSnapshot.make(from: library).save() { TVTopShelfContentProvider.topShelfContentDidChange() }
