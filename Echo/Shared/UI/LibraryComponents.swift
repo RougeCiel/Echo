@@ -69,7 +69,12 @@ struct LibraryFilterBar: View {
         // The chip chosen whole on screen: the last ones start cut at the edge.
         .onChange(of: filter) { _, f in
             guard let f else { return }
-            withAnimation(.easeInOut(duration: 0.25)) { proxy.scrollTo(f, anchor: .center) }
+            // After the layout that brings in the cross at the start: sooner,
+            // the row grows under the scroll and the chip ends at the edge.
+            Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(60))
+                withAnimation(.easeInOut(duration: 0.25)) { proxy.scrollTo(f, anchor: .center) }
+            }
         }
         #endif
         }
@@ -115,11 +120,12 @@ struct LibraryTilesGrid: View {
         .padding(.horizontal, Metrics.pagePadding)
     }
 
-    /// The page's name (Apple TV keeps its shorter one).
-    #if os(tvOS)
-    private static let downloadsTitle = "Téléchargés"
-    #else
+    /// The page's name on the Mac; the shorter one on Apple TV and iOS,
+    /// where the longer one was cut on a small iPhone.
+    #if os(macOS)
     private static let downloadsTitle = "Téléchargements"
+    #else
+    private static let downloadsTitle = "Téléchargés"
     #endif
 
     private var downloadsDetail: String {
@@ -576,6 +582,7 @@ struct PlaylistGrid: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     #if os(iOS)
     @Environment(\.horizontalSizeClass) private var sizeClass
+    @Environment(\.dynamicTypeSize) private var typeSize
     #endif
     let entries: [LibraryEntry]
     var asList = false
@@ -612,7 +619,9 @@ struct PlaylistGrid: View {
     private var columns: [GridItem] {
         #if os(iOS)
         if sizeClass == .compact {
-            return Array(repeating: GridItem(.flexible(), spacing: LibraryGridColumns.spacing, alignment: .top), count: 2)
+            // One column at accessibility text sizes: two cut every title to a few letters.
+            return Array(repeating: GridItem(.flexible(), spacing: LibraryGridColumns.spacing, alignment: .top),
+                         count: typeSize.isAccessibilitySize ? 1 : 2)
         }
         return [GridItem(.adaptive(minimum: LibraryGridColumns.minimum), spacing: LibraryGridColumns.spacing, alignment: .top)]
         #else

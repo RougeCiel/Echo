@@ -50,6 +50,9 @@ struct HeroCarousel: View {
     @State private var interacting = false
     /// A finger is down on a slide (a tap does not change the scroll phase).
     @State private var pressing = false
+    /// On screen: a pushed page leaves the carousel alive but hidden, and
+    /// it must not turn meanwhile.
+    @State private var visible = false
     /// The carousel's width, page margins included (nil until measured).
     @State private var width: CGFloat?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -137,10 +140,11 @@ struct HeroCarousel: View {
         #else
         // Back from a slide's page, a scroll or a press that never ended
         // (the page was pushed meanwhile) must not hold the turn for good.
-        .onAppear { interacting = false; pressing = false }
-        .onDisappear { interacting = false; pressing = false }
-        // Slides added in front move the one on show: the turn starts over.
-        .task(id: "\(current ?? "")|\(interacting || pressing)|\(slides.count)") { await advanceLater() }
+        .onAppear { interacting = false; pressing = false; visible = true }
+        .onDisappear { interacting = false; pressing = false; visible = false }
+        // Slides added in front move the one on show, and the carousel shows
+        // again: the turn starts over, a full interval.
+        .task(id: "\(current ?? "")|\(interacting || pressing)|\(slides.count)|\(visible)") { await advanceLater() }
         #endif
     }
 
@@ -163,9 +167,9 @@ struct HeroCarousel: View {
 
     private func advanceLater() async {
         #if !os(tvOS)
-        guard !reduceMotion, !interacting, !pressing, slides.count > perPage else { return }
+        guard visible, !reduceMotion, !interacting, !pressing, slides.count > perPage else { return }
         try? await Task.sleep(for: Self.interval)
-        guard !Task.isCancelled else { return }
+        guard !Task.isCancelled, visible else { return }
         let next = index + 1 > slides.count - perPage ? 0 : index + 1
         withAnimation(.smooth(duration: 0.8)) { current = slides[next].id }
         #endif

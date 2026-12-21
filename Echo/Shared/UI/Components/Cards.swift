@@ -10,9 +10,10 @@ struct ReleaseCard: View {
     let release: Release
     /// Show the artists instead of the year and type (search results).
     var showsArtist = true
+    var width = Metrics.cardWidth
 
     var body: some View {
-        PosterCard(release: release, width: Metrics.cardWidth, showsArtist: showsArtist)
+        PosterCard(release: release, width: width, showsArtist: showsArtist)
             #if os(macOS)
             .contextMenu { ReleaseCardMenu(release: release) }
             #endif

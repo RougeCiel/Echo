@@ -9,6 +9,8 @@ struct DiscographyView: View {
     @AppStorage("discography.sort") private var sortRaw = Discography.Sort.newest.rawValue
     @State private var downloads = DownloadManager.shared
     @State private var confirmDownload = false
+    /// The grid's width, page margins aside (nil until measured).
+    @State private var gridWidth: CGFloat?
 
     private var sort: Discography.Sort { Discography.Sort(rawValue: sortRaw) ?? .newest }
     private var releases: [Release] { artist.albums + artist.singles + artist.compilations }
@@ -35,7 +37,7 @@ struct DiscographyView: View {
             VStack(alignment: .leading, spacing: 8 * Metrics.scale) {
                 TVPageTitle("Discographie")
                 controls
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: Metrics.cardWidth), spacing: 16 * Metrics.scale, alignment: Self.cardAlignment)],
+                LazyVGrid(columns: columns,
                           alignment: .leading, spacing: 20 * Metrics.scale, pinnedViews: pinned) {
                     ForEach(sections) { section in
                         Section {
@@ -48,6 +50,9 @@ struct DiscographyView: View {
                         }
                     }
                 }
+                #if !os(tvOS)
+                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { gridWidth = $0 }
+                #endif
                 .padding(.horizontal, Metrics.pagePadding)
             }
             .padding(.vertical, 16 * Metrics.scale)
@@ -60,11 +65,25 @@ struct DiscographyView: View {
         #endif
     }
 
+    private static let gap = 16 * Metrics.scale
+
     #if os(tvOS)
-    private static let cardAlignment = Alignment.top
+    private let columns = [GridItem(.adaptive(minimum: Metrics.cardWidth), spacing: Self.gap, alignment: .top)]
+    private let cardWidth = Metrics.cardWidth
     #else
-    /// Cards on the headers' edge, not centred in their wider columns.
-    private static let cardAlignment = Alignment.topLeading
+    /// As many columns as cards of the usual width fit; each card fills its
+    /// column, so that both page margins match the headers'.
+    private var columnCount: Int {
+        guard let gridWidth else { return 2 }
+        return max(1, Int(((gridWidth + Self.gap) / (Metrics.cardWidth + Self.gap)).rounded(.down)))
+    }
+    private var cardWidth: CGFloat {
+        guard let gridWidth else { return Metrics.cardWidth }
+        return ((gridWidth - Self.gap * CGFloat(columnCount - 1)) / CGFloat(columnCount)).rounded(.down)
+    }
+    private var columns: [GridItem] {
+        Array(repeating: GridItem(.flexible(), spacing: Self.gap, alignment: .topLeading), count: columnCount)
+    }
     #endif
 
     /// A release whose title another one shown shares, but for an edition
@@ -79,9 +98,9 @@ struct DiscographyView: View {
            shared.contains(Self.baseTitle(release.title)) {
             PosterCard(artworkURL: release.artworkURL, title: release.title,
                        subtitle: [edition, release.year.map(String.init)].compactMap { $0 }.joined(separator: " · "),
-                       width: Metrics.cardWidth)
+                       width: cardWidth)
         } else {
-            ReleaseCard(release: release, showsArtist: false)
+            ReleaseCard(release: release, showsArtist: false, width: cardWidth)
         }
         #endif
     }

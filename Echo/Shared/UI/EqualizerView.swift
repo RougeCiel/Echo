@@ -152,7 +152,8 @@ struct EqualizerView: View {
     }
 
     private func bandRow(spread: Bool) -> some View {
-        HStack(alignment: .bottom, spacing: store.settings.bandCount > 16 ? 6 : 12) {
+        // Spread: tight gaps, the columns share out the rest of the card.
+        HStack(alignment: .bottom, spacing: spread ? 4 : (store.settings.bandCount > 16 ? 6 : 12)) {
             ForEach(Array(store.settings.frequencies.enumerated()), id: \.offset) { i, frequency in
                 BandSlider(gain: gainBinding(i), label: Self.hz(frequency))
                     .frame(maxWidth: spread ? .infinity : nil)

@@ -1210,11 +1210,14 @@ private struct TrackListPage<Empty: View>: View {
                 trailing?(false)
             }
         } else {
+            // The pills as tall as « Lire », with or without their titles.
             HStack(spacing: 10 * Metrics.scale) {
                 actionButtons(tracks, iconOnly: compact)
                 Spacer()
                 trailing?(compact)
             }
+            .fixedSize(horizontal: false, vertical: true)
+            .environment(\.monoPillsFillHeight, true)
         }
         #endif
     }

@@ -209,7 +209,7 @@ struct ImportSheet: View {
                             .font(MonoFont.body.weight(.semibold))
                             .foregroundStyle(Mono.foreground)
                         if let found = s.found, let total = s.total {
-                            Text(found == total ? Format.titles(found) : "\(found) titres trouvés sur \(total)")
+                            Text(found == total ? Format.titles(found) : "\(Format.number(found)) titres trouvés sur \(Format.number(total))")
                                 .font(MonoFont.secondary)
                                 .foregroundStyle(Mono.mutedForeground)
                         }

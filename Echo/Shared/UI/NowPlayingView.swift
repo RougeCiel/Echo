@@ -12,10 +12,11 @@ private extension PlayerController {
 }
 
 private extension TorrentStreamSession.Status {
-    /// No peer and nothing coming in: a track that plays like this plays from
-    /// what is already on disk (the cache, a finished prefetch), so its swarm
-    /// counters, all zero, would only suggest a stalled stream.
-    var isIdle: Bool { peers == 0 && downloadSpeed == 0 }
+    /// No peer: a track that plays like this plays from what is already on
+    /// disk (the cache, a finished prefetch), so its swarm counters would
+    /// only suggest a stalled stream. The speed is not checked: with no peer
+    /// left it keeps its last, stale value.
+    var isIdle: Bool { peers == 0 }
 }
 
 // MARK: - Mini player

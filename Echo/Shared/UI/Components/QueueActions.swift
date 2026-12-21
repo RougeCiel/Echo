@@ -82,7 +82,7 @@ struct QueueMenuItems: View {
             #if os(tvOS)
             let text = "Lu ensuite"
             #else
-            let text = "Sera lu ensuite"
+            let text = tracks.count == 1 ? "Sera lu ensuite" : "Seront lus ensuite"
             #endif
             if playing { ToastCenter.shared.show(text, symbol: "text.line.first.and.arrowtriangle.forward") }
         } label: {

@@ -49,7 +49,7 @@ struct SearchView: View {
         // Apple TV: the tab names the page; the bar's title would float,
         // faded, over the results.
         .monoNavigationTitle("Rechercher")
-        .searchable(text: $model.query, placement: Self.fieldPlacement, prompt: "Artistes, albums, titres")
+        .searchable(text: $model.query, prompt: "Artistes, albums, titres")
         #if os(iOS)
         // Names, not sentences: « stromae » stays as typed, in the field
         // and in the recent searches.
@@ -82,17 +82,6 @@ struct SearchView: View {
             Text(model.linkError ?? "")
         }
     }
-
-    #if os(iOS)
-    /// iPad: the field always shown at the top of the page; in the toolbar
-    /// it was only a magnifier to tap once more after the Rechercher tab.
-    /// iPhone: in the tab bar, as before.
-    private static var fieldPlacement: SearchFieldPlacement {
-        UIDevice.current.userInterfaceIdiom == .pad ? .navigationBarDrawer(displayMode: .always) : .automatic
-    }
-    #else
-    private static let fieldPlacement = SearchFieldPlacement.automatic
-    #endif
 
     // MARK: Recent searches
 

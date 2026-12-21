@@ -56,23 +56,56 @@ extension View {
 }
 
 private struct SecondaryButtonStyleModifier: ViewModifier {
+    @Environment(\.monoPillsFillHeight) private var fills
+
     func body(content: Content) -> some View {
         if #available(iOS 26.0, macOS 26.0, tvOS 26.0, *) {
+            #if os(tvOS)
             content.buttonStyle(.glass)
+            #else
+            if fills { content.buttonStyle(FillingGlassStyle()) } else { content.buttonStyle(.glass) }
+            #endif
         } else {
             #if os(tvOS)
             content.buttonStyle(.bordered)
             #else
-            content.buttonStyle(MonoSecondaryFallbackStyle())
+            content.buttonStyle(MonoSecondaryFallbackStyle(fills: fills))
             #endif
         }
     }
 }
 
+private struct MonoPillsFillHeightKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+extension EnvironmentValues {
+    /// Secondary buttons as tall as the row's tallest pill: set on a row
+    /// sized with `.fixedSize(horizontal: false, vertical: true)`.
+    var monoPillsFillHeight: Bool {
+        get { self[MonoPillsFillHeightKey.self] }
+        set { self[MonoPillsFillHeightKey.self] = newValue }
+    }
+}
+
 #if !os(tvOS)
+/// The system glass button, its label stretched to the height offered.
+@available(iOS 26.0, macOS 26.0, *)
+private struct FillingGlassStyle: PrimitiveButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        Button(role: configuration.role, action: configuration.trigger) {
+            configuration.label.frame(maxHeight: .infinity)
+        }
+        .buttonStyle(.glass)
+    }
+}
+
 private struct MonoSecondaryFallbackStyle: ButtonStyle {
+    var fills = false
+
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
+            .frame(maxHeight: fills ? .infinity : nil)
             .font(.body.weight(.semibold))
             .padding(.horizontal, 16)
             .padding(.vertical, 9)

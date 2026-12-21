@@ -244,7 +244,7 @@ final class LibraryImporter {
         if link.service == .spotify, page.tracks.count >= 100 {
             note = "Sans compte, Spotify ne montre que les 100 premiers titres. Pour une playlist plus longue, importez-la en fichier."
         } else if let declared = page.declaredCount, declared > page.tracks.count {
-            note = "\(link.service.name) n'a montré que \(page.tracks.count) titres sur \(declared)."
+            note = "\(link.service.name) n'a montré que \(Format.number(page.tracks.count)) titres sur \(Format.number(declared))."
         }
         let tracks = page.tracks.map { song -> WebTrack in
             var track = WebTrack(title: song.title, artists: song.artists, duration: song.duration)

@@ -91,6 +91,10 @@ struct PrivacyNoticeView: View {
                     .padding(.top, 8 * Metrics.scale)
                 }
             }
+            #if os(tvOS)
+            .padding(Metrics.pagePadding / 2)
+            .frame(maxWidth: 640 * Metrics.scale, alignment: .leading)
+            #else
             // The page's margin, as the title and the other pages.
             .padding(.horizontal, Metrics.pagePadding)
             .padding(.vertical, Metrics.pagePadding / 2)
@@ -99,8 +103,13 @@ struct PrivacyNoticeView: View {
             // centred): narrower, it showed as a lighter band on iPad and
             // kept the bar's title from showing.
             .frame(maxWidth: .infinity)
+            #endif
         }
+        #if os(tvOS)
+        .background(Mono.background)
+        #else
         .background(Mono.background.ignoresSafeArea())
+        #endif
         .settingsTitleEdge()
         .navigationTitle("Confidentialité")
     }
