@@ -49,7 +49,14 @@ final class PlayerController {
 
     private(set) var queue: [Track] = []
     private(set) var index: Int?
-    private(set) var phase: Phase = .idle
+    private(set) var phase: Phase = .idle {
+        didSet {
+            #if os(macOS)
+            // On every change to or from playing (a failure, a stall), not only with Now Playing.
+            if (phase == .playing) != (oldValue == .playing) { updatePlaybackState() }
+            #endif
+        }
+    }
     private(set) var elapsed: TimeInterval = 0 {
         didSet { elapsedStamp = Date() }
     }
@@ -392,6 +399,7 @@ final class PlayerController {
 
     /// Shuffles the queue around the current track, or puts back its order.
     func toggleShuffle() {
+        let indexBefore = index
         if isShuffled {
             let restored = QueueOrder.unshuffled(queue, original: originalQueue, current: index) { $0.id }
             queue = restored.items
@@ -400,13 +408,14 @@ final class PlayerController {
         } else {
             originalQueue = queue
             var generator = SystemRandomNumberGenerator()
-            let shuffled = QueueOrder.shuffled(queue, keeping: index, using: &generator)
-            queue = shuffled.items
-            if index != nil { index = shuffled.current }
+            // What was played stays behind the current track ("previous" goes back to it).
+            queue = QueueOrder.shuffledUpcoming(queue, after: index, using: &generator)
         }
         isShuffled.toggle()
-        // Still loading: its load and prefetch hold the old index, started again at the new one.
-        if playing == nil, phase.isLoading, let i = index { load(i) } else { refreshUpcoming() }
+        // Still loading at an index that moved (shuffle off): its load holds the old one,
+        // started again at the new one. Shuffle on keeps the index: the load goes on and
+        // prepares the next track from the new order once it plays.
+        if playing == nil, phase.isLoading, let i = index, i != indexBefore { load(i) } else { refreshUpcoming() }
         updateRemoteModes()
     }
 
@@ -603,7 +612,7 @@ final class PlayerController {
         guard !tracks.isEmpty else { return }
         guard current != nil else { play(tracks); return }
         log.info("Play next: \(tracks.map(\.title).joined(separator: ", "), privacy: .public)")
-        insert(tracks, at: QueueEdit.nextSlot(current: index))
+        insert(tracks) { _ in QueueEdit.nextSlot(current: index) }
     }
 
     /// Queues `tracks` after those to come (before what autoplay added), or
@@ -612,7 +621,7 @@ final class PlayerController {
         guard !tracks.isEmpty else { return }
         guard current != nil else { play(tracks); return }
         log.info("Add to queue: \(tracks.map(\.title).joined(separator: ", "), privacy: .public)")
-        insert(tracks, at: QueueEdit.laterSlot(in: queue, current: index) { autoplayIds.contains($0.id) })
+        insert(tracks) { queue in QueueEdit.laterSlot(in: queue, current: index) { autoplayIds.contains($0.id) } }
     }
 
     /// Reorders the tracks to come (List's onMove offsets in `queue`).
@@ -635,8 +644,24 @@ final class PlayerController {
         removeFromQueue(at: IndexSet(integersIn: (i + 1)..<queue.count))
     }
 
-    private func insert(_ tracks: [Track], at slot: Int) {
+    /// Inserts `tracks` at the slot `slotIn` gives for the queue without its
+    /// copies still to come: a single track already queued moves there (as in
+    /// Music) rather than playing twice.
+    private func insert(_ tracks: [Track], at slotIn: ([Track]) -> Int) {
         editQueue {
+            #if !os(tvOS)
+            // One track only: an album or a playlist is inserted whole, as before (removing
+            // its copies to come would replay, or reorder, what the queue already holds).
+            if tracks.count == 1 {
+                let ids = Set(tracks.map(\.id))
+                let kept = QueueEdit.removingUpcoming(queue, current: index) { ids.contains($0.id) }
+                if kept.count != queue.count {
+                    queue = kept
+                    if isShuffled { originalQueue = QueueEdit.trimmed(originalQueue, toMatch: queue) { $0.id } }
+                }
+            }
+            #endif
+            let slot = slotIn(queue)
             if isShuffled {
                 let o = QueueEdit.originalSlot(for: slot, in: queue, original: originalQueue) { $0.id }
                 originalQueue.insert(contentsOf: tracks, at: o)
@@ -2022,7 +2047,9 @@ final class PlayerController {
     /// starts the mix a few seconds before its exit. False: no plan, the
     /// usual crossfade or gapless follows.
     private func watchAutoMix(from current: (url: URL, track: Track), to upcoming: Upcoming, url: URL) -> Bool {
-        let key = "\(current.track.id)>\(upcoming.track.id)"
+        // With the incoming file: a plan kept over a refresh (`refreshUpcoming`)
+        // is not used for another file of the same track (its beats differ).
+        let key = "\(current.track.id)>\(upcoming.track.id)>\(url.path)"
         guard let autoMix, autoMix.key == key else {
             if autoMixTask == nil || self.autoMix?.key != key {
                 self.autoMix = (key, nil)
@@ -2208,10 +2235,17 @@ final class PlayerController {
         incoming.automaticallyWaitsToMinimizeStalling = false
         // A composition has no URL of its own: the file's, for the source and the YouTube cache.
         adopt(upcoming, item: item, url: url, curve: curve.segments.isEmpty ? nil : curve)
+        // adopt() reports 0:00: Now Playing gets the file's position (the entry, past a skipped intro).
+        tick(item.currentTime())
+        updateNowPlaying()
         let expected = curve.itemTime(forFile: plan.entry)
         let started = item.currentTime().seconds
         log.info("AutoMix started: incoming item \(String(format: "%.3f", started), privacy: .public) s (expected \(String(format: "%.3f", expected), privacy: .public)), drift \(Int(((started - expected) * 1000).rounded()), privacy: .public) ms")
-        let start = ProcessInfo.processInfo.systemUptime
+        // Started late (prepareAutoMix's late path): the item is already that far
+        // past its entry, and its tempo glide with it. The envelope starts as far
+        // in, so volumes, bass swap and glide stay on one timeline.
+        let late = started.isFinite && started - expected > 0.05 ? started - expected : 0
+        let start = ProcessInfo.processInfo.systemUptime - late
         fadeTimer?.invalidate()
         fadeTimer = Self.timer(every: 0.03) { [weak self] in
             MainActor.assumeIsolated {
@@ -2539,16 +2573,26 @@ final class PlayerController {
     private func refreshUpcoming() {
         prepareTask?.cancel()
         lookaheadTask?.cancel()
-        // An AutoMix planned or about to start for the track that no longer
-        // comes next: dropped (it would start that one, at an index that has
-        // moved). One under way (`fadeTimer`) or a source switch goes on.
-        if pendingMix != nil, fadeTimer == nil, !switchingSource {
-            log.info("AutoMix to \(self.upcoming?.track.title ?? "?", privacy: .public) dropped: the next track changed")
-            finishFade()
+        // The same track still comes next (repeat all mid-queue, a source setting,
+        // the sleep timer cancelled): its analysed plan and a mix about to start
+        // stay, or a late plan could no longer reach its exit.
+        let sameNext = upcoming.map { up in
+            guard !sleepAtTrackEnd, let i = index,
+                  let n = QueueOrder.next(after: i, count: queue.count, repeat: repeatMode), n != i else { return false }
+            return n == up.index && queue[n].id == up.track.id
+        } ?? false
+        if !sameNext {
+            // An AutoMix planned or about to start for the track that no longer
+            // comes next: dropped (it would start that one, at an index that has
+            // moved). One under way (`fadeTimer`) or a source switch goes on.
+            if pendingMix != nil, fadeTimer == nil, !switchingSource {
+                log.info("AutoMix to \(self.upcoming?.track.title ?? "?", privacy: .public) dropped: the next track changed")
+                finishFade()
+            }
+            autoMixTask?.cancel()
+            autoMixTask = nil
+            autoMix = nil
         }
-        autoMixTask?.cancel()
-        autoMixTask = nil
-        autoMix = nil
         if let queuedItem {
             log.info("Queued \(self.upcoming?.track.title ?? "?", privacy: .public) dropped: the next track is prepared again")
             player.remove(queuedItem)
@@ -2988,6 +3032,9 @@ final class PlayerController {
         #if os(iOS)
         WidgetBridge.update(track: current, isPlaying: phase == .playing)
         #endif
+        #if os(macOS)
+        updatePlaybackState()
+        #endif
         guard let track = current else {
             MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
             return
@@ -3006,6 +3053,13 @@ final class PlayerController {
             MPNowPlayingInfoCenter.default().nowPlayingInfo?[MPMediaItemPropertyArtwork] = artwork
         }
     }
+
+    #if os(macOS)
+    /// macOS goes by this state, not the rate, for the Now Playing app and the media keys.
+    private func updatePlaybackState() {
+        MPNowPlayingInfoCenter.default().playbackState = current == nil ? .stopped : (phase == .playing ? .playing : .paused)
+    }
+    #endif
 }
 
 /// The first of several results handed to one waiting continuation (a build or

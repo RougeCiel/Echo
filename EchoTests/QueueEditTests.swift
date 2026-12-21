@@ -28,6 +28,19 @@ final class QueueEditTests: XCTestCase {
         XCTAssertEqual(QueueEdit.originalSlot(for: 4, in: shuffled, original: original) { $0 }, 2)
     }
 
+    func testQueuingATrackAlreadyToComeMovesIt() {
+        let queue = ["a", "b", "c", "d", "b"]
+        // "b" played (0 is before the current one), current "c": only the copies to come go.
+        let kept = QueueEdit.removingUpcoming(["b", "a", "c", "d", "b"], current: 2) { $0 == "b" }
+        XCTAssertEqual(kept, ["b", "a", "c", "d"])
+        // The current track stays.
+        XCTAssertEqual(QueueEdit.removingUpcoming(queue, current: 1) { $0 == "b" }, ["a", "b", "c", "d"])
+        // Play next on "d": it moves to the next slot.
+        var moved = QueueEdit.removingUpcoming(queue, current: 1) { $0 == "d" }
+        moved.insert("d", at: QueueEdit.nextSlot(current: 1))
+        XCTAssertEqual(moved, ["a", "b", "d", "c", "b"])
+    }
+
     func testMoveOnlyAmongTheTracksToCome() {
         let queue = ["a", "b", "c", "d", "e"]
         // As List's onMove: "e" to before "c".

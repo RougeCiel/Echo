@@ -25,6 +25,15 @@ public enum QueueEdit {
         return original.firstIndex { id($0) == before }.map { $0 + 1 } ?? original.count
     }
 
+    /// The queue without the copies still to come (after `current`) of the
+    /// items `matches` picks: "play next" or "add to queue" on a track
+    /// already queued moves it instead of queueing it twice. The current one
+    /// and those played stay.
+    public static func removingUpcoming<T>(_ queue: [T], current: Int?, where matches: (T) -> Bool) -> [T] {
+        let first = nextSlot(current: current)
+        return queue.enumerated().filter { !($0.offset >= first && matches($0.element)) }.map(\.element)
+    }
+
     /// Moves `source` to before `destination` (List's onMove offsets), only
     /// among the tracks after `current`; nil when that would touch the
     /// current track or those before it.
