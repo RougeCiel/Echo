@@ -79,7 +79,12 @@ struct QueueMenuItems: View {
         Button {
             let playing = player.current != nil
             player.playNext(tracks)
-            if playing { ToastCenter.shared.show("Sera lu ensuite", symbol: "text.line.first.and.arrowtriangle.forward") }
+            #if os(tvOS)
+            let text = "Lu ensuite"
+            #else
+            let text = "Sera lu ensuite"
+            #endif
+            if playing { ToastCenter.shared.show(text, symbol: "text.line.first.and.arrowtriangle.forward") }
         } label: {
             Label("Lire ensuite", systemImage: "text.line.first.and.arrowtriangle.forward")
         }

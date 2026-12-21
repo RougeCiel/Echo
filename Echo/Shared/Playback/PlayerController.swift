@@ -49,7 +49,14 @@ final class PlayerController {
 
     private(set) var queue: [Track] = []
     private(set) var index: Int?
-    private(set) var phase: Phase = .idle
+    private(set) var phase: Phase = .idle {
+        didSet {
+            #if os(macOS)
+            // On every change to or from playing (a failure, a stall), not only with Now Playing.
+            if (phase == .playing) != (oldValue == .playing) { updatePlaybackState() }
+            #endif
+        }
+    }
     private(set) var elapsed: TimeInterval = 0 {
         didSet { elapsedStamp = Date() }
     }
@@ -392,6 +399,7 @@ final class PlayerController {
 
     /// Shuffles the queue around the current track, or puts back its order.
     func toggleShuffle() {
+        let indexBefore = index
         if isShuffled {
             let restored = QueueOrder.unshuffled(queue, original: originalQueue, current: index) { $0.id }
             queue = restored.items
@@ -404,8 +412,10 @@ final class PlayerController {
             queue = QueueOrder.shuffledUpcoming(queue, after: index, using: &generator)
         }
         isShuffled.toggle()
-        // Still loading: its load and prefetch hold the old index, started again at the new one.
-        if playing == nil, phase.isLoading, let i = index { load(i) } else { refreshUpcoming() }
+        // Still loading at an index that moved (shuffle off): its load holds the old one,
+        // started again at the new one. Shuffle on keeps the index: the load goes on and
+        // prepares the next track from the new order once it plays.
+        if playing == nil, phase.isLoading, let i = index, i != indexBefore { load(i) } else { refreshUpcoming() }
         updateRemoteModes()
     }
 
@@ -634,17 +644,23 @@ final class PlayerController {
         removeFromQueue(at: IndexSet(integersIn: (i + 1)..<queue.count))
     }
 
-    /// Inserts `tracks` at the slot `slotIn` gives for the queue without their
-    /// copies still to come: a track already queued moves there (as in Music)
-    /// rather than playing twice.
+    /// Inserts `tracks` at the slot `slotIn` gives for the queue without its
+    /// copies still to come: a single track already queued moves there (as in
+    /// Music) rather than playing twice.
     private func insert(_ tracks: [Track], at slotIn: ([Track]) -> Int) {
         editQueue {
-            let ids = Set(tracks.map(\.id))
-            let kept = QueueEdit.removingUpcoming(queue, current: index) { ids.contains($0.id) }
-            if kept.count != queue.count {
-                queue = kept
-                if isShuffled { originalQueue = QueueEdit.trimmed(originalQueue, toMatch: queue) { $0.id } }
+            #if !os(tvOS)
+            // One track only: an album or a playlist is inserted whole, as before (removing
+            // its copies to come would replay, or reorder, what the queue already holds).
+            if tracks.count == 1 {
+                let ids = Set(tracks.map(\.id))
+                let kept = QueueEdit.removingUpcoming(queue, current: index) { ids.contains($0.id) }
+                if kept.count != queue.count {
+                    queue = kept
+                    if isShuffled { originalQueue = QueueEdit.trimmed(originalQueue, toMatch: queue) { $0.id } }
+                }
             }
+            #endif
             let slot = slotIn(queue)
             if isShuffled {
                 let o = QueueEdit.originalSlot(for: slot, in: queue, original: originalQueue) { $0.id }
@@ -3017,8 +3033,7 @@ final class PlayerController {
         WidgetBridge.update(track: current, isPlaying: phase == .playing)
         #endif
         #if os(macOS)
-        // macOS goes by this state, not the rate, for the Now Playing app and the media keys.
-        MPNowPlayingInfoCenter.default().playbackState = current == nil ? .stopped : (phase == .playing ? .playing : .paused)
+        updatePlaybackState()
         #endif
         guard let track = current else {
             MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
@@ -3038,6 +3053,13 @@ final class PlayerController {
             MPNowPlayingInfoCenter.default().nowPlayingInfo?[MPMediaItemPropertyArtwork] = artwork
         }
     }
+
+    #if os(macOS)
+    /// macOS goes by this state, not the rate, for the Now Playing app and the media keys.
+    private func updatePlaybackState() {
+        MPNowPlayingInfoCenter.default().playbackState = current == nil ? .stopped : (phase == .playing ? .playing : .paused)
+    }
+    #endif
 }
 
 /// The first of several results handed to one waiting continuation (a build or
