@@ -90,11 +90,19 @@ struct DiscographyView: View {
         TextNormalizer.normalize(TextNormalizer.strippingEditionNoise(title))
     }
 
-    /// The base titles held by more than one of the releases.
+    /// The base titles held by more than one of the releases. None on tvOS,
+    /// whose cards do not use them.
     private static func sharedTitles(_ releases: [Release]) -> Set<String> {
+        #if os(tvOS)
+        return []
+        #else
         var seen = Set<String>(), shared = Set<String>()
-        for r in releases where !seen.insert(baseTitle(r.title)).inserted { shared.insert(baseTitle(r.title)) }
+        for r in releases {
+            let base = baseTitle(r.title)
+            if !seen.insert(base).inserted { shared.insert(base) }
+        }
         return shared
+        #endif
     }
 
     /// "Drumless Edition": the last part in brackets, when the title has one.

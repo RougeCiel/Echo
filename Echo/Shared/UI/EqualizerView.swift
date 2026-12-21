@@ -187,6 +187,12 @@ private struct BandSlider: View {
                 .font(MonoFont.caption)
                 .monospacedDigit()
                 .foregroundStyle(gain == 0 ? Mono.mutedForeground : Mono.foreground)
+                // A fixed width: « 0 » is narrower than « -11,5 », and a row
+                // whose width followed the gains would flip between spread
+                // and scrolling mid-drag, cancelling it.
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+                .frame(width: 36)
             Slider(value: $gain, in: EqualizerSettings.gainRange)
                 .frame(width: height)
                 .rotationEffect(.degrees(-90))

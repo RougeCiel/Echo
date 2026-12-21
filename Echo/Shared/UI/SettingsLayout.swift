@@ -47,9 +47,10 @@ private struct SettingsFormLayout: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            // The form's own side margins are kept below the readable width:
-            // only the room beyond it is added on each side.
-            .safeAreaPadding(.horizontal, sideRoom)
+            // Only the rows move in: a safe-area padding would also pull the
+            // scroll indicator away from the window's edge. No room keeps the
+            // form's own margins (nil), as on the iPhone.
+            .contentMargins(.horizontal, sideRoom > 0 ? sideRoom : nil, for: .scrollContent)
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
             .settingsTitleEdge()
     }
