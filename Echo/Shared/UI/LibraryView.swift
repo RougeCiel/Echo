@@ -1069,18 +1069,24 @@ struct AddToPlaylistSheet: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Annuler") { dismiss() } }
             }
-            // A playlist created here already holds the tracks. Said once the
-            // sheets are gone: shown under them, the editor's toast was missed.
+            // A playlist created here already holds the tracks.
+            #if os(tvOS)
+            .playlistNaming($naming, onCreate: { _ in dismiss() })
+            #else
+            // Said once the sheets are gone: shown under them, the editor's
+            // toast was missed.
             .playlistNaming($naming, onCreate: { id in
-                let name = store.library.playlist(id: id)?.name ?? ""
+                let name = store.library.playlist(id: id)?.name
                 let count = tracks.count
                 dismiss()
+                guard let name else { return }
                 Task {
                     try? await Task.sleep(for: .milliseconds(600))
                     ToastCenter.shared.show(count == 1 ? "Ajouté à « \(name) »" : "\(count) titres ajoutés à « \(name) »",
                                             symbol: "checkmark")
                 }
             })
+            #endif
         }
         #if os(macOS)
         .frame(minWidth: 360, minHeight: 420)
@@ -1100,6 +1106,15 @@ private struct TrackListPage<Empty: View>: View {
     /// The order chosen, when the page offers one.
     var order: Binding<LibrarySearch.Order>?
     @Environment(PlayerController.self) private var player
+    #if os(iOS)
+    @Environment(\.horizontalSizeClass) private var sizeClass
+    private var compact: Bool { sizeClass == .compact }
+    #else
+    private let compact = false
+    #endif
+    #if !os(tvOS)
+    @Environment(\.dynamicTypeSize) private var typeSize
+    #endif
     @State private var query = ""
     /// The tracks shown, and what they were worked out from: filtered and
     /// sorted off the body (thousands of liked tracks), again only when the
@@ -1122,9 +1137,12 @@ private struct TrackListPage<Empty: View>: View {
         // frame for the focus.
         let tracks = Self.filtered(key)
         let pending = false
+        let searched = query
         #else
         let tracks = shown?.tracks ?? []
         let pending = shown == nil
+        // What the shown list was searched for: typing, `query` runs ahead.
+        let searched = shown?.key.query ?? query
         #endif
         ScrollViewReader { proxy in
             ScrollView {
@@ -1136,7 +1154,7 @@ private struct TrackListPage<Empty: View>: View {
                         // Worked out in a moment: no « Aucun résultat » meanwhile.
                         EmptyView()
                     } else if tracks.isEmpty {
-                        MonoMessage(symbol: "magnifyingglass", title: "Aucun résultat", message: "Rien ne correspond à « \(query) ».")
+                        MonoMessage(symbol: "magnifyingglass", title: "Aucun résultat", message: "Rien ne correspond à « \(searched) ».")
                             .padding(.top, 60)
                     } else {
                         actionRow(tracks)
@@ -1183,20 +1201,19 @@ private struct TrackListPage<Empty: View>: View {
             trailing?(false)
         }
         #else
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: 10 * Metrics.scale) {
-                actionButtons(tracks, iconOnly: false)
-                Spacer()
-                trailing?(false)
-            }
-            HStack(spacing: 10 * Metrics.scale) {
-                actionButtons(tracks, iconOnly: true)
-                Spacer()
-                trailing?(true)
-            }
+        // Chosen from the environment rather than a ViewThatFits: that one
+        // builds `trailing` once per candidate, and the download button reads
+        // every liked track against the jobs at each progress tick.
+        if typeSize.isAccessibilitySize {
             VStack(alignment: .leading, spacing: 10 * Metrics.scale) {
                 actionButtons(tracks, iconOnly: false)
                 trailing?(false)
+            }
+        } else {
+            HStack(spacing: 10 * Metrics.scale) {
+                actionButtons(tracks, iconOnly: compact)
+                Spacer()
+                trailing?(compact)
             }
         }
         #endif
@@ -1305,12 +1322,20 @@ private struct SavedReleasesGrid: View {
                 // The Playlists grid's columns, each cover as wide as its
                 // column: fixed-width covers sat inset in wider cells.
                 let count = LibraryGridColumns.count(width: width, compact: sizeClass == .compact)
-                let card = width > 0 ? LibraryGridColumns.cardWidth(width: width, count: count) : Metrics.cardWidth
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: LibraryGridColumns.spacing, alignment: .top), count: count),
-                          alignment: .leading, spacing: 20 * Metrics.scale) {
-                    ForEach(releases) { release in
-                        NavigationLink(value: release) { PosterCard(release: release, width: card) }
-                            .buttonStyle(MonoCardButtonStyle())
+                let card = LibraryGridColumns.cardWidth(width: width, count: count)
+                Group {
+                    if width > 0 {
+                        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: LibraryGridColumns.spacing, alignment: .top), count: count),
+                                  alignment: .leading, spacing: 20 * Metrics.scale) {
+                            ForEach(releases) { release in
+                                NavigationLink(value: release) { PosterCard(release: release, width: card) }
+                                    .buttonStyle(MonoCardButtonStyle())
+                            }
+                        }
+                    } else {
+                        // Nothing until measured: one column of small cards
+                        // first, then the real columns, jumped.
+                        Color.clear.frame(height: 1)
                     }
                 }
                 .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
@@ -1365,14 +1390,22 @@ private struct FollowedArtistsGrid: View {
                 #if os(iOS)
                 // The Playlists grid's columns, each photo as wide as its column.
                 let count = LibraryGridColumns.count(width: width, compact: sizeClass == .compact)
-                let card = width > 0 ? LibraryGridColumns.cardWidth(width: width, count: count) : Metrics.artistCardWidth
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: LibraryGridColumns.spacing, alignment: .top), count: count),
-                          alignment: .leading, spacing: 20 * Metrics.scale) {
-                    ForEach(artists, id: \.item.id) { saved in
-                        NavigationLink(value: ArtistLink(id: saved.item.id)) {
-                            PosterCard(artworkURL: saved.item.avatarURL, title: saved.item.name, subtitle: "Artiste", width: card, circle: true)
+                let card = LibraryGridColumns.cardWidth(width: width, count: count)
+                Group {
+                    if width > 0 {
+                        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: LibraryGridColumns.spacing, alignment: .top), count: count),
+                                  alignment: .leading, spacing: 20 * Metrics.scale) {
+                            ForEach(artists, id: \.item.id) { saved in
+                                NavigationLink(value: ArtistLink(id: saved.item.id)) {
+                                    PosterCard(artworkURL: saved.item.avatarURL, title: saved.item.name, subtitle: "Artiste", width: card, circle: true)
+                                }
+                                .buttonStyle(MonoCardButtonStyle())
+                            }
                         }
-                        .buttonStyle(MonoCardButtonStyle())
+                    } else {
+                        // Nothing until measured: one column of small cards
+                        // first, then the real columns, jumped.
+                        Color.clear.frame(height: 1)
                     }
                 }
                 .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }

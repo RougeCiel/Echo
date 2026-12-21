@@ -71,6 +71,10 @@ final class ImagePipeline {
 
     /// A view stopped waiting: the download stops with the last one.
     private func leave(_ key: String, _ task: Task<CGImage?, Never>) {
+        #if os(tvOS)
+        // As before on Apple TV: a shelf's covers load on, focused away or not.
+        return
+        #else
         guard let entry = inFlight[key], entry.task == task else { return }
         if entry.waiters > 1 {
             inFlight[key]?.waiters -= 1
@@ -78,6 +82,7 @@ final class ImagePipeline {
             inFlight[key] = nil
             task.cancel()
         }
+        #endif
     }
 
     /// Decoded now (not at first draw) and no larger than `maxPixels`.
@@ -123,9 +128,10 @@ struct CachedImage<Placeholder: View>: View {
                 return
             }
             let image = await ImagePipeline.shared.image(url, size: size)
-            // Shown even when the task was cancelled meanwhile (a re-layout):
-            // the body only uses it while the key still matches. A row
-            // scrolled away cancels its download (`ImagePipeline.leave`).
+            // The body only uses it while the key still matches. A row
+            // scrolled away cancels its download when no other view waits
+            // for it (`ImagePipeline.leave`), and gets nil; on Apple TV the
+            // download goes on and the image is still stored.
             guard let image else { return }
             withAnimation(.easeInOut(duration: fade)) { loaded = (key, image) }
         }

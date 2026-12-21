@@ -80,6 +80,15 @@ struct DownloadsView: View {
                             .swipeActions(allowsFullSwipe: false) {
                                 Button(role: .destructive) { pendingRemoval = offline } label: { Label("Supprimer", systemImage: "trash") }
                             }
+                            // On the row: on iPad its popover points at the album.
+                            .confirmationDialog("Supprimer « \(offline.release.title) » de l'appareil ?",
+                                                isPresented: Binding(get: { pendingRemoval?.id == offline.id },
+                                                                     set: { if !$0 { pendingRemoval = nil } }),
+                                                titleVisibility: .visible) {
+                                Button("Supprimer", role: .destructive) { downloads.remove(offline.id) }
+                            } message: {
+                                Text("L'album ne sera plus disponible sans réseau.")
+                            }
                             #endif
                             .monoRow()
                     }
@@ -116,13 +125,6 @@ struct DownloadsView: View {
                 Text("Les albums ne seront plus disponibles sans réseau.")
             }
             #if !os(tvOS)
-            .confirmationDialog("Supprimer « \(pendingRemoval?.release.title ?? "") » de l'appareil ?",
-                                isPresented: Binding(get: { pendingRemoval != nil }, set: { if !$0 { pendingRemoval = nil } }),
-                                titleVisibility: .visible, presenting: pendingRemoval) { offline in
-                Button("Supprimer", role: .destructive) { downloads.remove(offline.id) }
-            } message: { _ in
-                Text("L'album ne sera plus disponible sans réseau.")
-            }
             .fileExporter(isPresented: $showExporter, document: exportFolder, contentType: .folder,
                           defaultFilename: exportFolder?.url.lastPathComponent) { result in
                 if case .failure(let error) = result { exportError = error.localizedDescription }

@@ -522,6 +522,9 @@ struct PlaylistTrackPicker: View {
     private func searchLibrary() async {
         let q = trimmedQuery
         guard !q.isEmpty else { mine = []; return }
+        // A pass over the whole library: once typing pauses, not per letter.
+        try? await Task.sleep(for: .milliseconds(150))
+        guard !Task.isCancelled else { return }
         let library = store.library
         let found = await Task.detached(priority: .userInitiated) {
             Array(LibrarySearch.search(q, in: library, limit: 5).tracks)
