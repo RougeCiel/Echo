@@ -39,7 +39,8 @@ enum HomeMetrics {
     static let quickPickArtwork: CGFloat = 56
     static let quickPickColumns = 2
     static let rankedColumnMax: CGFloat = 440
-    static let browseTileMinimum: CGFloat = 150
+    /// Larger on an iPad: eight small tiles to a row left the page empty.
+    @MainActor static var browseTileMinimum: CGFloat { UIDevice.current.userInterfaceIdiom == .pad ? 240 : 150 }
     static let panelFocusScale: CGFloat = 1.08
     #endif
 }
@@ -96,9 +97,15 @@ struct FocusRing: ViewModifier {
 /// A cover (square or round) with a title and a muted line under it.
 struct PosterCard: View {
     @Environment(\.monoFocused) private var focused
+    #if !os(tvOS)
+    @Environment(\.posterReservesLines) private var reservesLines
+    #endif
     let artworkURL: URL?
     let title: String
     var subtitle: String?
+    /// Instead of a subtitle too long for the card: whole words rather than
+    /// « Samuel Moriero · 20… ».
+    var shortSubtitle: String?
     var width: CGFloat = HomeMetrics.poster
     var circle = false
 
@@ -106,6 +113,9 @@ struct PosterCard: View {
         VStack(alignment: circle ? .center : .leading, spacing: 3 * Metrics.scale) {
             ArtworkView(url: artworkURL, cornerRadius: HomeMetrics.posterRadius, circle: circle,
                         placeholderSymbol: circle ? "person.fill" : "music.note")
+                // Its own size: in a row too low for the text, the cover gave
+                // up the height that lacked and came out smaller.
+                .frame(width: width, height: width)
                 .overlay {
                     if focused {
                         (circle ? AnyShape(Circle()) : AnyShape(RoundedRectangle(cornerRadius: HomeMetrics.posterRadius, style: .continuous)))
@@ -114,6 +124,22 @@ struct PosterCard: View {
                 }
                 .shadow(color: .black.opacity(0.35), radius: 10, y: 5)
                 .padding(.bottom, 7 * Metrics.scale)
+            #if os(tvOS)
+            texts
+            #else
+            ZStack(alignment: circle ? .top : .topLeading) {
+                if reservesLines { reservedLines }
+                texts
+            }
+            #endif
+        }
+        .multilineTextAlignment(circle ? .center : .leading)
+        .frame(width: width, alignment: circle ? .center : .leading)
+        .accessibilityElement(children: .combine)
+    }
+
+    private var texts: some View {
+        VStack(alignment: circle ? .center : .leading, spacing: 3 * Metrics.scale) {
             Text(title)
                 .font(MonoFont.body.weight(.semibold))
                 .foregroundStyle(Mono.foreground)
@@ -125,16 +151,34 @@ struct PosterCard: View {
                 .lineLimit(2)
                 #endif
             if let subtitle, !subtitle.isEmpty {
-                Text(subtitle)
-                    .font(MonoFont.secondary)
-                    .foregroundStyle(Mono.mutedForeground)
-                    .lineLimit(1)
+                ViewThatFits(in: .horizontal) {
+                    Text(subtitle)
+                    if let shortSubtitle, !shortSubtitle.isEmpty { Text(shortSubtitle) }
+                }
+                .font(MonoFont.secondary)
+                .foregroundStyle(Mono.mutedForeground)
+                .lineLimit(1)
             }
         }
-        .multilineTextAlignment(circle ? .center : .leading)
-        .frame(width: width, alignment: circle ? .center : .leading)
-        .accessibilityElement(children: .combine)
     }
+
+    #if !os(tvOS)
+    /// The height of a title of two lines, unseen: every card of a shelf is
+    /// as tall, and a short title's spare line falls under its subtitle, not
+    /// between them.
+    private var reservedLines: some View {
+        VStack(spacing: 3 * Metrics.scale) {
+            Text(verbatim: " ")
+                .font(MonoFont.body.weight(.semibold))
+                .lineLimit(2, reservesSpace: true)
+            if subtitle?.isEmpty == false {
+                Text(verbatim: " ").font(MonoFont.secondary)
+            }
+        }
+        .hidden()
+        .accessibilityHidden(true)
+    }
+    #endif
 }
 
 extension PosterCard {
@@ -142,7 +186,8 @@ extension PosterCard {
         let year = release.year.map(String.init)
         let line = showsArtist ? [release.artistLine, year] : [year, release.kind.label]
         self.init(artworkURL: release.artworkURL, title: release.title,
-                  subtitle: line.compactMap { $0 }.joined(separator: " · "), width: width)
+                  subtitle: line.compactMap { $0 }.joined(separator: " · "),
+                  shortSubtitle: showsArtist ? release.artistLine : nil, width: width)
     }
 
     init(playlist: CatalogPlaylist, width: CGFloat = HomeMetrics.largePoster) {
@@ -179,6 +224,11 @@ struct QuickPicksGrid: View {
         let columns = sizeClass == .regular ? 4 : HomeMetrics.quickPickColumns
         return typeSize.isAccessibilitySize ? max(columns / 2, 1) : columns
     }
+    #elseif os(macOS)
+    @State private var width: CGFloat = 0
+    /// Two in a small window, where four cut the titles to a few letters;
+    /// never three, which leaves the last row short.
+    private var columns: Int { width == 0 || width >= 680 ? HomeMetrics.quickPickColumns : 2 }
     #else
     private let columns = HomeMetrics.quickPickColumns
     #endif
@@ -192,6 +242,9 @@ struct QuickPicksGrid: View {
                     .contextMenu { TrackMenu(track: track) }
             }
         }
+        #if os(macOS)
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+        #endif
         .padding(.horizontal, Metrics.pagePadding)
     }
 }
@@ -209,24 +262,40 @@ private struct QuickPickTile: View {
             .foregroundStyle(focused ? Mono.primaryForeground : Mono.foreground)
     }
 
+    private var artist: some View {
+        Text(track.primaryArtist)
+            .font(MonoFont.caption)
+            .foregroundStyle(focused ? Mono.primaryForeground.opacity(0.7) : Mono.mutedForeground)
+            .lineLimit(1)
+    }
+
     var body: some View {
         HStack(spacing: 10 * Metrics.scale) {
             ArtworkView(url: track.artworkURL, cornerRadius: 0)
                 .frame(width: HomeMetrics.quickPickArtwork, height: HomeMetrics.quickPickArtwork)
+            #if os(tvOS)
             // The title and the artist when the title holds on one line,
-            // else the title alone on two (a long title cut after 10
-            // letters says nothing).
+            // else the title alone on two: whole, seen from afar.
             ViewThatFits(in: .horizontal) {
                 VStack(alignment: .leading, spacing: 1) {
                     title.lineLimit(1)
-                    Text(track.primaryArtist)
-                        .font(MonoFont.caption)
-                        .foregroundStyle(focused ? Mono.primaryForeground.opacity(0.7) : Mono.mutedForeground)
-                        .lineLimit(1)
+                    artist
                 }
                 title.lineLimit(2)
             }
-            Spacer(minLength: 4)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.trailing, isCurrent ? 0 : 10 * Metrics.scale)
+            #else
+            // Every tile alike, title then artist. A long title is cut, not
+            // set smaller: next to the others, it looked like a mistake.
+            VStack(alignment: .leading, spacing: 1) {
+                title
+                    .lineLimit(1)
+                artist
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.trailing, isCurrent ? 0 : 10 * Metrics.scale)
+            #endif
             if isCurrent {
                 NowPlayingGlyph(color: focused ? Mono.primaryForeground : Mono.highlight)
                     .padding(.trailing, 10 * Metrics.scale)
@@ -262,7 +331,9 @@ struct RankedTrackColumns: View {
                     column(from: start)
                         .containerRelativeFrame(.horizontal) { length, _ in
                             // HomeMetrics are per platform already: not scaled again.
-                            min(length * 0.9, HomeMetrics.rankedColumnMax)
+                            // Numbered, narrower: the next column shows its
+                            // covers, not a row of lone digits.
+                            min(length * (ranked ? 0.82 : 0.9), HomeMetrics.rankedColumnMax)
                         }
                 }
             }
@@ -288,7 +359,7 @@ struct RankedTrackColumns: View {
                 .buttonStyle(MonoRowButtonStyle())
                 .trackMenu(tracks[i])
                 if i < end - 1 {
-                    Rectangle().fill(Mono.border).frame(height: 0.5)
+                    Rectangle().fill(Mono.border).frame(height: 0.5 * Metrics.scale)
                         .padding(.leading, textInset)
                         .padding(.trailing, 12 * Metrics.scale)
                 }
@@ -330,7 +401,7 @@ struct PlayDiscButton: View {
         }
         .buttonStyle(MonoPlayDiscButtonStyle(diameter: diameter))
         .disabled(loading)
-        .accessibilityLabel(shuffled ? "Lecture aléatoire" : "Lire")
+        .monoIconLabel(shuffled ? "Aléatoire" : "Lire")
     }
 }
 
@@ -477,12 +548,10 @@ struct HomeSkeleton: View {
             }
             if part != .hero { shelves }
         }
-        #if os(tvOS)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        #else
         // The page's width, whatever the row of six posters asks: wider, it
-        // widened the whole page, shifted left and cut (iPhone, iPad).
+        // widened the whole page, shifted left and cut.
         .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+        #if !os(tvOS)
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         #endif
         .clipped()

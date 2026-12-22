@@ -157,8 +157,11 @@ final class LibraryImporter {
                      playlists: result.playlists, folders: result.folders)
             for r in refreshes where $0.refreshImported(r.id, with: r.tracks, addingOnly: r.addingOnly) { refreshed += 1 }
             for id in outdated { $0.deletePlaylist(id) }
+            $0.adoptAddedDates(from: result.playlists)
         }
         store.flush()
+        // What was just brought in tells new tastes: the mixes follow.
+        MixStore.shared.tastesChanged()
         return (before, store.library, refreshed)
     }
 

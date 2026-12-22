@@ -54,6 +54,10 @@ struct ArtworkView: View {
 struct PageBackdrop: View {
     let url: URL?
     var height: CGFloat = 520 * Metrics.scale
+    /// Set behind the page's content, with which it scrolls, and not behind
+    /// the page: only the sides reach under the safe areas (the top would
+    /// shift inside a scroll view).
+    var inContent = false
 
     var body: some View {
         ZStack(alignment: .top) {
@@ -73,6 +77,25 @@ struct PageBackdrop: View {
                                          startPoint: .top, endPoint: .bottom))
                 .frame(height: height)
             }
+        }
+        .ignoresSafeArea(inContent ? .container : .all, edges: inContent ? .horizontal : .all)
+        .accessibilityHidden(true)
+    }
+}
+
+/// A colour washing down from the top of a page: a mix's, or that of a
+/// playlist's first cover.
+struct PageWash: View {
+    let color: Color
+
+    var body: some View {
+        ZStack(alignment: .top) {
+            Mono.background
+            LinearGradient(stops: [.init(color: color.opacity(0.5), location: 0),
+                                   .init(color: color.opacity(0.18), location: 0.45),
+                                   .init(color: .clear, location: 1)],
+                           startPoint: .top, endPoint: .bottom)
+                .frame(height: 560 * Metrics.scale)
         }
         .ignoresSafeArea()
         .accessibilityHidden(true)
@@ -128,11 +151,12 @@ extension SectionHeader where Trailing == EmptyView {
 }
 
 /// A full-page message (empty search, errors): the logo, a title and a line
-/// of muted text.
+/// of muted text, and « Réessayer » where asking again may help.
 struct MonoMessage: View {
     var symbol: String?
     let title: String
     var message: String?
+    var retry: (() -> Void)? = nil
 
     var body: some View {
         VStack(spacing: 14 * Metrics.scale) {
@@ -153,6 +177,11 @@ struct MonoMessage: View {
                     .foregroundStyle(Mono.mutedForeground)
                     .multilineTextAlignment(.center)
                     .frame(maxWidth: 420 * Metrics.scale)
+            }
+            if let retry {
+                Button("Réessayer", action: retry)
+                    .monoSecondaryButtonStyle()
+                    .padding(.top, 4 * Metrics.scale)
             }
         }
         .padding(Metrics.pagePadding)

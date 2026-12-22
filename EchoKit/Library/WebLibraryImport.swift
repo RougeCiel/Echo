@@ -549,6 +549,15 @@ public struct WebLibraryImport: Sendable {
         for t in export.tracks {
             if let hit = found(t) { result.likedTracks.append(Saved(hit, addedAt: t.addedAt ?? now)) }
         }
+        /// When their source says each song was added, by the id it is kept under.
+        func dates(_ songs: [WebTrack]) -> [String: Date]? {
+            var out: [String: Date] = [:]
+            for t in songs {
+                guard let added = t.addedAt, let id = (byWebId[t.id] ?? nil)?.track.id else { continue }
+                out[id] = max(out[id] ?? .distantPast, added)
+            }
+            return out.isEmpty ? nil : out
+        }
         var offCatalogIds: [UUID] = []
         for (a, hit) in albums {
             if let hit {
@@ -563,6 +572,7 @@ public struct WebLibraryImport: Sendable {
                 playlist.updatedAt = now
                 playlist.importedAt = now
                 playlist.importedTrackIds = playlist.tracks.map(\.id)
+                playlist.addedDates = dates(a.tracks)
                 result.playlists.append(playlist)
                 offCatalogIds.append(id)
                 result.albumsAsPlaylists += 1
@@ -593,9 +603,11 @@ public struct WebLibraryImport: Sendable {
             let id = UUID(uuidString: p.id) ?? UUID()
             playlistIds[p.id] = id
             var tracks = p.tracks.compactMap(found)
+            var gathered: [WebTrack] = []
             if id == UUID(uuidString: appleOtherSongsPlaylistId) {
                 // The songs an album found in another edition lacks.
                 tracks += strayTracks(excluding: tracks)
+                gathered = strays
                 strays = []
             }
             var playlist = Playlist(id: id, name: p.name, tracks: tracks, createdAt: p.createdAt ?? now)
@@ -603,6 +615,7 @@ public struct WebLibraryImport: Sendable {
             playlist.notes = p.notes
             playlist.importedAt = now
             playlist.importedTrackIds = tracks.map(\.id)
+            playlist.addedDates = dates(p.tracks + gathered)
             result.playlists.append(playlist)
         }
         let leftOver = strayTracks(excluding: [])
@@ -611,6 +624,7 @@ public struct WebLibraryImport: Sendable {
                                     notes: "Les titres d'albums que le catalogue a dans une autre édition.", tracks: leftOver, createdAt: now)
             playlist.importedAt = now
             playlist.importedTrackIds = leftOver.map(\.id)
+            playlist.addedDates = dates(strays)
             result.playlists.append(playlist)
         }
         for f in export.folders {

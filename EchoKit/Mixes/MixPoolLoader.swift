@@ -10,6 +10,10 @@ public struct MixFetchPlan: Equatable, Sendable {
         case genreChart(String)
         /// `radio(artistId:)`, 1 request, never cached.
         case artistRadio(ArtistRef)
+        /// `topTracks(artistId:)`, 1 request: an artist of a sub-style.
+        case styleArtist(ArtistRef, style: String)
+        /// `radio(artistId:)`, 1 request: the artists around one of a sub-style.
+        case styleRadio(ArtistRef, style: String)
         /// `release(id:)`, 2 requests.
         case release(String)
 
@@ -116,6 +120,10 @@ public struct MixPoolLoader: Sendable {
             return try await catalog.chartTracks(genreId: genre).map { MixCandidate(track: $0, genre: genre) }
         case .artistRadio(let artist):
             return try await catalog.radio(artistId: artist.id).map { MixCandidate(track: $0, radioOf: artist.id) }
+        case .styleArtist(let artist, let style):
+            return try await catalog.topTracks(artistId: artist.id).map { styled($0, style) }
+        case .styleRadio(let artist, let style):
+            return try await catalog.radio(artistId: artist.id).map { styled($0, style) }
         case .release(let id):
             let release = try await catalog.release(id: id)
             return release.tracks.map { t in
@@ -129,6 +137,11 @@ public struct MixPoolLoader: Sendable {
                                     releaseKind: release.kind)
             }
         }
+    }
+
+    private func styled(_ track: Track, _ style: String) -> MixCandidate {
+        MixCandidate(track: track, genre: style,
+                     mood: SubStyle.of(style).map { MoodHint(energy: $0.energy, confidence: 0.5) })
     }
 
     /// `work` on every item, `width` at a time, each batch starting at least

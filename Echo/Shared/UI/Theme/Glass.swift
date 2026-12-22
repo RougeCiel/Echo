@@ -49,17 +49,122 @@ extension View {
     }
 
     /// Secondary action (.btn-secondary): system glass button on OS 26+,
-    /// a grey capsule before (.bordered on tvOS, whose focus it draws).
+    /// a grey capsule before (.bordered on tvOS, whose focus it draws) and
+    /// on the Mac, where the system's glass button took the app's white tint
+    /// and passed for the primary one.
     func monoSecondaryButtonStyle() -> some View {
         modifier(SecondaryButtonStyleModifier())
     }
+
+    /// The « … » menu of an action row: the secondary look without the menu's
+    /// chevron. Its label is `MonoMoreLabel`, which finds the row's height by
+    /// itself: `FillingGlassStyle` wraps a button, and would not open a menu.
+    @ViewBuilder
+    func monoMoreMenuStyle() -> some View {
+        #if os(tvOS)
+        monoSecondaryButtonStyle()
+        #elseif os(macOS)
+        // Menus take the width offered on the Mac: this one keeps its label's.
+        monoSecondaryButtonStyle()
+            .environment(\.monoPillsFillHeight, false)
+            .fixedSize(horizontal: true, vertical: false)
+        #else
+        monoSecondaryButtonStyle()
+            .environment(\.monoPillsFillHeight, false)
+        #endif
+    }
+
+    /// A row of action buttons (« Lire », « Aléatoire »…): the secondary
+    /// buttons as tall as the primary one. Nothing on Apple TV, whose buttons
+    /// already share a height.
+    @ViewBuilder
+    func monoActionRow() -> some View {
+        #if os(tvOS)
+        self
+        #else
+        fixedSize(horizontal: false, vertical: true)
+            .environment(\.monoPillsFillHeight, true)
+        #endif
+    }
+
+    /// The name of an icon-only button: for VoiceOver, and as a tooltip on the
+    /// Mac (elsewhere a tooltip is a hint, and VoiceOver would say it twice).
+    @ViewBuilder
+    func monoIconLabel(_ text: String) -> some View {
+        #if os(macOS)
+        accessibilityLabel(text).help(text)
+        #else
+        accessibilityLabel(text)
+        #endif
+    }
+}
+
+/// Symbols whose shape follows the system's look.
+enum MonoSymbol {
+    /// The « … » of a toolbar menu: bare where the bar draws a glass circle
+    /// around it (OS 26), circled before.
+    static var more: String {
+        #if os(tvOS)
+        return "ellipsis.circle"
+        #else
+        if #available(iOS 26.0, macOS 26.0, *) { return "ellipsis" }
+        return "ellipsis.circle"
+        #endif
+    }
+}
+
+/// The label of an action row's « … » menu (see `monoMoreMenuStyle`): as tall
+/// as « Lire » beside it, at any text size.
+struct MonoMoreLabel: View {
+    var body: some View {
+        #if os(tvOS)
+        Image(systemName: "ellipsis").frame(minWidth: 20 * Metrics.scale, minHeight: 22 * Metrics.scale)
+        #else
+        ZStack {
+            // The primary button's own label, unseen: it gives the height.
+            Label { Text(verbatim: " ") } icon: { Image(systemName: "play.fill") }
+                .labelStyle(.titleAndIcon)
+                .font(MonoFont.body.weight(.semibold))
+                .lineLimit(1)
+                .fixedSize()
+                .frame(width: 1)
+                .padding(.vertical, Self.extraHeight / 2)
+                .hidden()
+                .accessibilityHidden(true)
+            Image(systemName: "ellipsis")
+        }
+        .frame(minWidth: 20, maxHeight: .infinity)
+        #endif
+    }
+
+    #if !os(tvOS)
+    /// What the secondary style's own vertical margins lack of the primary's
+    /// (22 pt in all): 14 in the system's glass button, 18 in the grey
+    /// capsule, the same 22 in the Mac's.
+    private static var extraHeight: CGFloat {
+        #if os(macOS)
+        return 0
+        #else
+        if #available(iOS 26.0, *) { return 8 }
+        return 4
+        #endif
+    }
+    #endif
 }
 
 private struct SecondaryButtonStyleModifier: ViewModifier {
     @Environment(\.monoPillsFillHeight) private var fills
 
     func body(content: Content) -> some View {
-        if #available(iOS 26.0, macOS 26.0, tvOS 26.0, *) {
+        #if os(macOS)
+        // The menu styles reach the Menus only: they take the same capsule,
+        // without the chevron.
+        content
+            .menuStyle(.button)
+            .menuIndicator(.hidden)
+            .buttonStyle(MonoSecondaryFallbackStyle(fills: fills))
+        #else
+        if #available(iOS 26.0, tvOS 26.0, *) {
             #if os(tvOS)
             content.buttonStyle(.glass)
             #else
@@ -72,6 +177,7 @@ private struct SecondaryButtonStyleModifier: ViewModifier {
             content.buttonStyle(MonoSecondaryFallbackStyle(fills: fills))
             #endif
         }
+        #endif
     }
 }
 
@@ -88,9 +194,9 @@ extension EnvironmentValues {
     }
 }
 
-#if !os(tvOS)
+#if os(iOS)
 /// The system glass button, its label stretched to the height offered.
-@available(iOS 26.0, macOS 26.0, *)
+@available(iOS 26.0, *)
 private struct FillingGlassStyle: PrimitiveButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         Button(role: configuration.role, action: configuration.trigger) {
@@ -100,21 +206,45 @@ private struct FillingGlassStyle: PrimitiveButtonStyle {
     }
 }
 
+#endif
+
+#if !os(tvOS)
 private struct MonoSecondaryFallbackStyle: ButtonStyle {
     var fills = false
 
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .frame(maxHeight: fills ? .infinity : nil)
-            .font(.body.weight(.semibold))
-            .padding(.horizontal, 16)
-            .padding(.vertical, 9)
-            .foregroundStyle(Mono.foreground)
-            .background(Capsule().fill(configuration.isPressed ? Mono.border : Mono.secondary))
-            .overlay(Capsule().stroke(Mono.border, lineWidth: 1))
-            .contentShape(Capsule())
-            .scaleEffect(configuration.isPressed ? 0.96 : 1)
-            .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
+        SecondaryBody(configuration: configuration, fills: fills)
+    }
+
+    private struct SecondaryBody: View {
+        let configuration: ButtonStyleConfiguration
+        let fills: Bool
+        @Environment(\.isEnabled) private var isEnabled
+
+        #if os(macOS)
+        // As tall as « Lire »; narrower, for an album's row of icons to fit
+        // the smallest window.
+        private static let horizontal: CGFloat = 12
+        private static let vertical: CGFloat = 11
+        #else
+        private static let horizontal: CGFloat = 16
+        private static let vertical: CGFloat = 9
+        #endif
+
+        var body: some View {
+            configuration.label
+                .frame(maxHeight: fills ? .infinity : nil)
+                .font(.body.weight(.semibold))
+                .padding(.horizontal, Self.horizontal)
+                .padding(.vertical, Self.vertical)
+                .foregroundStyle(Mono.foreground)
+                .background(Capsule().fill(configuration.isPressed ? Mono.border : Mono.secondary))
+                .overlay(Capsule().stroke(Mono.border, lineWidth: 1))
+                .contentShape(Capsule())
+                .opacity(isEnabled ? 1 : 0.5)
+                .scaleEffect(configuration.isPressed ? 0.96 : 1)
+                .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
+        }
     }
 }
 #endif
@@ -412,13 +542,16 @@ struct MonoSwitchToggleStyle: ToggleStyle {
 
 /// The page's name in the navigation bar only once its header, which shows
 /// it in large type, has scrolled away (Apple Music's album and artist pages).
-/// iOS 18 and later; the title stays in the bar before, and on the Mac. None
+/// iOS 18 and later; the title stays in the bar before, and on the Mac. On the
+/// iPad the bar keeps its title and only shows or hides it (`BarTitle`). None
 /// on Apple TV: its bar draws the title big and faded over the page, which
 /// scrolls under it, and the header already shows the name.
 struct ScrollRevealedTitle: ViewModifier {
     let title: String
     /// How far the page scrolls before the title shows: the header's height.
     var after: CGFloat = 280
+    /// A photo runs up under the bar: nothing of the system's over it.
+    var overPhoto = false
     @State private var revealed = false
 
     func body(content: Content) -> some View {
@@ -430,7 +563,7 @@ struct ScrollRevealedTitle: ViewModifier {
                 } action: { _, isPast in
                     withAnimation(.easeInOut(duration: 0.2)) { revealed = isPast }
                 }
-                .navigationTitle(revealed ? title : "")
+                .modifier(BarTitle(title: title, revealed: revealed, overPhoto: overPhoto))
         } else {
             content.navigationTitle(title)
         }
@@ -440,9 +573,101 @@ struct ScrollRevealedTitle: ViewModifier {
         content.navigationTitle(title)
         #endif
     }
+
+    #if os(iOS)
+    /// On the iPad the title takes a second row of the bar, under the tabs:
+    /// given only once revealed, it changed the bar's height mid-scroll, and
+    /// a page reaching under the bar was then drawn away from where it takes
+    /// touches. There the title is always set, and fades in.
+    private struct BarTitle: ViewModifier {
+        let title: String
+        let revealed: Bool
+        let overPhoto: Bool
+
+        func body(content: Content) -> some View {
+            if UIDevice.current.userInterfaceIdiom == .pad {
+                content
+                    .navigationTitle(title)
+                    .toolbar {
+                        ToolbarItem(placement: .principal) {
+                            Text(title)
+                                .font(.headline)
+                                .lineLimit(1)
+                                .opacity(revealed ? 1 : 0)
+                                .accessibilityHidden(!revealed)
+                        }
+                    }
+                    .modifier(RevealedTitleEdge(revealed: revealed, overPhoto: overPhoto))
+            } else {
+                content.navigationTitle(revealed ? title : "")
+            }
+        }
+    }
+
+    /// iPadOS 26: a clean edge under the title once it shows, or it floats
+    /// over the covers. None before: it would lay a band over the header.
+    private struct RevealedTitleEdge: ViewModifier {
+        let revealed: Bool
+        let overPhoto: Bool
+
+        func body(content: Content) -> some View {
+            if #available(iOS 26.0, *) {
+                // nil leaves a page's own choice (`settingsTitleEdge`) alone.
+                content
+                    .scrollEdgeEffectStyle(revealed ? .hard : nil, for: .top)
+                    .scrollEdgeEffectHidden(overPhoto && !revealed, for: .top)
+            } else {
+                content
+            }
+        }
+    }
+    #endif
 }
 
+#if os(iOS)
+private struct SectionTitleDisplay: ViewModifier {
+    @Environment(\.verticalSizeClass) private var height
+
+    func body(content: Content) -> some View {
+        content.toolbarTitleDisplayMode(
+            UIDevice.current.userInterfaceIdiom == .pad ? .inline : height == .compact ? .automatic : .inlineLarge)
+    }
+}
+
+/// The tabs are at the top of the page: iPad from iPadOS 18, at full width.
+@MainActor
+func tabsAtTop(_ sizeClass: UserInterfaceSizeClass?) -> Bool {
+    if #available(iOS 18.0, *) { return sizeClass == .regular && UIDevice.current.userInterfaceIdiom == .pad }
+    return false
+}
+#endif
+
 extension View {
+    /// The small title on iPad for a pushed page: with the tabs at the top,
+    /// the large one opens and comes back folded, over an empty band. The
+    /// system's own choice on iPhone.
+    @ViewBuilder
+    func inlineTitleOnPad() -> some View {
+        #if os(iOS)
+        navigationBarTitleDisplayMode(UIDevice.current.userInterfaceIdiom == .pad ? .inline : .automatic)
+        #else
+        self
+        #endif
+    }
+
+    /// A tab's own title. On iPhone, large and on the row of the bar's
+    /// buttons, as in Apple Music: under them it left an empty band below the
+    /// Dynamic Island. On iPad, small (`inlineTitleOnPad`), and in landscape
+    /// the system's: the large one stood left of the page's content.
+    @ViewBuilder
+    func sectionTitleDisplay() -> some View {
+        #if os(iOS)
+        modifier(SectionTitleDisplay())
+        #else
+        self
+        #endif
+    }
+
     /// The page's title in the navigation bar, except on Apple TV, whose bar
     /// draws it big and faded over the content (the page shows its own).
     @ViewBuilder

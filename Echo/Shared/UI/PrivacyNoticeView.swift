@@ -112,6 +112,7 @@ struct PrivacyNoticeView: View {
         #endif
         .settingsTitleEdge()
         .navigationTitle("Confidentialité")
+        .inlineTitleOnPad()
     }
 }
 

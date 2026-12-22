@@ -31,6 +31,9 @@ struct PlaylistEditorSheet: View {
     @State private var confirmAbandon = false
     @State private var savedCount = 0
     @FocusState private var nameFocused: Bool
+    #if os(tvOS)
+    @FocusState private var notesFocused: Bool
+    #endif
 
     init(mode: PlaylistEditorMode, showsShortcuts: Bool = false, onCreate: ((UUID) -> Void)? = nil) {
         self.mode = mode
@@ -64,6 +67,16 @@ struct PlaylistEditorSheet: View {
             ScrollView {
                 EditorStack(spacing: 24 * Metrics.scale) {
                     #if os(macOS)
+                    // macOS 26 writes the title in the sheet's own bar.
+                    if #unavailable(macOS 26.0) {
+                        Text(title)
+                            .font(MonoFont.pageTitle)
+                            .foregroundStyle(Mono.foreground)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    #elseif os(tvOS)
+                    // On the page: the bar's title floats, and the cover
+                    // scrolled under it.
                     Text(title)
                         .font(MonoFont.pageTitle)
                         .foregroundStyle(Mono.foreground)
@@ -71,11 +84,13 @@ struct PlaylistEditorSheet: View {
                     #endif
                     cover
                     fields
-                    if !isEdit { tracksBlock }
-                    if showsShortcuts && isCreate && draft.tracks.isEmpty { shortcuts }
                     #if os(tvOS)
+                    // Above the tracks: under them all, « Créer » was out of
+                    // the focus's reach.
                     tvActions
                     #endif
+                    if !isEdit { tracksBlock }
+                    if showsShortcuts && isCreate && draft.tracks.isEmpty { shortcuts }
                 }
                 .frame(maxWidth: 560 * Metrics.scale)
                 .padding(.horizontal, Metrics.pagePadding)
@@ -91,9 +106,12 @@ struct PlaylistEditorSheet: View {
             .onExitCommand { cancel() }
             #endif
             .background(Mono.background.ignoresSafeArea())
-            .navigationTitle(title)
             #if os(iOS)
+            // The whole of it does not fit between « Annuler » and « Enregistrer ».
+            .navigationTitle(isEdit ? "Modifier" : title)
             .navigationBarTitleDisplayMode(.inline)
+            #elseif os(macOS)
+            .navigationTitle(title)
             #endif
             #if !os(tvOS)
             .toolbar {
@@ -125,7 +143,10 @@ struct PlaylistEditorSheet: View {
             }
         }
         .preferredColorScheme(.dark)
+        #if !os(tvOS)
+        // Not on Apple TV: white on the white focus of a dialog's button.
         .tint(Mono.foreground)
+        #endif
         #if os(macOS)
         // Within the smallest window (560 pt high); its content scrolls.
         .frame(minWidth: 480, idealWidth: 520, minHeight: 480, idealHeight: 640)
@@ -147,11 +168,36 @@ struct PlaylistEditorSheet: View {
             .animation(reduceMotion ? nil : .spring(response: 0.45, dampingFraction: 0.8), value: draft.artworkURLs)
     }
 
+    /// The system's own placeholder grey barely showed, on the page as on the
+    /// white plate of a focused field (Apple TV).
+    private func prompt(_ text: String, focused: Bool = false) -> Text {
+        #if os(tvOS)
+        Text(text).foregroundStyle(focused ? Mono.primaryForeground.opacity(0.55) : Mono.mutedForeground)
+        #else
+        Text(text).foregroundStyle(Mono.mutedForeground)
+        #endif
+    }
+
+    private var notesPrompt: Text {
+        #if os(tvOS)
+        // Drawn over the field instead: crossed quickly by the focus, the
+        // field went back to the system's grey.
+        Text(verbatim: " ")
+        #else
+        prompt("Ajouter une description")
+        #endif
+    }
+
     private var fields: some View {
         VStack(spacing: 12 * Metrics.scale) {
-            TextField(defaultName, text: $draft.name)
+            TextField(defaultName, text: $draft.name, prompt: prompt(defaultName, focused: nameFocused))
                 .font(MonoFont.sectionTitle)
+                #if os(tvOS)
+                // Dark on the white plate of the focused field.
+                .foregroundStyle(nameFocused ? Mono.primaryForeground : Mono.foreground)
+                #else
                 .foregroundStyle(Mono.foreground)
+                #endif
                 .multilineTextAlignment(.center)
                 .focused($nameFocused)
                 .submitLabel(.done)
@@ -164,9 +210,23 @@ struct PlaylistEditorSheet: View {
                 }
                 #endif
                 .accessibilityLabel("Nom de la playlist")
-            TextField("Ajouter une description", text: $draft.notes, axis: .vertical)
+            TextField("Ajouter une description", text: $draft.notes, prompt: notesPrompt, axis: .vertical)
                 .font(MonoFont.secondary)
-                .foregroundStyle(Mono.mutedForeground)
+                #if os(tvOS)
+                .focused($notesFocused)
+                .foregroundStyle(notesFocused ? Mono.primaryForeground.opacity(0.7) : Mono.mutedForeground)
+                .overlay {
+                    if draft.notes.isEmpty {
+                        prompt("Ajouter une description", focused: notesFocused)
+                            .font(MonoFont.secondary)
+                            .allowsHitTesting(false)
+                            .accessibilityHidden(true)
+                    }
+                }
+                #else
+                // Lighter than its placeholder.
+                .foregroundStyle(Mono.foreground.opacity(0.85))
+                #endif
                 .multilineTextAlignment(.center)
                 .lineLimit(1...3)
                 #if !os(tvOS)
@@ -186,7 +246,8 @@ struct PlaylistEditorSheet: View {
                 HStack(spacing: 12 * Metrics.scale) {
                     Image(systemName: "plus")
                         .font(.system(size: 18 * Metrics.scale, weight: .semibold))
-                        .monoLinkForeground(Mono.foreground)
+                        // White on its square, which stays dark in focus.
+                        .foregroundStyle(Mono.foreground)
                         .frame(width: Metrics.rowArtwork, height: Metrics.rowArtwork)
                         .background(RoundedRectangle(cornerRadius: Mono.radiusSmall, style: .continuous).fill(Mono.secondary))
                     Text("Ajouter des titres")
@@ -203,7 +264,7 @@ struct PlaylistEditorSheet: View {
             }
             .buttonStyle(MonoRowButtonStyle())
             if !draft.tracks.isEmpty {
-                Text([Format.titles(draft.tracks.count), Format.totalLength(draft.duration)].compactMap { $0 }.joined(separator: " • "))
+                Text([Format.titles(draft.tracks.count), Format.totalLength(draft.duration)].compactMap { $0 }.joined(separator: " · "))
                     .font(MonoFont.secondary)
                     .foregroundStyle(Mono.mutedForeground)
                     .padding(.horizontal, 12 * Metrics.scale)
@@ -245,6 +306,8 @@ struct PlaylistEditorSheet: View {
                 }
                 #endif
             }
+            // Both cards as tall as the taller one.
+            .fixedSize(horizontal: false, vertical: true)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -255,6 +318,10 @@ struct PlaylistEditorSheet: View {
                 Image(systemName: symbol)
                     .font(.system(size: 20 * Metrics.scale, weight: .semibold))
                     .foregroundStyle(Mono.foreground)
+                    #if !os(tvOS)
+                    // The two symbols differ in height; the titles line up.
+                    .frame(height: 24)
+                    #endif
                     .padding(.bottom, 6 * Metrics.scale)
                 Text(title)
                     .font(MonoFont.body.weight(.semibold))
@@ -266,7 +333,7 @@ struct PlaylistEditorSheet: View {
                     .lineLimit(2)
             }
             .padding(14 * Metrics.scale)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .glassPanel(cornerRadius: HomeMetrics.posterRadius)
             .modifier(FocusRing())
         }
@@ -282,6 +349,9 @@ struct PlaylistEditorSheet: View {
                 .monoSecondaryButtonStyle()
         }
         .padding(.top, 10)
+        // Reached from the whole width: the « − » of the tracks are at its end.
+        .frame(maxWidth: .infinity)
+        .focusSection()
     }
     #endif
 
@@ -350,14 +420,17 @@ private struct DraftTrackRow: View {
                 Image(systemName: "minus.circle.fill")
                     .font(.system(size: 20 * Metrics.scale))
                     .symbolRenderingMode(.hierarchical)
+                    #if !os(tvOS)
                     .foregroundStyle(Mono.mutedForeground)
+                    #endif
             }
             #if os(tvOS)
+            // Its colours: dark on the white disc of the focus.
             .buttonStyle(MonoIconButtonStyle())
             #else
             .buttonStyle(.plain)
             #endif
-            .accessibilityLabel("Retirer « \(track.title) »")
+            .monoIconLabel("Retirer « \(track.title) »")
         }
         .padding(.horizontal, 12 * Metrics.scale)
         .padding(.vertical, 6 * Metrics.scale)
@@ -385,7 +458,7 @@ struct PlaylistTrackPicker: View {
     }
 
     @State private var store = LibraryStore.shared
-    @State private var query = ""
+    @SearchText private var query
     @State private var catalogTracks: [Track] = []
     @State private var searchedQuery: String?
     @State private var searching = false
@@ -635,6 +708,8 @@ struct PlaylistTrackPicker: View {
                 .buttonStyle(MonoPrimaryButtonStyle())
         }
         .padding(.horizontal, Metrics.pagePadding)
+        // Up from the pills, at the other end of the row.
+        .focusSection()
     }
     #endif
 }
@@ -741,7 +816,10 @@ struct AddTracksSheet: View {
         .interactiveDismissDisabled(!draft.tracks.isEmpty)
         #endif
         .preferredColorScheme(.dark)
+        #if !os(tvOS)
+        // Not on Apple TV: white on the white focus of a dialog's button.
         .tint(Mono.foreground)
+        #endif
         #if os(macOS)
         // Within the smallest window (560 pt high); its content scrolls.
         .frame(minWidth: 480, idealWidth: 520, minHeight: 480, idealHeight: 640)

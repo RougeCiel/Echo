@@ -83,7 +83,9 @@ extension View {
     /// The page's title. On iPhone, iPad and Mac, the navigation title. On
     /// Apple TV, the side pane: the big faded title of a TV navigation bar
     /// would sit over the form, which scrolls under it. `showsTitle: false`
-    /// for the root page, already named by its tab.
+    /// for the root page, already named by its tab. On iPad the title of a
+    /// pushed page is always the small one: the large one opened collapsed,
+    /// over an empty band.
     func settingsPage(_ title: String, symbol: String, intro: String, showsTitle: Bool = true) -> some View {
         settingsPage(title, symbol: symbol, intro: intro, showsTitle: showsTitle) { EmptyView() }
     }
@@ -98,7 +100,11 @@ extension View {
         TVSettingsPage(title: title, symbol: symbol, intro: intro, showsTitle: showsTitle,
                        content: self, accessory: accessory())
         #else
-        navigationTitle(title)
+        if showsTitle {
+            navigationTitle(title).inlineTitleOnPad()
+        } else {
+            navigationTitle(title).sectionTitleDisplay()
+        }
         #endif
     }
 }
@@ -198,8 +204,55 @@ private struct TVSettingsPage<Content: View, Accessory: View>: View {
                         .ignoresSafeArea(edges: .bottom)
                 }
         }
+        .background { TabBarKeeper().ignoresSafeArea() }
         .background(Mono.background.ignoresSafeArea())
     }
+}
+
+/// Keeps the tab bar on screen over a settings page. The bar scrolls away with
+/// the page's main scroll view; the form, beside the pane, is not taken for
+/// one, so after a page that scrolls (« Vos goûts ») the bar stayed where that
+/// page had left it, out of the screen. This one, still at its top, is given
+/// as the page's instead.
+private struct TabBarKeeper: UIViewRepresentable {
+    func makeUIView(context: Context) -> UIView { KeeperView() }
+    func updateUIView(_ view: UIView, context: Context) {}
+
+    private final class KeeperView: UIScrollView {
+        override var canBecomeFocused: Bool { false }
+
+        /// Also when the page comes back from under another.
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            guard window != nil else { return }
+            isScrollEnabled = false
+            contentInsetAdjustmentBehavior = .never
+            var next: UIResponder? = self
+            while let responder = next {
+                if let page = responder as? UIViewController, page.parent is UINavigationController {
+                    page.setContentScrollView(self, for: .top)
+                    return
+                }
+                next = responder.next
+            }
+        }
+    }
+}
+#endif
+
+// MARK: - Fields
+
+#if !os(tvOS)
+/// The grey text of an empty field, light enough to read on a card: the
+/// system's own was as dark as a disabled button. On iPhone and iPad it is
+/// the field's only name; the Mac writes the name beside the field, so there
+/// it says what to type.
+func settingsPrompt(_ title: String, mac hint: String) -> Text {
+    #if os(macOS)
+    return Text(verbatim: hint).foregroundStyle(Mono.mutedForeground)
+    #else
+    return Text(verbatim: title).foregroundStyle(Mono.mutedForeground)
+    #endif
 }
 #endif
 
@@ -243,6 +296,14 @@ struct SettingsPicker<Value: Hashable>: View {
 }
 
 #if os(tvOS)
+/// The list of values open, for the root's BACK: pushed by its row and not by
+/// the stack's path, it stayed while the page under it was taken away.
+@MainActor @Observable
+final class TVOpenChoiceList {
+    static let shared = TVOpenChoiceList()
+    var close: (() -> Void)?
+}
+
 /// The values, the current one checked and focused first; a click chooses
 /// and goes back. Not a lazy list: the current value can be far down (the
 /// preamp's 0 dB), and only a view that exists can take the focus.
@@ -282,6 +343,8 @@ private struct TVChoiceList<Value: Hashable>: View {
             .padding(.horizontal, 20)
         }
         .scrollClipDisabled()
+        .onAppear { TVOpenChoiceList.shared.close = { dismiss() } }
+        .onDisappear { TVOpenChoiceList.shared.close = nil }
         .focusScope(namespace)
         .defaultFocus($focused, selection)
         .settingsPage(title, symbol: symbol, intro: intro)

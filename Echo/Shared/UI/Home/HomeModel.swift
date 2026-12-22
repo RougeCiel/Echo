@@ -137,7 +137,7 @@ final class HomeModel {
         var releases = Set<String>()
         // The same song heard from two releases shows once, and an album once.
         let picks = library.recentTracks(limit: 40)
-            .filter { songs.insert(TextNormalizer.songKey(title: $0.title, artist: $0.primaryArtist)).inserted }
+            .filter { songs.insert(TextNormalizer.listeningKey(title: $0.title, artist: $0.primaryArtist)).inserted }
             .filter { $0.releaseId.map { releases.insert($0).inserted } ?? true }
             .prefix(8).map { $0 }
         let shelves = LibraryShelves(quickPicks: picks,
@@ -153,8 +153,8 @@ final class HomeModel {
     /// artists), per favourite genre (its chart, shuffled), the liked tracks
     /// shuffled, and a discovery mix around an artist new to the listener.
     /// `hasFavorites`: the Favoris mix is ready (« Faits pour vous »), and the
-    /// liked tracks would only repeat it.
-    func mixes(library: UserLibrary, hasFavorites: Bool = false) -> [HomeMix] {
+    /// liked tracks would only repeat it; `hasDiscoveries`: likewise Découvertes.
+    func mixes(library: UserLibrary, hasFavorites: Bool = false, hasDiscoveries: Bool = false) -> [HomeMix] {
         let artists = profile.topArtists(4).map { a -> HomeMix in
             let others = (related[a.id] ?? []).prefix(2).map(\.name)
             let subtitle = others.isEmpty ? "\(a.name) et des artistes proches" : ([a.name] + others).joined(separator: ", ") + " et plus"
@@ -167,7 +167,7 @@ final class HomeModel {
                            artworkURL: genre.pictureURL)
         }
         var extras: [HomeMix] = []
-        if let r = recommended.first {
+        if !hasDiscoveries, let r = recommended.first {
             extras.append(HomeMix(kind: .discovery(r), title: "Découvertes",
                                   subtitle: "\(r.name) et d'autres artistes nouveaux pour vous", artworkURL: r.avatarURL))
         }
@@ -208,7 +208,12 @@ final class HomeModel {
     // MARK: Loading
 
     func load(force: Bool = false) async {
-        if !force, feed != nil, let loadedAt, Date().timeIntervalSince(loadedAt) < Self.refreshAfter { return }
+        if !force, feed != nil, let loadedAt, Date().timeIntervalSince(loadedAt) < Self.refreshAfter {
+            // Out of reach the last time, the genres are asked for again:
+            // without them, two sections of the page are missing.
+            await loadGenres()
+            return
+        }
         if force { error = nil }
         // The home feed, the genres and the sets together.
         let needsGenres = genres.isEmpty || force
@@ -222,15 +227,36 @@ final class HomeModel {
             sets = await popularSets
             error = nil
             loadedAt = Date()
+            // Not a word on the page about missing genres: one more try, now
+            // that the feed is on show.
+            if genres.isEmpty {
+                try? await Task.sleep(for: .seconds(2))
+                await loadGenres()
+            }
             // Charts move during the day: the ones on show are fetched again.
             charts = [:]
             failedCharts = []
             if let genre = selectedGenre { await loadChart(of: genre) }
             if let genre = favoriteGenre { await loadChart(of: genre) }
+            homeRetries = 0
         } catch {
-            if feed == nil { self.error = error.localizedDescription }
+            guard feed == nil, !Task.isCancelled else { return }
+            // A busy catalog answers again seconds later: the skeleton stays
+            // up meanwhile, and the error only shows if it lasts.
+            if error is CatalogError, homeRetries < 2 {
+                homeRetries += 1
+                try? await Task.sleep(for: .seconds(homeRetries * 3))
+                guard !Task.isCancelled, feed == nil else { return }
+                await load(force: force)
+                return
+            }
+            homeRetries = 0
+            self.error = error.localizedDescription
         }
     }
+
+    /// The home feed's failures in a row, asked again by itself (`load`).
+    @ObservationIgnored private var homeRetries = 0
 
     private nonisolated static func fetchGenres(_ needed: Bool) async -> [Genre]? {
         guard needed else { return nil }

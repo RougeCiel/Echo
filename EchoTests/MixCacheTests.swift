@@ -31,7 +31,7 @@ final class MixCacheTests: XCTestCase {
         XCTAssertEqual(loaded.lastWish, cache.lastWish)
         XCTAssertEqual(loaded.removed, cache.removed)
         XCTAssertEqual(loaded.mix(.fresh)?.inputKey, "r1,r2")
-        XCTAssertEqual(loaded.mix(.energy)?.request?.familiarity, .known)
+        XCTAssertEqual(loaded.mix(.energy)?.request?.familiarity, .mixed)
         XCTAssertEqual(loaded.lastWish?.tracks.last?.duration, 0)
     }
 

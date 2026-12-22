@@ -65,6 +65,84 @@ struct RootView: View {
     }
 }
 
+#if !os(tvOS)
+/// The album opened from the player. One withdrawn from the catalog: the same
+/// recording's album there now, else a word about it, the page staying put.
+@MainActor
+private func playingRelease(_ id: String, player: PlayerController) async -> Release? {
+    do {
+        return try await Catalog.shared.release(id: id)
+    } catch CatalogError.http(404) {
+        if let track = player.current,
+           let found = try? await Catalog.shared.matchTrack(title: track.title, artist: track.primaryArtist,
+                                                            isrc: track.isrc, duration: track.duration),
+           let other = found.releaseId, other != id,
+           let release = try? await Catalog.shared.release(id: other) { return release }
+        ToastCenter.shared.show("Album introuvable dans le catalogue", symbol: "exclamationmark.triangle")
+    } catch {
+        ToastCenter.shared.show("Album indisponible pour l'instant", symbol: "wifi.exclamationmark")
+    }
+    return nil
+}
+
+/// Pushes a page, not over itself: from an artist's page, their name in the
+/// player stacked the page twice.
+private func pushPage<Page: Hashable>(_ page: Page, on path: inout NavigationPath) {
+    if !path.isEmpty {
+        var same = path
+        same.removeLast()
+        same.append(page)
+        if same == path { return }
+    }
+    path.append(page)
+}
+#endif
+
+#if os(tvOS)
+private struct RemotePlayPause: ViewModifier {
+    @Environment(PlayerController.self) private var player
+
+    func body(content: Content) -> some View {
+        content.onPlayPauseCommand {
+            if player.current != nil { player.togglePlayPauseFromRemote() }
+        }
+    }
+}
+#endif
+
+extension View {
+    /// Apple TV: the remote's Play/Pause, wherever the focus is. For the tabs,
+    /// and for each cover or sheet, which is outside them. Nothing elsewhere.
+    @ViewBuilder
+    func remotePlayPause() -> some View {
+        #if os(tvOS)
+        modifier(RemotePlayPause())
+        #else
+        self
+        #endif
+    }
+}
+
+private struct OpenPageKey: EnvironmentKey {
+    static let defaultValue: (any Hashable) -> Void = { _ in }
+}
+
+extension EnvironmentValues {
+    /// Opens a page on the stack around the view, by its path: one pushed by
+    /// the view itself (`navigationDestination(item:)`) stayed over what the
+    /// full player opens next.
+    var openPage: (any Hashable) -> Void {
+        get { self[OpenPageKey.self] }
+        set { self[OpenPageKey.self] = newValue }
+    }
+}
+
+private extension View {
+    func opensPages(on path: Binding<NavigationPath>) -> some View {
+        environment(\.openPage) { page in path.wrappedValue.append(page) }
+    }
+}
+
 // MARK: - iOS
 
 #if os(iOS)
@@ -73,6 +151,8 @@ private struct PhoneRoot: View {
     @State private var section: AppSection = .home
     @State private var search = SearchModel()
     @State private var homePath = NavigationPath()
+    @State private var libraryPath = NavigationPath()
+    @State private var settingsPath = NavigationPath()
     @State private var wish = MixWish.shared
     /// The full player, grown out of the mini player over the tabs.
     @State private var expansion = PlayerExpansion()
@@ -90,11 +170,8 @@ private struct PhoneRoot: View {
             // Above the tabs, their bar and its accessory, so the mini player
             // itself seems to grow into the full one.
             ExpandingPlayer(expansion: expansion) {
-                NowPlayingView(onDismiss: { expansion.close() }, onOpen: { link in
-                    expansion.close()
-                    section = .search
-                    Task { await search.open(link, player: player) }
-                }, showsBackground: false)
+                NowPlayingView(onDismiss: { expansion.close() }, onOpen: { openFromPlayer($0) },
+                               showsBackground: false)
             } miniRow: {
                 MiniRowCopy(expansion: expansion)
             }
@@ -117,6 +194,38 @@ private struct PhoneRoot: View {
         }
     }
 
+    /// An artist or an album opened from the full player: over the page the
+    /// listener was on, so that Back returns to it. Anything else goes
+    /// through Rechercher.
+    private func openFromPlayer(_ link: DeepLink) {
+        expansion.close()
+        let tab = section
+        switch link {
+        case .artist(let id):
+            push(ArtistLink(id: id), on: tab)
+        case .album(let id):
+            // Already on this album's page.
+            if ReleaseView.visibleId == id { return }
+            Task { if let release = await playingRelease(id, player: player) { push(release, on: tab) } }
+        default:
+            Task { await openInSearch(link) }
+        }
+    }
+
+    private func openInSearch(_ link: DeepLink) async {
+        section = .search
+        await search.open(link, player: player)
+    }
+
+    private func push<Page: Hashable>(_ page: Page, on tab: AppSection) {
+        switch tab {
+        case .home: pushPage(page, on: &homePath)
+        case .downloads: pushPage(page, on: &libraryPath)
+        case .settings: pushPage(page, on: &settingsPath)
+        case .search, .nowPlaying: pushPage(page, on: &search.path)
+        }
+    }
+
     /// The tab bar's selection. Tapping Rechercher (not a link opening it)
     /// starts a search straight away: field active, keyboard up, unless a
     /// page is open over the search page.
@@ -124,9 +233,40 @@ private struct PhoneRoot: View {
         Binding(get: { section }, set: { new in
             section = new
             guard new == .search, search.path.isEmpty else { return }
-            // Once the tab's page is up, or the field ignores it.
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { search.fieldActive = true }
+            if UIDevice.current.userInterfaceIdiom == .pad {
+                Task { await focusPadSearchField() }
+            } else {
+                // Once the tab's page is up, or the field ignores it.
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { search.fieldActive = true }
+            }
         })
+    }
+
+    /// iPad: the field itself takes the keyboard. Its `isPresented` does
+    /// nothing there until the iPad is turned. Tried again while the tab's
+    /// page comes up, the first time above all.
+    private func focusPadSearchField() async {
+        for _ in 0..<15 {
+            try? await Task.sleep(for: .milliseconds(100))
+            guard section == .search, search.path.isEmpty, !expansion.isExpanded else { return }
+            let windows = UIApplication.shared.connectedScenes
+                .compactMap { $0 as? UIWindowScene }
+                .filter { $0.activationState == .foregroundActive }
+                .flatMap(\.windows)
+            for window in windows where window.isKeyWindow {
+                if let field = Self.searchField(in: window), field.becomeFirstResponder() { return }
+            }
+        }
+    }
+
+    /// Rechercher's field, not the library's, which may still be leaving.
+    private static func searchField(in view: UIView) -> UISearchTextField? {
+        guard !view.isHidden, view.alpha > 0.01 else { return nil }
+        if let field = view as? UISearchTextField {
+            return field.placeholder == SearchView.fieldPrompt ? field : nil
+        }
+        for sub in view.subviews { if let field = searchField(in: sub) { return field } }
+        return nil
     }
 
     /// iOS 26.1 and later, as Apple Music: Search apart at the end of the tab
@@ -136,13 +276,13 @@ private struct PhoneRoot: View {
     private var glassTabs: some View {
         TabView(selection: tabSelection) {
             Tab(AppSection.home.title, systemImage: AppSection.home.symbol, value: AppSection.home) {
-                NavigationStack(path: $homePath) { HomeView() }
+                NavigationStack(path: $homePath) { HomeView() }.opensPages(on: $homePath)
             }
             Tab(AppSection.downloads.title, systemImage: AppSection.downloads.symbol, value: AppSection.downloads) {
-                LibraryView()
+                LibraryView(path: $libraryPath).opensPages(on: $libraryPath)
             }
             Tab(AppSection.settings.title, systemImage: AppSection.settings.symbol, value: AppSection.settings) {
-                SettingsView()
+                SettingsView(path: $settingsPath).opensPages(on: $settingsPath)
             }
             Tab(AppSection.search.title, systemImage: AppSection.search.symbol, value: AppSection.search, role: .search) {
                 NavigationStack(path: $search.path) { SearchView(model: search) }
@@ -157,7 +297,7 @@ private struct PhoneRoot: View {
     /// Before: the floating glass player docked above the tab bar.
     private var classicTabs: some View {
         TabView(selection: tabSelection) {
-            NavigationStack(path: $homePath) { HomeView() }
+            NavigationStack(path: $homePath) { HomeView() }.opensPages(on: $homePath)
                 .modifier(MiniPlayerInset(expansion: expansion) { expansion.open() })
                 .tabItem { Label(AppSection.home.title, systemImage: AppSection.home.symbol) }
                 .tag(AppSection.home)
@@ -165,11 +305,11 @@ private struct PhoneRoot: View {
                 .modifier(MiniPlayerInset(expansion: expansion) { expansion.open() })
                 .tabItem { Label(AppSection.search.title, systemImage: AppSection.search.symbol) }
                 .tag(AppSection.search)
-            LibraryView()
+            LibraryView(path: $libraryPath).opensPages(on: $libraryPath)
                 .modifier(MiniPlayerInset(expansion: expansion) { expansion.open() })
                 .tabItem { Label(AppSection.downloads.title, systemImage: AppSection.downloads.symbol) }
                 .tag(AppSection.downloads)
-            SettingsView()
+            SettingsView(path: $settingsPath).opensPages(on: $settingsPath)
                 .modifier(MiniPlayerInset(expansion: expansion) { expansion.open() })
                 .tabItem { Label(AppSection.settings.title, systemImage: AppSection.settings.symbol) }
                 .tag(AppSection.settings)
@@ -225,6 +365,20 @@ private struct MiniPlayerInset: ViewModifier {
 }
 #endif
 
+extension View {
+    /// Mac: the floating player bar at the bottom of a page. On every page,
+    /// root or pushed: set around a NavigationStack it only shows on the
+    /// stack's first page. Not in sheets, once per page. Nothing elsewhere.
+    @ViewBuilder
+    func macPlayerBar() -> some View {
+        #if os(macOS)
+        modifier(MiniPlayerInset { MacNavigation.shared.section = .nowPlaying })
+        #else
+        self
+        #endif
+    }
+}
+
 // MARK: - macOS
 
 #if os(macOS)
@@ -237,6 +391,9 @@ final class MacNavigation {
     /// Bumped by Cmd-F: Rechercher goes back to its first page, the one
     /// carrying the field (`search.path` is the window's).
     private(set) var searchRequests = 0
+    /// The album on top of a section, kept while À l'écoute covers it: its
+    /// « Voir l'album » goes back to that page instead of opening it twice.
+    var shownAlbum: (section: AppSection, id: String)?
     private var keyMonitor: Any?
 
     /// Rechercher, its field focused (Cmd-F). The field is the toolbar's
@@ -325,6 +482,8 @@ private struct MacRoot: View {
     /// Every section keeps its page while another is shown, as Home and Search.
     @State private var libraryPath = NavigationPath()
     @State private var settingsPath = NavigationPath()
+    /// The section shown before À l'écoute.
+    @State private var lastSection: AppSection = .home
 
     var body: some View {
         NavigationSplitView {
@@ -334,8 +493,18 @@ private struct MacRoot: View {
             detail
                 .background(Mono.background.ignoresSafeArea())
         }
-        .onAppear { nav.installKeyMonitor() }
-        .onChange(of: nav.searchRequests) { search.path = NavigationPath() }
+        .onAppear {
+            nav.installKeyMonitor()
+            // A window opened again starts with empty stacks.
+            nav.shownAlbum = nil
+        }
+        .onChange(of: nav.section, initial: true) { _, section in
+            if section != .nowPlaying { lastSection = section }
+        }
+        .onChange(of: nav.searchRequests) {
+            nav.shownAlbum = nil
+            search.path = NavigationPath()
+        }
         .onOpenURL { url in
             guard let link = DeepLink(url: url) else { return }
             nav.section = .search
@@ -361,34 +530,71 @@ private struct MacRoot: View {
         if section == .search, search.path.isEmpty { nav.focusSearchField() }
     }
 
+    /// An artist or an album opened from À l'écoute: in the section the
+    /// listener came from, over the page they left. Anything else goes
+    /// through Rechercher.
+    private func openFromPlayer(_ link: DeepLink) {
+        let section = lastSection
+        switch link {
+        case .artist(let id):
+            push(ArtistLink(id: id), in: section)
+        case .album(let id):
+            // Already the page they left: back to it.
+            if let shown = nav.shownAlbum, shown.section == section, shown.id == id {
+                nav.section = section
+                return
+            }
+            Task {
+                // Not if another section was chosen meanwhile.
+                if let release = await playingRelease(id, player: player), nav.section == .nowPlaying {
+                    push(release, in: section)
+                }
+            }
+        default:
+            nav.section = .search
+            Task { await search.open(link, player: player) }
+        }
+    }
+
+    private func push<Page: Hashable>(_ page: Page, in section: AppSection) {
+        switch section {
+        case .home, .nowPlaying: pushPage(page, on: &homePath)
+        case .search: pushPage(page, on: &search.path)
+        case .downloads: pushPage(page, on: &libraryPath)
+        case .settings: pushPage(page, on: &settingsPath)
+        }
+        nav.shownAlbum = nil
+        nav.section = section == .nowPlaying ? .home : section
+    }
+
+    /// The player bar is on the pages themselves (`macPlayerBar`).
     @ViewBuilder
     private var detail: some View {
         switch nav.section {
         case .home:
-            NavigationStack(path: $homePath) { HomeView() }
-                .modifier(MiniPlayerInset { nav.section = .nowPlaying })
+            NavigationStack(path: $homePath) { HomeView() }.opensPages(on: $homePath)
         case .search:
             NavigationStack(path: $search.path) { SearchView(model: search) }
-                .modifier(MiniPlayerInset { nav.section = .nowPlaying })
         case .downloads:
-            LibraryView(path: $libraryPath)
-                .modifier(MiniPlayerInset { nav.section = .nowPlaying })
+            LibraryView(path: $libraryPath).opensPages(on: $libraryPath)
         case .nowPlaying:
-            NowPlayingView(onOpen: { link in
-                nav.section = .search
-                Task { await search.open(link, player: player) }
-            })
+            // In a stack as the other sections: a plain view left the page
+            // pushed in the previous section on screen.
+            NavigationStack {
+                NowPlayingView(onOpen: { openFromPlayer($0) })
+                .navigationTitle(AppSection.nowPlaying.title)
+                // Its blurred background reaches the top of the window.
+                .toolbarBackground(.hidden, for: .windowToolbar)
+            }
         case .settings:
-            SettingsView(path: $settingsPath)
-                .modifier(MiniPlayerInset { nav.section = .nowPlaying })
+            SettingsView(path: $settingsPath).opensPages(on: $settingsPath)
         }
     }
 }
 
 /// .sidebar: the logo, then nav items (muted, --secondary on hover, the active
-/// one a white pill with dark text), and what is playing at the bottom.
+/// one a white pill with dark text). What is playing is in the player bar.
 private struct Sidebar: View {
-    @Environment(PlayerController.self) private var player
     @Binding var selection: AppSection
 
     var body: some View {
@@ -398,24 +604,6 @@ private struct Sidebar: View {
                 .padding(.bottom, 18)
             ForEach(AppSection.allCases, id: \.self) { item in
                 SidebarItem(section: item, selected: selection == item) { selection = item }
-            }
-            Spacer()
-            if let track = player.current {
-                Rectangle().fill(Mono.border).frame(height: 1).padding(.bottom, 8)
-                Button { selection = .nowPlaying } label: {
-                    HStack(spacing: 10) {
-                        ArtworkView(url: track.artworkURL, cornerRadius: 4).frame(width: 36, height: 36)
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text(track.title).font(.callout.weight(.medium)).foregroundStyle(Mono.foreground)
-                            Text(track.artistLine).font(.caption).foregroundStyle(Mono.mutedForeground)
-                        }
-                        .lineLimit(1)
-                        Spacer(minLength: 0)
-                    }
-                    .padding(8)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(MonoRowButtonStyle())
             }
         }
         .padding(.horizontal, 10)
@@ -482,10 +670,7 @@ private struct TVRoot: View {
         // focus, or the listener went up to it): the page closes instead of
         // the app. Nothing pushed: nil, the system's own BACK (Home screen).
         .onExitCommand(perform: popAction)
-        // The remote's Play/Pause, wherever the focus is.
-        .onPlayPauseCommand {
-            if player.current != nil { player.togglePlayPauseFromRemote() }
-        }
+        .remotePlayPause()
         // A track that cannot play says why on the other tabs; À l'écoute
         // shows it already, under the progress bar.
         .onChange(of: player.phase) { _, phase in
@@ -507,6 +692,7 @@ private struct TVRoot: View {
         case .home where !homePath.isEmpty: return { homePath.removeLast() }
         case .search where !search.path.isEmpty: return { search.path.removeLast() }
         case .downloads where !libraryPath.isEmpty: return { libraryPath.removeLast() }
+        case .settings where TVOpenChoiceList.shared.close != nil: return TVOpenChoiceList.shared.close
         case .settings where !settingsPath.isEmpty: return { settingsPath.removeLast() }
         default: return nil
         }
@@ -515,15 +701,15 @@ private struct TVRoot: View {
     @ViewBuilder
     private func page(_ section: AppSection) -> some View {
         switch section {
-        case .home: NavigationStack(path: $homePath) { HomeView() }
+        case .home: NavigationStack(path: $homePath) { HomeView() }.opensPages(on: $homePath)
         case .search: NavigationStack(path: $search.path) { SearchView(model: search) }
-        case .downloads: LibraryView(path: $libraryPath)
+        case .downloads: LibraryView(path: $libraryPath).opensPages(on: $libraryPath)
         case .nowPlaying:
             NowPlayingView(onOpen: { link in
                 self.section = .search
                 Task { await search.open(link, player: player) }
             })
-        case .settings: SettingsView(path: $settingsPath)
+        case .settings: SettingsView(path: $settingsPath).opensPages(on: $settingsPath)
         }
     }
 }

@@ -103,6 +103,14 @@ struct MixCover: View {
                         .padding(.top, side * 0.14)
                         .padding(.trailing, side * 0.1)
                 }
+                // Under « MIX » and the symbol: the cover may have big
+                // letters there.
+                if eyebrow != nil, artworkURL != nil {
+                    LinearGradient(stops: [.init(color: .black.opacity(0.6), location: 0),
+                                           .init(color: .black.opacity(0.45), location: 0.2),
+                                           .init(color: .clear, location: 0.45)],
+                                   startPoint: .top, endPoint: .bottom)
+                }
                 labels
             }
             // The tinted picture blends with the colour only.
@@ -139,14 +147,14 @@ struct MixCover: View {
                     }
                     .padding(.horizontal, 8 * Metrics.scale)
                     .padding(.vertical, 5 * Metrics.scale)
-                    .background(Capsule().fill(.black.opacity(0.35)))
+                    .background(Capsule().fill(.black.opacity(0.7)))
                 }
                 Spacer(minLength: 0)
                 if let symbol, artworkURL != nil {
                     Image(systemName: symbol)
                         .font(.system(size: 17 * Metrics.scale, weight: .bold))
-                        .foregroundStyle(.white.opacity(0.92))
-                        .shadow(color: .black.opacity(0.3), radius: 4)
+                        .foregroundStyle(.white)
+                        .shadow(color: .black.opacity(0.5), radius: 4)
                         .accessibilityHidden(true)
                 }
             }
@@ -214,7 +222,7 @@ struct TasteSetupCard: View {
                 Image(systemName: "xmark").font(.system(size: 13, weight: .bold))
             }
             .buttonStyle(MonoIconButtonStyle(diameter: 30))
-            .accessibilityLabel("Plus tard")
+            .monoIconLabel("Plus tard")
             #endif
         }
         .padding(16 * Metrics.scale)
@@ -292,6 +300,7 @@ struct TasteView: View {
                         .accessibilityAddTraits(.isHeader)
                     #endif
                     intro
+                    basis
                     if !profile.genres.isEmpty { genreShares }
                 }
                 .monoReadableBlock()
@@ -307,8 +316,10 @@ struct TasteView: View {
         .scrollIndicators(.hidden)
         .background(Mono.background.ignoresSafeArea())
         .monoNavigationTitle("Vos goûts")
+        .settingsTitleEdge()
         #if os(iOS)
-        .navigationBarTitleDisplayMode(.large)
+        // Small on iPad (see `inlineTitleOnPad`).
+        .navigationBarTitleDisplayMode(UIDevice.current.userInterfaceIdiom == .pad ? .inline : .large)
         #endif
         .modifier(ArtistDestination(enabled: opensArtists))
         .task { await home.loadGenres() }
@@ -329,6 +340,21 @@ struct TasteView: View {
             .font(MonoFont.secondary)
             .foregroundStyle(Mono.mutedForeground)
             .fixedSize(horizontal: false, vertical: true)
+    }
+
+    /// What counts most right now, so an import or a session shows.
+    @ViewBuilder
+    private var basis: some View {
+        let basis = TasteEngine.basis(LibraryStore.shared.library)
+        let parts = [basis.playsToday > 0 ? "\(Format.number(basis.playsToday)) \(basis.playsToday > 1 ? "écoutes" : "écoute") ces dernières 24 h" : nil,
+                     basis.addedLately > 0 ? "\(Format.titles(basis.addedLately)) \(basis.addedLately > 1 ? "ajoutés" : "ajouté") ce dernier mois" : nil,
+                     basis.yearPlaylist.map { "votre playlist « \($0) »" }].compactMap { $0 }
+        if !parts.isEmpty {
+            Label("Ce qui compte le plus en ce moment : \(parts.formatted(.list(type: .and).locale(Locale(identifier: "fr_FR")))).", systemImage: "sparkles")
+                .font(MonoFont.secondary.weight(.medium))
+                .foregroundStyle(Mono.foreground)
+                .fixedSize(horizontal: false, vertical: true)
+        }
     }
 
     /// The favourite genres as bars, in each genre's colour.
@@ -422,7 +448,7 @@ struct TasteView: View {
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 96 * Metrics.scale), spacing: 12 * Metrics.scale, alignment: .top)],
                           spacing: 16 * Metrics.scale) {
                     ForEach(suggested) { s in
-                        ArtistBubble(artist: s.artist, picked: taste.settings.isPicked(artist: s.artist.id)) {
+                        ArtistBubble(artist: s.artist, picked: taste.settings.isPicked(artist: s.artist.id), fillsColumn: true) {
                             withAnimation(.spring(response: 0.3, dampingFraction: 0.7)) {
                                 taste.toggle(artist: ArtistRef(id: s.artist.id, name: s.artist.name), genre: s.genre)
                             }
@@ -513,11 +539,13 @@ struct ArtistBubble: View {
     let picked: Bool
     /// Shown without a picture (« Aucun » in « J'ai envie de… »).
     var placeholderSymbol = "person.fill"
+    /// As wide as its column (in a grid: the first ones on the page's margin).
+    var fillsColumn = false
     let toggle: () -> Void
 
     var body: some View {
         Button(action: toggle) {
-            BubbleFace(artist: artist, picked: picked, placeholderSymbol: placeholderSymbol)
+            BubbleFace(artist: artist, picked: picked, placeholderSymbol: placeholderSymbol, fillsColumn: fillsColumn)
         }
         .buttonStyle(MonoTileButtonStyle(focusScale: 1.06))
         #if os(iOS)
@@ -536,11 +564,22 @@ private struct BubbleFace: View {
     let artist: ArtistSummary
     let picked: Bool
     let placeholderSymbol: String
+    let fillsColumn: Bool
+
+    #if os(tvOS)
+    private var side: CGFloat? { 84 * Metrics.scale }
+    /// Clear of the focus ring.
+    private static let nameSpacing: CGFloat = 22
+    #else
+    private static let nameSpacing = 6 * Metrics.scale
+    private var side: CGFloat? { fillsColumn ? nil : 84 * Metrics.scale }
+    #endif
 
     var body: some View {
-        VStack(spacing: 6 * Metrics.scale) {
+        VStack(spacing: Self.nameSpacing) {
             ArtworkView(url: artist.avatarURL, circle: true, placeholderSymbol: placeholderSymbol)
-                .frame(width: 84 * Metrics.scale, height: 84 * Metrics.scale)
+                .frame(width: side, height: side)
+                .aspectRatio(1, contentMode: .fit)
                 .overlay {
                     Circle().stroke(Mono.foreground, lineWidth: picked ? 3 : 0)
                 }
@@ -571,6 +610,20 @@ private struct BubbleFace: View {
     }
 }
 
+extension View {
+    /// Apple TV: reached by up and down from anywhere above or below, not only
+    /// from right under it: the focus skipped the rows that end before it.
+    /// Takes the width offered (`FlowLayout` gives the last of a row the rest).
+    @ViewBuilder
+    func reachableFromRow() -> some View {
+        #if os(tvOS)
+        frame(maxWidth: .infinity, alignment: .leading).focusSection()
+        #else
+        self
+        #endif
+    }
+}
+
 /// Icon then title, tight, for pills.
 struct PillLabelStyle: LabelStyle {
     func makeBody(configuration: Configuration) -> some View {
@@ -598,7 +651,12 @@ struct FlowLayout: Layout {
             var x = bounds.minX
             for i in row.indices {
                 let size = subviews[i].sizeThatFits(.unspecified)
-                subviews[i].place(at: CGPoint(x: x, y: y + (row.height - size.height) / 2), proposal: ProposedViewSize(size))
+                var offer = size
+                #if os(tvOS)
+                // The rest of the row to its last view: see `reachableFromRow`.
+                if i == row.indices.last { offer.width = max(size.width, bounds.maxX - x) }
+                #endif
+                subviews[i].place(at: CGPoint(x: x, y: y + (row.height - size.height) / 2), proposal: ProposedViewSize(offer))
                 x += size.width + spacing
             }
             y += row.height + spacing

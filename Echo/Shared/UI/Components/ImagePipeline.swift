@@ -52,8 +52,12 @@ final class ImagePipeline {
             let source = ArtworkSizing.url(url, size: size)
             let session = self.session
             task = Task.detached(priority: .userInitiated) { () -> CGImage? in
-                guard let (data, _) = try? await session.data(from: source) else { return nil }
-                guard !Task.isCancelled else { return nil }
+                var data = await Self.cover(from: source, session: session)
+                // Some covers exist in the larger sizes only.
+                if data == nil, size < 250, !Task.isCancelled {
+                    data = await Self.cover(from: ArtworkSizing.url(url, size: 250), session: session)
+                }
+                guard let data, !Task.isCancelled else { return nil }
                 return Self.decode(data, maxPixels: size)
             }
             inFlight[key] = (task, 1)
@@ -83,6 +87,15 @@ final class ImagePipeline {
             task.cancel()
         }
         #endif
+    }
+
+    /// The picture's data. A cover the catalog does not have answers with a
+    /// redirect to its own light placeholder (named after the MD5 of no
+    /// data): nil, for the views' dark one to show.
+    nonisolated private static func cover(from url: URL, session: URLSession) async -> Data? {
+        guard let (data, response) = try? await session.data(from: url),
+              response.url?.absoluteString.contains("/d41d8cd98f00b204e9800998ecf8427e/") != true else { return nil }
+        return data
     }
 
     /// Decoded now (not at first draw) and no larger than `maxPixels`.

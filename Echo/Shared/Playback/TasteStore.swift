@@ -28,12 +28,15 @@ final class TasteStore {
 
     // MARK: Profile
 
-    /// What the profile depends on. The day is in it: old plays fade.
+    /// What the profile depends on. The time is in it, by quarters of a day:
+    /// this morning's plays fade by tonight.
     private struct Key: Equatable {
         let history: Int, lastPlay: Date?
         let liked: Int, lastLike: Date?
         let saved: Int, followed: Int
         let playlists: Int, lastPlaylist: Date?
+        /// An import may only bring its songs' dates.
+        let dated: Int
         let day: Int
         let settings: TasteSettings
     }
@@ -46,7 +49,8 @@ final class TasteStore {
                       liked: library.likedTracks.count, lastLike: library.likedTracks.first?.addedAt,
                       saved: library.savedReleases.count, followed: library.followedArtists.count,
                       playlists: library.playlists.count, lastPlaylist: library.playlists.map(\.updatedAt).max(),
-                      day: Int(now.timeIntervalSince1970 / 86_400), settings: settings)
+                      dated: library.playlists.reduce(0) { $0 + ($1.addedDates?.count ?? 0) },
+                      day: Int(now.timeIntervalSince1970 / 21_600), settings: settings)
         if let cached, cached.key == key { return cached.profile }
         let profile = TasteEngine.profile(library, settings, now: now)
         cached = (key, profile)

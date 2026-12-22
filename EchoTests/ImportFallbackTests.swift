@@ -132,6 +132,13 @@ final class ImportFallbackTests: XCTestCase {
 
         let again = await WebLibraryImport.run(export, catalog: FlakyCatalog(releases: ["Discovery": known]), fallback: fallback)
         XCTAssertEqual(again.playlists.first?.id, playlist.id, "imported again: the same playlist")
+
+        // Its songs keep the date they were added to the library it comes from.
+        let added = Date(timeIntervalSince1970: 1_370_000_000)
+        for i in export.albums[1].tracks.indices { export.albums[1].tracks[i].addedAt = added }
+        let dated = await WebLibraryImport.run(export, catalog: FlakyCatalog(releases: ["Discovery": known]), fallback: fallback)
+        XCTAssertEqual(dated.playlists.first?.addedDates.map { Set($0.values) }, [added])
+        XCTAssertEqual(dated.playlists.first?.addedDates?.count, 2)
     }
 
     func testCreditLines() {

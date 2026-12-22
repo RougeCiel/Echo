@@ -8,6 +8,9 @@ struct ScrubBar: View {
     let elapsed: TimeInterval
     let duration: TimeInterval
     var enabled = true
+    /// How far around the bar a touch still takes it (the full player on iOS,
+    /// where nothing else is that close). The layout does not change.
+    var touchSlop: CGFloat = 0
     /// The time under the finger while dragging (for the time labels). On
     /// tvOS, where the presses so far lead while their seek lands.
     @Binding var scrubbing: TimeInterval?
@@ -52,7 +55,7 @@ struct ScrubBar: View {
             .shadow(color: .white.opacity(focused ? 0.35 : 0), radius: 12)
             #endif
             .frame(maxHeight: .infinity)
-            .contentShape(Rectangle())
+            .contentShape(Rectangle().inset(by: -touchSlop))
             #if !os(tvOS)
             .gesture(DragGesture(minimumDistance: 0)
                 .onChanged { value in

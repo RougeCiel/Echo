@@ -101,7 +101,7 @@ struct EchoShortcuts: AppShortcutsProvider {
                     shortTitle: "Lancer un mix", systemImageName: "sparkles")
         AppShortcut(intent: PlayDownloadsIntent(),
                     phrases: ["Lis mes téléchargements dans \(.applicationName)"],
-                    shortTitle: "Téléchargements", systemImageName: "arrow.down.circle")
+                    shortTitle: "Téléchargés", systemImageName: "arrow.down.circle")
         AppShortcut(intent: TogglePlaybackIntent(),
                     phrases: ["Pause dans \(.applicationName)", "Reprends \(.applicationName)"],
                     shortTitle: "Lecture / Pause", systemImageName: "playpause.fill")

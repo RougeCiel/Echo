@@ -13,6 +13,7 @@ extension PersonalMix.Kind {
         switch self {
         case .onRepeat: return Color(red: 0.93, green: 0.45, blue: 0.10)   // orange
         case .favorites: return Color(red: 0.88, green: 0.25, blue: 0.55)  // pink
+        case .discover: return Color(red: 0.13, green: 0.42, blue: 0.86)   // blue
         case .energy: return Color(red: 0.82, green: 0.16, blue: 0.20)     // red
         case .chill: return Color(red: 0.07, green: 0.55, blue: 0.58)      // teal
         case .fresh: return Color(red: 0.16, green: 0.60, blue: 0.32)      // green
@@ -24,6 +25,7 @@ extension PersonalMix.Kind {
         switch self {
         case .onRepeat: return "repeat"
         case .favorites: return "star.fill"
+        case .discover: return "sparkles"
         case .energy: return "bolt.fill"
         case .chill: return "leaf.fill"
         case .fresh: return "calendar.badge.plus"
@@ -31,7 +33,10 @@ extension PersonalMix.Kind {
     }
 
     /// The page's footer: ISO weeks, Favoris' period, start on Monday.
-    var renewal: String { isWeekly ? "Renouvelé chaque lundi" : "Renouvelé chaque jour" }
+    var renewal: String {
+        if isWeekly { return "Renouvelé chaque lundi" }
+        return self == .fresh ? "Renouvelé chaque jour" : "Renouvelé chaque jour et au fil de vos écoutes"
+    }
 }
 
 extension GeneratedMix.Note {
@@ -41,6 +46,7 @@ extension GeneratedMix.Note {
         case .widenedStyles: return "Peu de titres correspondaient : le mix s'ouvre à des styles proches."
         case .fewerNew: return "Peu de découvertes dans ce style : le mix contient plus de titres connus."
         case .fewerKnown: return "Peu de titres connus dans ce style : le mix contient plus de découvertes."
+        case .shorter: return "Pas assez de titres pour cette demande : le mix est plus court."
         }
     }
 }
@@ -68,11 +74,11 @@ enum MixText {
         return "Mis à jour le \(PlaylistNaming.day(date))"
     }
 
-    /// « 30 titres • 1 h 52 min », and when it was made if asked.
+    /// « 30 titres · 1 h 52 min », and when it was made if asked.
     static func meta(_ mix: GeneratedMix, updated showsUpdate: Bool) -> String {
         [Format.titles(mix.tracks.count), Format.totalLength(mix.duration), showsUpdate ? updated(mix.generatedAt) : nil]
             .compactMap { $0 }
-            .joined(separator: " • ")
+            .joined(separator: " · ")
     }
 }
 
@@ -231,8 +237,16 @@ struct MixView: View {
     #if os(iOS)
     @Environment(\.horizontalSizeClass) private var sizeClass
     private var compact: Bool { sizeClass == .compact }
+    /// A phone on its side: too low for a cover above the text.
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
+    private var headerShape: TrackPageHeaderShape { TrackPageHeaderShape(compactWidth: compact, compactHeight: verticalSizeClass == .compact) }
+    #elseif os(macOS)
+    private let compact = false
+    /// The result of « J'ai envie de… » sits in a sheet, too narrow for both.
+    private var headerShape: TrackPageHeaderShape { content == .wish ? .stacked : .beside }
     #else
     private let compact = false
+    private let headerShape = TrackPageHeaderShape.stacked
     #endif
 
     private var kind: PersonalMix.Kind? {
@@ -258,7 +272,7 @@ struct MixView: View {
                 page(mix)
                     #if os(iOS)
                     // The bar's title once the header's is gone, as on playlists.
-                    .modifier(ScrollRevealedTitle(title: title, after: Metrics.headerArtwork * 0.8 + 90))
+                    .modifier(ScrollRevealedTitle(title: title, after: headerShape.titleScroll(cover: Metrics.headerArtwork * 0.8)))
                     #endif
             } else {
                 unavailable
@@ -267,7 +281,7 @@ struct MixView: View {
                     #endif
             }
         }
-        .background { backdrop }
+        .background { PageWash(color: color) }
         #if !os(iOS)
         .monoNavigationTitle(title)
         #endif
@@ -276,10 +290,14 @@ struct MixView: View {
         #endif
         #if os(macOS)
         .toolbar {
-            // A sheet on the Mac has no navigation bar to go back with.
             if content == .wish {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Retour") { wish.showsResult = false }
+                    // Before macOS 26, a sheet has no bar to go back with.
+                    if #available(macOS 26.0, *) {
+                        Button("Fermer") { wish.close() }
+                    } else {
+                        Button("Retour") { wish.showsResult = false }
+                    }
                 }
             }
         }
@@ -302,26 +320,25 @@ struct MixView: View {
         }
     }
 
-    /// The mix's colour washing down from the top of the page.
-    private var backdrop: some View {
-        ZStack(alignment: .top) {
-            Mono.background
-            LinearGradient(stops: [.init(color: color.opacity(0.5), location: 0),
-                                   .init(color: color.opacity(0.18), location: 0.45),
-                                   .init(color: .clear, location: 1)],
-                           startPoint: .top, endPoint: .bottom)
-                .frame(height: 560 * Metrics.scale)
-        }
-        .ignoresSafeArea()
-        .accessibilityHidden(true)
-    }
-
     // MARK: Page
 
+    @ViewBuilder
     private func page(_ mix: GeneratedMix) -> some View {
         #if os(tvOS)
-        // A ScrollView, as on the album pages: in a List the rows kept the
-        // system's own focus plate, and one stayed lit after the focus left.
+        // In a List the rows kept the system's own focus plate, and one
+        // stayed lit after the focus left.
+        scrollPage(mix)
+        #elseif os(macOS)
+        // In a sheet, the Mac's List left a blank strip and a line under the bar.
+        if content == .wish { scrollPage(mix) } else { listPage(mix) }
+        #else
+        listPage(mix)
+        #endif
+    }
+
+    #if !os(iOS)
+    /// A ScrollView, as on the album pages.
+    private func scrollPage(_ mix: GeneratedMix) -> some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 2 * Metrics.scale) {
                 header(mix)
@@ -330,6 +347,8 @@ struct MixView: View {
                     let removal = TrackRemoval(title: removalTitle) { remove(track) }
                     Button { store.play(mix, startAt: i) } label: { TrackRow(track: track, removal: removal) }
                         .buttonStyle(MonoRowButtonStyle())
+                        // The covers under the header's text.
+                        .padding(.horizontal, -12 * Metrics.scale)
                         .trackMenu(track, removal: removal)
                 }
             }
@@ -337,35 +356,59 @@ struct MixView: View {
             .padding(.vertical, 16 * Metrics.scale)
         }
         .scrollIndicators(.hidden)
-        #else
+    }
+    #endif
+
+    #if !os(tvOS)
+    private func listPage(_ mix: GeneratedMix) -> some View {
         List {
-            Section { header(mix).listRowBackground(Color.clear) }
+            Section { header(mix).trackPageHeaderRow() }
+            #if os(iOS)
             Section {
-                ForEach(Array(mix.tracks.enumerated()), id: \.element.id) { i, track in
-                    Button { store.play(mix, startAt: i) } label: {
-                        TrackRow(track: track, removal: TrackRemoval(title: removalTitle) { remove(track) })
-                    }
-                    .buttonStyle(.plain)
-                    .listRowInsets(EdgeInsets(top: 0, leading: 4, bottom: 0, trailing: 4))
-                    .swipeActions {
-                        Button(role: .destructive) { remove(track) } label: {
-                            Label(removalTitle, systemImage: "minus.circle")
-                        }
-                    }
-                    .monoRow()
-                }
-            } footer: {
-                if let kind {
-                    Text(kind.renewal)
-                        .font(MonoFont.caption)
-                        .foregroundStyle(Mono.mutedForeground)
-                        .padding(.top, 6 * Metrics.scale)
+                trackRows(mix)
+                // A row, not the section's footer: in a plain list that one
+                // stays stuck to the bottom of the screen.
+                if kind != nil {
+                    renewalNote
+                        .padding(.horizontal, 12)
+                        .trackPageRow(vertical: 6)
                 }
             }
+            #else
+            Section { trackRows(mix) } footer: { renewalNote.libraryHeaderInsets() }
+            #endif
         }
+        .trackPageList()
         .scrollContentBackground(.hidden)
-        #endif
     }
+
+    private func trackRows(_ mix: GeneratedMix) -> some View {
+        ForEach(Array(mix.tracks.enumerated()), id: \.element.id) { i, track in
+            Button { store.play(mix, startAt: i) } label: {
+                TrackRow(track: track, removal: TrackRemoval(title: removalTitle) { remove(track) })
+            }
+            .buttonStyle(.plain)
+            .swipeActions {
+                Button(role: .destructive) { remove(track) } label: {
+                    Label(removalTitle, systemImage: "minus.circle")
+                }
+                // The app's tint, white, hid the symbol.
+                .tint(.red)
+            }
+            .trackPageRow()
+        }
+    }
+
+    @ViewBuilder
+    private var renewalNote: some View {
+        if let kind {
+            Text(kind.renewal)
+                .font(MonoFont.caption)
+                .foregroundStyle(Mono.mutedForeground)
+                .padding(.top, 6 * Metrics.scale)
+        }
+    }
+    #endif
 
     private var removalTitle: String { kind == nil ? "Retirer" : "Retirer du mix" }
 
@@ -379,14 +422,30 @@ struct MixView: View {
 
     // MARK: Header
 
+    /// The cover, then the text and the buttons: under it on a phone, beside
+    /// it where the page is wide or low, as on playlists.
     private func header(_ mix: GeneratedMix) -> some View {
-        VStack(alignment: .leading, spacing: 14 * Metrics.scale) {
+        headerShape.layout {
             MixCover(title: kind?.title ?? mix.title, artworkURL: mix.tracks.first?.artworkURL,
-                     side: Metrics.headerArtwork * 0.8, base: { _ in color },
+                     side: headerShape.coverSide(Metrics.headerArtwork * 0.8), base: { _ in color },
                      symbol: kind?.symbol ?? "wand.and.stars", showsPlay: false)
                 .shadow(color: .black.opacity(0.5), radius: 20, y: 10)
-                .frame(maxWidth: .infinity)
+                .frame(maxWidth: headerShape == .stacked ? .infinity : nil)
                 .accessibilityHidden(true)
+            headerInfo(mix)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(.top, 8)
+        // The first cover of the list is not one with the header's.
+        #if os(iOS)
+        .padding(.bottom, 20)
+        #else
+        .padding(.bottom, 8)
+        #endif
+    }
+
+    private func headerInfo(_ mix: GeneratedMix) -> some View {
+        VStack(alignment: .leading, spacing: 14 * Metrics.scale) {
             VStack(alignment: .leading, spacing: 6 * Metrics.scale) {
                 Text(kind == nil ? "MIX SUR MESURE" : "MIX")
                     .font(MonoFont.eyebrow)
@@ -441,116 +500,173 @@ struct MixView: View {
                 }
             }
         }
-        .padding(.vertical, 8)
     }
 
     private func description(_ mix: GeneratedMix) -> String {
         if let kind { return kind.blurb }
         let names = Dictionary(home.genres.map { ($0.id, $0.name) }) { a, _ in a }
-        return mix.request?.summary { names[$0] } ?? ""
+        return mix.request?.summary { names[$0] ?? SubStyle.of($0)?.name } ?? ""
     }
 
+    @ViewBuilder
     private func personalActions(_ mix: GeneratedMix, kind: PersonalMix.Kind) -> some View {
-        // A narrow phone has no room for every button: « Enregistrer » moves into « … ».
+        #if os(tvOS)
         ViewThatFits(in: .horizontal) {
-            personalRow(mix, kind: kind, savesInMenu: false)
-            personalRow(mix, kind: kind, savesInMenu: true)
+            personalRow(mix, kind: kind, iconOnly: false, savesInMenu: false)
+            personalRow(mix, kind: kind, iconOnly: false, savesInMenu: true)
         }
+        #else
+        // Each at its full width, or the row measured would be a clipped one.
+        ViewThatFits(in: .horizontal) {
+            if !compact {
+                personalRow(mix, kind: kind, iconOnly: false, savesInMenu: false).fixedSize(horizontal: true, vertical: false)
+            }
+            personalRow(mix, kind: kind, iconOnly: true, savesInMenu: false).fixedSize(horizontal: true, vertical: false)
+            // A narrow phone has no room for every button: « Enregistrer » moves into « … ».
+            personalRow(mix, kind: kind, iconOnly: true, savesInMenu: true).fixedSize(horizontal: true, vertical: false)
+            // Large text: the row pushed the page wider than the screen.
+            VStack(alignment: .leading, spacing: 10) {
+                personalPlay(mix)
+                HStack(spacing: 10) { personalSecondary(mix, kind: kind, iconOnly: true, savesInMenu: true) }
+                    .monoActionRow()
+            }
+        }
+        .buttonStyle(.borderless)
+        #endif
     }
 
-    private func personalRow(_ mix: GeneratedMix, kind: PersonalMix.Kind, savesInMenu: Bool) -> some View {
+    private func personalRow(_ mix: GeneratedMix, kind: PersonalMix.Kind, iconOnly: Bool, savesInMenu: Bool) -> some View {
         HStack(spacing: 10 * Metrics.scale) {
-            playButton { store.play(mix) }
-                .disabled(mix.tracks.isEmpty)
-            shuffleButton { store.play(mix, shuffled: true) }
-                .disabled(mix.tracks.count < 2)
-            if !savesInMenu {
-                Button { naming = .mix(mix) } label: {
-                    Label("Enregistrer", systemImage: "music.note.list").labelStyle(CompactLabelStyle(iconOnly: compact))
-                }
-                .monoSecondaryButtonStyle()
-                .disabled(mix.tracks.isEmpty)
-                .accessibilityLabel("Enregistrer comme playlist")
+            personalPlay(mix)
+            personalSecondary(mix, kind: kind, iconOnly: iconOnly, savesInMenu: savesInMenu)
+        }
+        .monoActionRow()
+        .buttonStyle(.borderless)
+    }
+
+    private func personalPlay(_ mix: GeneratedMix) -> some View {
+        playButton { store.play(mix) }
+            .disabled(mix.tracks.isEmpty)
+    }
+
+    @ViewBuilder
+    private func personalSecondary(_ mix: GeneratedMix, kind: PersonalMix.Kind, iconOnly: Bool, savesInMenu: Bool) -> some View {
+        shuffleButton(iconOnly: iconOnly) { store.play(mix, shuffled: true) }
+            .disabled(mix.tracks.count < 2)
+        if !savesInMenu {
+            Button { naming = .mix(mix) } label: {
+                Label("Enregistrer", systemImage: "music.note.list").labelStyle(CompactLabelStyle(iconOnly: iconOnly))
             }
-            TracksDownloadButton(tracks: mix.tracks, iconOnly: compact)
-            Menu {
-                if savesInMenu {
-                    Button { naming = .mix(mix) } label: {
-                        Label("Enregistrer comme playlist", systemImage: "music.note.list")
-                    }
-                    .disabled(mix.tracks.isEmpty)
-                    Divider()
-                }
-                QueueMenuItems(tracks: mix.tracks)
-                Button { library.addToPlaylist(mix.tracks, name: PlaylistNaming.name(of: mix)) } label: {
-                    Label("Ajouter à une playlist", systemImage: "text.badge.plus")
+            .monoSecondaryButtonStyle()
+            .disabled(mix.tracks.isEmpty)
+            .monoIconLabel("Enregistrer comme playlist")
+        }
+        TracksDownloadButton(tracks: mix.tracks, iconOnly: iconOnly)
+        Menu {
+            if savesInMenu {
+                Button { naming = .mix(mix) } label: {
+                    Label("Enregistrer comme playlist", systemImage: "music.note.list")
                 }
                 .disabled(mix.tracks.isEmpty)
                 Divider()
-                Button { MixActions.renew(kind) } label: {
-                    Label("Renouveler le mix", systemImage: "arrow.triangle.2.circlepath")
-                }
-                .disabled(MixActions.isRenewing(kind, in: store))
-            } label: {
-                Image(systemName: "ellipsis").frame(minWidth: 20 * Metrics.scale, minHeight: 22 * Metrics.scale)
             }
-            .monoSecondaryButtonStyle()
-            .accessibilityLabel("Plus")
+            QueueMenuItems(tracks: mix.tracks)
+            Button { library.addToPlaylist(mix.tracks, name: PlaylistNaming.name(of: mix)) } label: {
+                Label("Ajouter à une playlist", systemImage: "text.badge.plus")
+            }
+            .disabled(mix.tracks.isEmpty)
+            Divider()
+            Button { MixActions.renew(kind) } label: {
+                Label("Renouveler le mix", systemImage: "arrow.triangle.2.circlepath")
+            }
+            .disabled(MixActions.isRenewing(kind, in: store))
+        } label: {
+            MonoMoreLabel()
         }
+        .monoMoreMenuStyle()
+        .monoIconLabel("Plus")
+    }
+
+    @ViewBuilder
+    private func wishActions(_ mix: GeneratedMix) -> some View {
+        #if os(tvOS)
+        wishRow(mix, iconOnly: false)
+        #else
+        ViewThatFits(in: .horizontal) {
+            if !compact {
+                wishRow(mix, iconOnly: false).fixedSize(horizontal: true, vertical: false)
+            }
+            wishRow(mix, iconOnly: true).fixedSize(horizontal: true, vertical: false)
+            VStack(alignment: .leading, spacing: 10) {
+                wishPlay(mix)
+                HStack(spacing: 10) { wishSecondary(mix, iconOnly: true) }
+                    .monoActionRow()
+            }
+        }
+        .buttonStyle(.borderless)
+        #endif
+    }
+
+    private func wishRow(_ mix: GeneratedMix, iconOnly: Bool) -> some View {
+        HStack(spacing: 10 * Metrics.scale) {
+            wishPlay(mix)
+            wishSecondary(mix, iconOnly: iconOnly)
+        }
+        .monoActionRow()
         .buttonStyle(.borderless)
     }
 
-    private func wishActions(_ mix: GeneratedMix) -> some View {
-        let saved = wish.isSaved(mix)
-        return HStack(spacing: 10 * Metrics.scale) {
-            // Starting the mix is what the sheet was for: it closes.
-            playButton { wish.play(mix) }
-                .disabled(mix.tracks.isEmpty)
-            shuffleButton { wish.play(mix, shuffled: true) }
-                .disabled(mix.tracks.count < 2)
-            Button { if !wish.regenerating { wish.regenerate() } } label: {
-                if wish.regenerating {
-                    ProgressView().controlSize(.small).frame(minWidth: 20 * Metrics.scale, minHeight: 22 * Metrics.scale)
-                } else {
-                    Label("Régénérer", systemImage: "arrow.triangle.2.circlepath")
-                        .labelStyle(CompactLabelStyle(iconOnly: compact))
-                }
-            }
-            .monoSecondaryButtonStyle()
-            #if !os(tvOS)
-            // On Apple TV a button disabled under the focus throws the focus
-            // elsewhere: these stay, and do nothing while busy or done.
-            .disabled(wish.regenerating)
-            #endif
-            .accessibilityLabel("Régénérer")
-            Button { if !saved { naming = .mix(mix) } } label: {
-                Label(saved ? "Enregistrée" : "Enregistrer", systemImage: saved ? "checkmark" : "music.note.list")
-                    .labelStyle(CompactLabelStyle(iconOnly: compact))
-            }
-            .monoSecondaryButtonStyle()
-            #if os(tvOS)
+    /// Starting the mix is what the sheet was for: it closes.
+    private func wishPlay(_ mix: GeneratedMix) -> some View {
+        playButton { wish.play(mix) }
             .disabled(mix.tracks.isEmpty)
-            #else
-            .disabled(saved || mix.tracks.isEmpty)
-            #endif
-            .accessibilityLabel(saved ? "Enregistrée" : "Enregistrer comme playlist")
+    }
+
+    @ViewBuilder
+    private func wishSecondary(_ mix: GeneratedMix, iconOnly: Bool) -> some View {
+        let saved = wish.isSaved(mix)
+        shuffleButton(iconOnly: iconOnly) { wish.play(mix, shuffled: true) }
+            .disabled(mix.tracks.count < 2)
+        Button { if !wish.regenerating { wish.regenerate() } } label: {
+            // As wide while it works: the button after it jumped.
+            Label("Régénérer", systemImage: "arrow.triangle.2.circlepath")
+                .labelStyle(CompactLabelStyle(iconOnly: iconOnly))
+                .opacity(wish.regenerating ? 0 : 1)
+                .overlay { if wish.regenerating { ProgressView().controlSize(.small) } }
         }
-        .buttonStyle(.borderless)
+        .monoSecondaryButtonStyle()
+        #if !os(tvOS)
+        // On Apple TV a button disabled under the focus throws the focus
+        // elsewhere: these stay, and do nothing while busy or done.
+        .disabled(wish.regenerating)
+        #endif
+        .monoIconLabel("Régénérer")
+        Button { if !saved { naming = .mix(mix) } } label: {
+            Label(saved ? "Enregistrée" : "Enregistrer", systemImage: saved ? "checkmark" : "music.note.list")
+                .labelStyle(CompactLabelStyle(iconOnly: iconOnly))
+        }
+        .monoSecondaryButtonStyle()
+        #if os(tvOS)
+        .disabled(mix.tracks.isEmpty)
+        #else
+        .disabled(saved || mix.tracks.isEmpty)
+        #endif
+        .monoIconLabel(saved ? "Enregistrée" : "Enregistrer comme playlist")
     }
 
     private func playButton(_ action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Label("Lire", systemImage: "play.fill").labelStyle(.titleAndIcon).lineLimit(1).fixedSize()
+            Label("Lire", systemImage: "play.fill").labelStyle(CompactLabelStyle(iconOnly: false)).fixedSize()
         }
         .buttonStyle(MonoPrimaryButtonStyle())
     }
 
-    private func shuffleButton(_ action: @escaping () -> Void) -> some View {
+    private func shuffleButton(iconOnly: Bool, _ action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Label("Aléatoire", systemImage: "shuffle").labelStyle(CompactLabelStyle(iconOnly: compact))
+            Label("Aléatoire", systemImage: "shuffle").labelStyle(CompactLabelStyle(iconOnly: iconOnly))
         }
         .monoSecondaryButtonStyle()
-        .accessibilityLabel("Aléatoire")
+        .monoIconLabel("Aléatoire")
     }
 
     // MARK: Not ready

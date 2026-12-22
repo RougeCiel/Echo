@@ -10,6 +10,9 @@ extension View {
     func settingsFormLayout() -> some View {
         #if os(iOS)
         modifier(SettingsFormLayout())
+        #elseif os(tvOS)
+        // The focused row grows past the form's edge, which cut its left end.
+        scrollClipDisabled()
         #else
         self
         #endif

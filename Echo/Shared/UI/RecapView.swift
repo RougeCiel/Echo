@@ -56,15 +56,17 @@ struct RecapView: View {
         .scrollIndicators(.hidden)
         .background(Mono.background.ignoresSafeArea())
         .monoNavigationTitle("Récap d'écoute")
+        .inlineTitleOnPad()
+        .settingsTitleEdge()
         #if !os(tvOS)
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 Menu {
                     Button("Effacer le récap", systemImage: "trash", role: .destructive) { confirmReset = true }
                 } label: {
-                    Image(systemName: "ellipsis.circle")
+                    Image(systemName: MonoSymbol.more)
                 }
-                .accessibilityLabel("Plus")
+                .monoIconLabel("Plus")
             }
         }
         #endif
@@ -104,6 +106,7 @@ struct RecapView: View {
                 ForEach(periods, id: \.self) { p in
                     Button(Self.label(p)) { withAnimation(.easeInOut(duration: 0.2)) { period = p } }
                         .buttonStyle(MonoPillButtonStyle(selected: period == p))
+                        .accessibilityAddTraits(period == p ? .isSelected : [])
                 }
             }
             .padding(.horizontal, Metrics.pagePadding)
@@ -175,13 +178,23 @@ struct RecapView: View {
                 LinearGradient(colors: [Color(red: 0.42, green: 0.16, blue: 0.62), Color(red: 0.86, green: 0.22, blue: 0.42)],
                                startPoint: .topLeading, endPoint: .bottomTrailing)
                 if let photo {
-                    CachedImage(url: photo, size: 250, fade: 0.5) { Color.clear }
-                        .blur(radius: 40, opaque: true)
+                    // Over a clear colour: a square photo as wide as the
+                    // card ran past its top and bottom.
+                    Color.clear
+                        .overlay {
+                            CachedImage(url: photo, size: 250, fade: 0.5) { Color.clear }
+                                .blur(radius: 40, opaque: true)
+                        }
+                        .clipped()
                         .opacity(0.55)
                         .blendMode(.overlay)
                 }
                 LinearGradient(colors: [.clear, .black.opacity(0.35)], startPoint: .top, endPoint: .bottom)
             }
+            // Clipping cuts what is drawn, not what is touched: the photo
+            // took the taps meant for the periods above the card.
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
         }
         .clipShape(RoundedRectangle(cornerRadius: 24 * Metrics.scale, style: .continuous))
         .padding(.horizontal, Metrics.pagePadding)
@@ -250,7 +263,7 @@ struct RecapView: View {
             VStack(alignment: .leading, spacing: 10 * Metrics.scale) {
                 SectionHeader("Top titres").padding(.horizontal, Metrics.pagePadding)
                 HStack(spacing: 10 * Metrics.scale) {
-                    Button { player.play(tracks) } label: { Label("Lire", systemImage: "play.fill") }
+                    Button { player.play(tracks) } label: { Label("Lire", systemImage: "play.fill").lineLimit(1) }
                         .buttonStyle(MonoPrimaryButtonStyle())
                     Button {
                         let name = "Récap · \(Self.label(period))"
@@ -261,6 +274,7 @@ struct RecapView: View {
                     }
                     .monoSecondaryButtonStyle()
                 }
+                .monoActionRow()
                 .padding(.horizontal, Metrics.pagePadding)
                 VStack(spacing: 2 * Metrics.scale) {
                     ForEach(Array(ranked.enumerated()), id: \.offset) { i, item in
@@ -395,7 +409,8 @@ struct RecapView: View {
                         Text(part.rawValue)
                             .foregroundStyle(Mono.foreground)
                             .frame(width: 110 * Metrics.scale, alignment: .leading)
-                        Bar(fraction: seconds / max(peak, 1), highlighted: part == favourite)
+                        // Under half a minute reads « 0 min »: no bar either.
+                        Bar(fraction: seconds < 30 ? 0 : seconds / max(peak, 1), highlighted: part == favourite)
                         Text(Self.minutes(seconds))
                             .font(MonoFont.secondary)
                             .monospacedDigit()
@@ -464,7 +479,7 @@ private struct Bar: View {
             ZStack(alignment: .leading) {
                 Capsule().fill(Color.white.opacity(0.1))
                 Capsule().fill(highlighted ? Mono.foreground : Color.white.opacity(0.45))
-                    .frame(width: max(6, geo.size.width * min(max(fraction, 0), 1)))
+                    .frame(width: fraction <= 0 ? 0 : max(6, geo.size.width * min(fraction, 1)))
             }
         }
         .frame(height: 6 * Metrics.scale)
@@ -495,8 +510,9 @@ struct RecapCard: View {
                         Text("Votre récap de \(RecapView.monthName(c.month ?? 1).lowercased())")
                             .font(MonoFont.body.weight(.semibold))
                             .foregroundStyle(Mono.foreground)
-                        Text("\(RecapView.minutes(summary.seconds)) d'écoute"
-                             + (summary.topArtists.first.map { " · surtout \($0.item.name)" } ?? ""))
+                        // One line: with an artist, « d'écoute » goes, not their name.
+                        Text(summary.topArtists.first.map { "\(RecapView.minutes(summary.seconds)) · surtout \($0.item.name)" }
+                             ?? "\(RecapView.minutes(summary.seconds)) d'écoute")
                             .font(MonoFont.secondary)
                             .foregroundStyle(Mono.mutedForeground)
                             .lineLimit(1)

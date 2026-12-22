@@ -1,6 +1,13 @@
 import EchoKit
 import SwiftUI
 
+/// The scroll bars of the player's panels (lyrics, queue): `.hidden` still shows them on a Mac whose bars are always shown.
+#if os(macOS)
+let panelIndicators = ScrollIndicatorVisibility.never
+#else
+let panelIndicators = ScrollIndicatorVisibility.hidden
+#endif
+
 /// The current track's lyrics (LRCLIB). Synced lyrics follow playback: the
 /// line being sung is bright and kept centred, a tap on a line seeks there.
 struct LyricsPanel: View {
@@ -19,7 +26,7 @@ struct LyricsPanel: View {
             case .loading:
                 ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
             case .missing:
-                message("Pas de paroles", "LRCLIB n'a pas de paroles pour ce titre.", symbol: "text.page.slash")
+                message("Pas de paroles", "Les paroles de ce titre ne sont pas disponibles.", symbol: "text.page.slash")
             case .failed:
                 VStack(spacing: 12) {
                     message("Paroles indisponibles", "Vérifiez la connexion.", symbol: "wifi.exclamationmark")
@@ -47,7 +54,7 @@ struct LyricsPanel: View {
                             .padding(.vertical, 24)
                             .textSelection(.enabled)
                     }
-                    .scrollIndicators(.hidden)
+                    .scrollIndicators(panelIndicators)
                     #endif
                 } else {
                     message("Instrumental", nil, symbol: "music.note")
@@ -126,13 +133,14 @@ private struct SyncedLines: View {
                 .lyricPlateRoom()
                 #endif
             }
-            #if os(tvOS)
-            .lyricPlateRoom(outside: true)
-            #endif
-            .scrollIndicators(.hidden)
+            .scrollIndicators(panelIndicators)
             .mask(LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.12),
                                          .init(color: .black, location: 0.88), .init(color: .clear, location: 1)],
                                  startPoint: .top, endPoint: .bottom))
+            #if os(tvOS)
+            // After the mask, which would cut the plate's ends.
+            .lyricPlateRoom(outside: true)
+            #endif
             .onAppear { proxy.scrollTo(current ?? 0, anchor: .center) }
             .onChange(of: current) { _, i in
                 #if os(tvOS)
@@ -197,7 +205,8 @@ private struct LyricLineButtonStyle: ButtonStyle {
                 .padding(.vertical, 6)
                 .background { shape.fill(isFocused ? Mono.foreground : .clear) }
                 .padding(.horizontal, -LyricLineButtonStyle.inset)
-                .scaleEffect(isFocused ? 1.02 : 1, anchor: .leading)
+                // Not scaled: the plate fills the panel's width, and its end
+                // was cut by the scroll view.
                 .shadow(color: .black.opacity(isFocused ? 0.4 : 0), radius: 16, y: 8)
                 .animation(.easeOut(duration: 0.15), value: isFocused)
         }
@@ -239,7 +248,7 @@ private struct PlainLines: View {
             .lyricPlateRoom()
         }
         .lyricPlateRoom(outside: true)
-        .scrollIndicators(.hidden)
+        .scrollIndicators(panelIndicators)
     }
 }
 #endif

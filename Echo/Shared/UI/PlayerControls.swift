@@ -286,6 +286,23 @@ extension PlayerController {
 
 // MARK: - Tool buttons
 
+extension View {
+    /// iOS: a larger touch area around a small control's label, which keeps
+    /// its size and place.
+    @ViewBuilder
+    func touchMargin(horizontal: CGFloat, vertical: CGFloat) -> some View {
+        #if os(iOS)
+        padding(.horizontal, horizontal)
+            .padding(.vertical, vertical)
+            .contentShape(Rectangle())
+            .padding(.horizontal, -horizontal)
+            .padding(.vertical, -vertical)
+        #else
+        self
+        #endif
+    }
+}
+
 /// One of the player's bottom buttons (lyrics, queue): plain until it is on,
 /// then on a soft disc, as in Music.
 struct PlayerToolButton: View {
@@ -315,7 +332,7 @@ struct PlayerToolButton: View {
         #else
         .buttonStyle(.plain)
         #endif
-        .accessibilityLabel(label)
+        .monoIconLabel(label)
         .accessibilityAddTraits(active ? .isSelected : [])
     }
 }
@@ -430,6 +447,14 @@ struct QueuePanel: View {
     private static let queueHint = "Touchez longuement un titre, puis Lire ensuite ou Ajouter à la file."
     #endif
 
+    /// Small text over the blurred cover: brighter than the pages' muted grey,
+    /// which a pale cover swallowed. A TV keeps the grey.
+    #if os(tvOS)
+    private static let quietText = Mono.mutedForeground
+    #else
+    private static let quietText = Color.white.opacity(0.7)
+    #endif
+
     private func header(empty: Bool) -> some View {
         HStack(spacing: 8) {
             Text(player.radioName.map { "Radio · \($0)" } ?? "À suivre")
@@ -449,6 +474,7 @@ struct QueuePanel: View {
                         .foregroundStyle(player.autoplay ? Mono.primaryForeground : Color.white.opacity(0.7))
                         .frame(width: 34 * Metrics.scale, height: 28 * Metrics.scale)
                         .background { Capsule().fill(Color.white.opacity(player.autoplay ? 0.9 : 0.12)) }
+                        .touchMargin(horizontal: 5, vertical: 8)
                     #endif
                 }
                 #if os(tvOS)
@@ -456,18 +482,20 @@ struct QueuePanel: View {
                 #else
                 .buttonStyle(.plain)
                 #endif
-                .accessibilityLabel("Lecture automatique")
+                .monoIconLabel("Lecture automatique")
                 .accessibilityValue(player.autoplay ? "Activée" : "Désactivée")
             }
             if !empty {
-                Button("Effacer") { withAnimation { player.clearUpcoming() } }
+                Button { withAnimation { player.clearUpcoming() } } label: {
+                    Text("Effacer").touchMargin(horizontal: 0, vertical: 12)
+                }
                     .font(MonoFont.secondary.weight(.semibold))
                     #if os(tvOS)
                     // No colour of its own: the style's turns dark on the light
                     // focus plate (a muted grey stayed, unreadable).
                     .monoSecondaryButtonStyle()
                     #else
-                    .foregroundStyle(Mono.mutedForeground)
+                    .foregroundStyle(Self.quietText)
                     .buttonStyle(.plain)
                     #endif
                     .accessibilityLabel("Effacer la file")
@@ -508,23 +536,52 @@ struct QueuePanel: View {
                         .onMove { move($0, $1, in: auto) }
                         .onDelete { remove($0, in: auto) }
                 } header: {
+                    // On the rows' own padding, so it lines up with their covers.
                     autoplayHeader
+                        .listRowInsets(EdgeInsets(top: 8, leading: 12, bottom: 6, trailing: 0))
                 }
             }
         }
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
-        .scrollIndicators(.hidden)
+        .scrollIndicators(panelIndicators)
         .environment(\.defaultMinListRowHeight, 1)
+        // Scrolled to the end, the last row stands clear of the fade.
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            Color.clear.frame(height: Self.bottomFade).allowsHitTesting(false)
+        }
+        // Rows fade out at the edges, as the lyrics do. Fixed heights: the top
+        // one is a row's own padding, so the first cover at rest stays whole.
+        .mask {
+            VStack(spacing: 0) {
+                LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom).frame(height: 8)
+                Color.black
+                LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(height: Self.bottomFade)
+            }
+        }
+        // The covers line up with « À suivre »: the whole list moves by the
+        // rows' own padding (negative row insets may be clipped).
+        .padding(.leading, -Self.rowInset)
         #endif
     }
+
+    #if !os(tvOS)
+    private static let bottomFade: CGFloat = 24
+    #if os(macOS)
+    /// `TrackRow`'s 12 pt, and the 8 pt a plain list adds on the Mac.
+    private static let rowInset: CGFloat = 20
+    #else
+    /// `TrackRow`'s padding.
+    private static let rowInset: CGFloat = 12
+    #endif
+    #endif
 
     /// Above the tracks autoplay found, apart from those queued.
     private var autoplayHeader: some View {
         Text("Lecture automatique")
             .font(MonoFont.eyebrow)
             .textCase(.uppercase)
-            .foregroundStyle(Mono.mutedForeground)
+            .foregroundStyle(Self.quietText)
     }
 
     private func row(_ entry: QueueEntry) -> some View {

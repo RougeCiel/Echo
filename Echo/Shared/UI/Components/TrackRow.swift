@@ -59,7 +59,9 @@ struct TrackRow: View {
                     .foregroundStyle(muted)
                     .lineLimit(1)
             }
-            Spacer(minLength: 8)
+            // All the room left, and no spacer: it cost the title its own
+            // width and one more gap.
+            .frame(maxWidth: .infinity, alignment: .leading)
             if isUnavailable {
                 Image(systemName: "antenna.radiowaves.left.and.right.slash")
                     .font(MonoFont.caption)
@@ -207,6 +209,7 @@ struct ExplicitBadge: View {
 /// from there.
 struct TrackList: View {
     @Environment(PlayerController.self) private var player
+    @Environment(\.dynamicTypeSize) private var typeSize
     let tracks: [Track]
     /// Album pages number the rows; search and artist pages show covers.
     var numbered = true
@@ -242,12 +245,16 @@ struct TrackList: View {
                 Text(verbatim: "#").frame(width: Metrics.numberColumn)
                 Text("Titre")
                 Spacer()
-                Image(systemName: "clock").accessibilityLabel("Durée")
+                // The rows drop their durations at accessibility sizes.
+                if !typeSize.isAccessibilitySize {
+                    Image(systemName: "clock").accessibilityLabel("Durée")
+                }
             }
             .font(MonoFont.secondary)
             .foregroundStyle(Mono.mutedForeground)
             .padding(.horizontal, 12 * Metrics.scale)
             Rectangle().fill(Mono.border).frame(height: 1)
+                .padding(.horizontal, 12 * Metrics.scale)
         }
         .padding(.bottom, 6 * Metrics.scale)
         .accessibilityHidden(true)

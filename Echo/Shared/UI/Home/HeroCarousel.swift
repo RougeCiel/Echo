@@ -93,8 +93,18 @@ struct HeroCarousel: View {
                     .scrollTargetLayout()
                     #if os(tvOS)
                     .padding(.vertical, 30)
+                    #else
+                    // Room for the slides' shadow, taken back around the
+                    // scroll view: it was cut in a straight line.
+                    .padding(.top, 12)
+                    .padding(.bottom, 36)
                     #endif
                 }
+                #if os(macOS)
+                // The page dots are enough; `showsIndicators: false` is only a
+                // preference, which the Mac overrides with a mouse.
+                .scrollIndicators(.never, axes: .horizontal)
+                #endif
                 .contentMargins(.horizontal, Metrics.pagePadding, for: .scrollContent)
                 .scrollTargetBehavior(.viewAligned(limitBehavior: .always))
                 #if os(tvOS)
@@ -113,6 +123,8 @@ struct HeroCarousel: View {
                 // offset: the carousel lines up on the slide on show again.
                 .onChange(of: layout.slideWidth) { realign(proxy) }
                 .onChange(of: perPage) { realign(proxy) }
+                .padding(.top, -12)
+                .padding(.bottom, -36)
                 #endif
             }
 
@@ -345,8 +357,10 @@ struct HeroSlideView: View {
                             .offset(x: phase.value * -34)
                     }
                     .mask(LinearGradient(stops: [.init(color: .black, location: 0),
-                                                 .init(color: .black, location: 0.62),
-                                                 .init(color: .clear, location: 1)],
+                                                 // Gone before the text starts:
+                                                 // covers have lettering too.
+                                                 .init(color: .black, location: 0.5),
+                                                 .init(color: .clear, location: 0.9)],
                                          startPoint: .top, endPoint: .bottom))
                 Spacer(minLength: 0)
             }
@@ -387,6 +401,11 @@ struct HeroSlideView: View {
                         .blendMode(.plusLighter)
                 }
             }
+            #if !os(tvOS)
+            // A pale cover's blur whitens the card: darker towards the
+            // bottom, where the white text sits.
+            LinearGradient(colors: [.black.opacity(0.1), .black.opacity(0.35)], startPoint: .top, endPoint: .bottom)
+            #endif
             HStack(alignment: .center, spacing: inset) {
                 ArtworkView(url: slide.artworkURL, cornerRadius: HomeMetrics.posterRadius)
                     .frame(width: cover, height: cover)

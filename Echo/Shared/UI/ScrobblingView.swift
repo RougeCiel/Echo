@@ -104,6 +104,10 @@ private struct AccountSection: View {
                 } label: {
                     HStack {
                         Text("Se connecter")
+                            #if !os(tvOS)
+                            // Told from the empty fields above while it is disabled.
+                            .font(MonoFont.body.weight(.semibold))
+                            #endif
                         if working { Spacer(); ProgressView() }
                     }
                 }
@@ -151,20 +155,26 @@ private struct AccountSection: View {
         #else
         switch kind {
         case .listenBrainz:
-            SecureField("Jeton", text: $token).monoRow()
-            TextField("Serveur", text: $serverURL, prompt: Text("api.listenbrainz.org"))
+            SecureField("Jeton", text: $token, prompt: settingsPrompt("Jeton", mac: "Collez votre jeton"))
+                .monoRow()
+            TextField("Serveur", text: $serverURL,
+                      prompt: settingsPrompt("api.listenbrainz.org", mac: "api.listenbrainz.org"))
                 .modifier(PlainEntry())
                 .monoRow()
         case .lastFM, .libreFM:
             if kind == .lastFM {
-                TextField("Clé d'API", text: $apiKey).modifier(PlainEntry()).monoRow()
-                SecureField("Secret", text: $apiSecret).monoRow()
+                TextField("Clé d'API", text: $apiKey, prompt: settingsPrompt("Clé d'API", mac: "Obligatoire"))
+                    .modifier(PlainEntry())
+                    .monoRow()
+                SecureField("Secret", text: $apiSecret, prompt: settingsPrompt("Secret", mac: "Obligatoire"))
+                    .monoRow()
             }
-            TextField("Nom d'utilisateur", text: $username)
+            TextField("Nom d'utilisateur", text: $username,
+                      prompt: settingsPrompt("Nom d'utilisateur", mac: "Obligatoire"))
                 .modifier(PlainEntry())
                 .textContentType(.username)
                 .monoRow()
-            SecureField("Mot de passe", text: $password)
+            SecureField("Mot de passe", text: $password, prompt: settingsPrompt("Mot de passe", mac: "Obligatoire"))
                 .textContentType(.password)
                 .monoRow()
         }

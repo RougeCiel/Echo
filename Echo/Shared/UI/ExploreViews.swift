@@ -8,8 +8,12 @@ struct CatalogPlaylistView: View {
     #if os(iOS)
     @Environment(\.horizontalSizeClass) private var sizeClass
     private var compact: Bool { sizeClass == .compact }
+    /// A phone on its side: too low for a cover above the text.
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
+    private var headerShape: TrackPageHeaderShape { TrackPageHeaderShape(compactWidth: compact, compactHeight: verticalSizeClass == .compact) }
     #else
     private let compact = false
+    private let headerShape = TrackPageHeaderShape.beside
     #endif
     let playlist: CatalogPlaylist
     @State private var tracks: [Track]?
@@ -20,74 +24,26 @@ struct CatalogPlaylistView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20 * Metrics.scale) {
-                HStack(alignment: .bottom, spacing: 16 * Metrics.scale) {
-                    ArtworkView(url: playlist.pictureURL)
-                        .frame(width: 140 * Metrics.scale, height: 140 * Metrics.scale)
-                    VStack(alignment: .leading, spacing: 6 * Metrics.scale) {
-                        Text("Playlist").font(MonoFont.eyebrow).textCase(.uppercase).foregroundStyle(Mono.mutedForeground)
-                        Text(playlist.title).font(MonoFont.pageTitle).foregroundStyle(Mono.foreground).lineLimit(3)
-                        if let curator = playlist.curator {
-                            Text(curator).font(MonoFont.secondary).foregroundStyle(Mono.mutedForeground)
-                        }
-                        if let count = playlist.trackCount ?? tracks?.count {
-                            Text(Format.titles(count)).font(MonoFont.secondary).foregroundStyle(Mono.mutedForeground)
-                        }
-                    }
-                }
-                .padding(.horizontal, Metrics.pagePadding)
+                header
                 if let tracks {
-                    HStack(spacing: 10) {
-                        Button { player.play(tracks) } label: { Label("Lire", systemImage: "play.fill") }
-                            .buttonStyle(MonoPrimaryButtonStyle())
-                            .initialFocus()
-                        // A narrow phone has no room for every title, with the heart.
-                        Button { player.playShuffled(tracks) } label: {
-                            Label("Aléatoire", systemImage: "shuffle").labelStyle(CompactLabelStyle(iconOnly: compact))
-                        }
-                        .monoSecondaryButtonStyle()
-                        .accessibilityLabel("Aléatoire")
-                        saveButton(tracks)
-                        Menu {
-                            QueueMenuItems(tracks: tracks)
-                            Button { store.addToPlaylist(tracks, name: playlist.title) } label: {
-                                Label("Ajouter à une playlist", systemImage: "text.badge.plus")
-                            }
-                            #if !os(tvOS)
-                            if let url = DeepLink.playlist(playlist.id).webURL {
-                                ShareLink(item: url, subject: Text(playlist.title), preview: .titled(playlist.title, artwork: playlist.pictureURL)) {
-                                    Label("Partager", systemImage: "square.and.arrow.up")
-                                }
-                            }
-                            #endif
-                        } label: {
-                            Image(systemName: "ellipsis").frame(minWidth: 20 * Metrics.scale, minHeight: 22 * Metrics.scale)
-                        }
-                        .monoSecondaryButtonStyle()
-                        .accessibilityLabel("Plus")
-                    }
-                    .disabled(tracks.isEmpty)
-                    .padding(.horizontal, Metrics.pagePadding)
                     TrackList(tracks: tracks, numbered: false)
                         .padding(.horizontal, Metrics.pagePadding - 12 * Metrics.scale)
                 } else if let error {
-                    MonoMessage(symbol: "wifi.exclamationmark", title: "Playlist indisponible", message: error)
+                    MonoMessage(symbol: "wifi.exclamationmark", title: "Playlist indisponible", message: error,
+                                retry: { Task { await load() } })
                 } else {
                     ProgressView().controlSize(.large).frame(maxWidth: .infinity).padding(.top, 60)
                 }
             }
             .padding(.vertical, 16 * Metrics.scale)
+            .scrollingBackdrop(url: playlist.pictureURL)
         }
-        .scrollIndicators(.hidden)
-        .background { PageBackdrop(url: playlist.pictureURL) }
-        .modifier(ScrollRevealedTitle(title: playlist.title, after: 150))
+        .detailPageBackground(url: playlist.pictureURL)
+        .modifier(ScrollRevealedTitle(title: playlist.title, after: headerShape.titleScroll(cover: Metrics.headerArtwork * 0.7)))
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         #endif
-        .task {
-            guard tracks == nil else { return }
-            do { tracks = try await Catalog.shared.playlistTracks(id: playlist.id) }
-            catch { self.error = error.localizedDescription }
-        }
+        .task { await load() }
         .confirmationDialog("Retirer « \(playlist.title) » de la bibliothèque ?", isPresented: $confirmRemove,
                             titleVisibility: .visible) {
             Button("Retirer", role: .destructive) {
@@ -98,6 +54,76 @@ struct CatalogPlaylistView: View {
         } message: {
             Text("Votre copie et vos modifications seront supprimées.")
         }
+    }
+
+    /// The cover, then the name and the buttons, as on the library's playlists.
+    private var header: some View {
+        headerShape.layout {
+            ArtworkView(url: playlist.pictureURL)
+                .frame(width: coverSide, height: coverSide)
+                .shadow(color: .black.opacity(0.5), radius: 20, y: 10)
+                .frame(maxWidth: headerShape == .stacked ? .infinity : nil)
+            VStack(alignment: .leading, spacing: 14 * Metrics.scale) {
+                Text("PLAYLIST DEEZER").font(MonoFont.eyebrow).tracking(1).foregroundStyle(Mono.foreground.opacity(0.85))
+                Text(playlist.title)
+                    .font(Format.heroFont(for: playlist.title))
+                    .foregroundStyle(Mono.foreground)
+                    .lineLimit(2)
+                    .minimumScaleFactor(0.5)
+                if let curator = playlist.curator {
+                    Text("Par \(curator)").font(MonoFont.body).foregroundStyle(Mono.foreground.opacity(0.85))
+                }
+                if let count = playlist.trackCount ?? tracks?.count {
+                    Text(Format.titles(count)).font(MonoFont.secondary).foregroundStyle(Mono.foreground.opacity(0.7))
+                }
+                if let tracks { actions(tracks) }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(.horizontal, Metrics.pagePadding)
+    }
+
+    private var coverSide: CGFloat { headerShape.coverSide(Metrics.headerArtwork * 0.7) }
+
+    private func actions(_ tracks: [Track]) -> some View {
+        // A narrow phone has no room for every title, with the heart.
+        FittedActionRow(titled: !compact, spacing: 10) {
+            Button { player.play(tracks) } label: { Label("Lire", systemImage: "play.fill").lineLimit(1) }
+                .buttonStyle(MonoPrimaryButtonStyle())
+                .initialFocus()
+        } others: { iconOnly in
+            Button { player.playShuffled(tracks) } label: {
+                Label("Aléatoire", systemImage: "shuffle").labelStyle(CompactLabelStyle(iconOnly: iconOnly))
+            }
+            .monoSecondaryButtonStyle()
+            .monoIconLabel("Aléatoire")
+            saveButton(tracks)
+            Menu {
+                QueueMenuItems(tracks: tracks)
+                Button { store.addToPlaylist(tracks, name: playlist.title) } label: {
+                    Label("Ajouter à une playlist", systemImage: "text.badge.plus")
+                }
+                #if !os(tvOS)
+                if let url = DeepLink.playlist(playlist.id).webURL {
+                    ShareLink(item: url, subject: Text(playlist.title), preview: .titled(playlist.title, artwork: playlist.pictureURL)) {
+                        Label("Partager", systemImage: "square.and.arrow.up")
+                    }
+                }
+                #endif
+            } label: {
+                MonoMoreLabel()
+            }
+            .monoMoreMenuStyle()
+            .monoIconLabel("Plus")
+        }
+        .disabled(tracks.isEmpty)
+    }
+
+    private func load() async {
+        guard tracks == nil else { return }
+        error = nil
+        do { tracks = try await Catalog.shared.playlistTracks(id: playlist.id) }
+        catch { self.error = error.localizedDescription }
     }
 
     /// The heart: saves a copy in the library's playlists, or, asked first,
@@ -113,10 +139,10 @@ struct CatalogPlaylistView: View {
             }
         } label: {
             Label(saved ? "Retirer de la bibliothèque" : "Ajouter à la bibliothèque", systemImage: saved ? "heart.fill" : "heart")
-                .labelStyle(.iconOnly)
+                .labelStyle(CompactLabelStyle(iconOnly: true))
         }
         .monoSecondaryButtonStyle()
-        .accessibilityLabel(saved ? "Retirer de la bibliothèque" : "Ajouter à la bibliothèque")
+        .monoIconLabel(saved ? "Retirer de la bibliothèque" : "Ajouter à la bibliothèque")
     }
 }
 
@@ -133,6 +159,7 @@ struct SetCard: View {
         } label: {
             VStack(alignment: .leading, spacing: 4 * Metrics.scale) {
                 ArtworkView(url: set.artworkURL, cornerRadius: HomeMetrics.posterRadius)
+                    .frame(width: Metrics.cardWidth, height: Metrics.cardWidth)
                     .modifier(FocusRing())
                     .overlay(alignment: .bottomTrailing) {
                         Text(Self.length(set.duration))
@@ -144,14 +171,8 @@ struct SetCard: View {
                     }
                     .shadow(color: .black.opacity(0.35), radius: 6, y: 3)
                     .padding(.bottom, 8 * Metrics.scale)
-                Text(set.title)
-                    .font(MonoFont.body.weight(.semibold))
-                    .foregroundStyle(Mono.foreground)
-                    .lineLimit(1)
-                Text([set.artist, set.genre].compactMap { $0 }.joined(separator: " · "))
-                    .font(MonoFont.secondary)
-                    .foregroundStyle(Mono.mutedForeground)
-                    .lineLimit(1)
+                CardTexts(name: set.title, detail: [set.artist, set.genre].compactMap { $0 }.joined(separator: " · "),
+                          shortDetail: set.artist, reservesLines: true)
             }
             .frame(width: Metrics.cardWidth, alignment: .leading)
             .accessibilityElement(children: .combine)
@@ -212,17 +233,11 @@ private struct SiteSongCard: View {
         } label: {
             VStack(alignment: .leading, spacing: 4 * Metrics.scale) {
                 ArtworkView(url: artworkURL, cornerRadius: HomeMetrics.posterRadius)
+                    .frame(width: Metrics.cardWidth, height: Metrics.cardWidth)
                     .modifier(FocusRing())
                     .shadow(color: .black.opacity(0.35), radius: 6, y: 3)
                     .padding(.bottom, 8 * Metrics.scale)
-                Text(track.title)
-                    .font(MonoFont.body.weight(.semibold))
-                    .foregroundStyle(Mono.foreground)
-                    .lineLimit(1)
-                Text(track.artistLine)
-                    .font(MonoFont.secondary)
-                    .foregroundStyle(Mono.mutedForeground)
-                    .lineLimit(1)
+                CardTexts(name: track.title, detail: track.artistLine, reservesLines: true)
             }
             .frame(width: Metrics.cardWidth, alignment: .leading)
             .accessibilityElement(children: .combine)

@@ -42,7 +42,8 @@ struct EchoApp: App {
             RootView()
                 .environment(player)
                 #if os(macOS)
-                .frame(minWidth: 820, minHeight: 560)
+                // Room for an album's header beside a widened sidebar.
+                .frame(minWidth: 860, minHeight: 560)
                 // Links open in the window already there, not in a new one.
                 .handlesExternalEvents(preferring: ["*"], allowing: ["*"])
                 #endif
@@ -56,6 +57,8 @@ struct EchoApp: App {
                 }
         }
         #if os(macOS)
+        // The first launch's; the window then keeps the size it is given.
+        .defaultSize(width: 1180, height: 760)
         .handlesExternalEvents(matching: ["*"])
         .commands { MacCommands(player: player) }
         #endif

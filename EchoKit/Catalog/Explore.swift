@@ -78,11 +78,15 @@ public enum Recommender {
             .prefix(limit).compactMap { byId[$0.key] }
     }
 
-    /// Every artist the library knows (followed, liked, played).
-    public static func known(_ library: UserLibrary) -> Set<String> {
+    /// Every artist the library knows (followed, liked, saved,
+    /// played, in a playlist), and with `stats` those played long ago.
+    public static func known(_ library: UserLibrary, stats: ListeningStats? = nil) -> Set<String> {
         var ids = Set(library.followedArtists.map(\.item.id))
         for t in library.likedTracks { ids.formUnion(t.item.artists.map(\.id)) }
+        for r in library.savedReleases { ids.formUnion(r.item.artists.map(\.id)) }
+        for t in stats?.tracks.values.map({ $0 }) ?? [] { ids.formUnion(t.artists.map(\.id)) }
         for h in library.history.prefix(500) { ids.formUnion(h.track.artists.map(\.id)) }
+        for p in library.playlists where p.isHandMade { for t in p.tracks { ids.formUnion(t.artists.map(\.id)) } }
         return ids
     }
 }

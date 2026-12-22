@@ -136,6 +136,8 @@ final class PlayerController {
     }
     /// The artist a radio was started from; nil for an album or a list.
     private(set) var radioName: String?
+    /// Its catalog id: what the radio keeps coming back to as it grows.
+    @ObservationIgnored private var radioArtistId: String?
     /// Tracks autoplay appended (by id): "add to queue" goes before them, and
     /// the queue shows them apart.
     private(set) var autoplayIds: Set<String> = []
@@ -387,6 +389,7 @@ final class PlayerController {
         extendTask?.cancel()
         extendTask = nil
         radioName = nil
+        radioArtistId = nil
         autoplayIds = []
         // A new queue: its tracks are all tried again, even those that failed before.
         failedInQueue = []
@@ -524,6 +527,8 @@ final class PlayerController {
         radioTask?.cancel()
         isStartingRadio = true
         let catalog = self.catalog
+        let library = LibraryStore.shared.library
+        let hidden = Set(TasteStore.shared.settings.hiddenArtists.map(\.id))
         radioTask = Task { [weak self] in
             // An imported song's artist has no catalog id: found by name.
             var artistId = artist.id
@@ -532,11 +537,14 @@ final class PlayerController {
                 let loose = exact == nil ? try? await catalog.matchArtistLoosely(name: artist.name) : nil
                 artistId = (exact ?? loose)?.id ?? ""
             }
-            let tracks = artistId.isEmpty ? [] : ((try? await catalog.radio(artistId: artistId)) ?? [])
+            let known = await Task.detached { Recommender.known(library) }.value
+            let tracks = artistId.isEmpty ? []
+                : await Autoplay.pool(seeds: [artistId], widening: true, known: known, hidden: hidden, catalog: catalog)
             guard let self, !Task.isCancelled else { return }
             self.isStartingRadio = false
             let lead = first.map { [$0] } ?? []
-            let picked = Autoplay.pick(tracks, excluding: lead)
+            // Started from a track, its artist was just heard: straight to the others.
+            let picked = Autoplay.discover(tracks, excluding: lead, seed: artistId, known: known, hidden: hidden)
             // No radio for this artist: a track asked for still plays; the queue
             // playing is left as it is.
             guard !picked.isEmpty || (first != nil && self.current?.id != first?.id) else { return }
@@ -560,6 +568,7 @@ final class PlayerController {
                 self.play(lead + picked)
             }
             self.radioName = picked.isEmpty ? nil : artist.name
+            self.radioArtistId = picked.isEmpty ? nil : artistId
         }
     }
 
@@ -575,21 +584,21 @@ final class PlayerController {
         if let extendTask { return extendTask }
         guard autoplay || radioName != nil, let i = index,
               Autoplay.shouldExtend(index: i, count: queue.count, repeat: repeatMode) else { return nil }
-        let seeds = Autoplay.seeds(from: queue, upTo: i)
+        // A radio stays around its artist; the last ones heard make it drift.
+        let heard = Autoplay.seeds(from: queue, upTo: i).filter { $0 != radioArtistId }
+        let seeds = Array(([radioArtistId].compactMap { $0 } + heard).prefix(3))
         guard !seeds.isEmpty else { return nil }
         let catalog = self.catalog
+        let library = LibraryStore.shared.library
+        // « Ne plus recommander », but the artist the radio was asked for.
+        let hidden = Set(TasteStore.shared.settings.hiddenArtists.map(\.id)).subtracting([radioArtistId].compactMap { $0 })
         let task = Task { [weak self] in
-            let radios = await withTaskGroup(of: (Int, [Track]).self) { group in
-                for (n, seed) in seeds.enumerated() {
-                    group.addTask { (n, (try? await catalog.radio(artistId: seed)) ?? []) }
-                }
-                var out: [(Int, [Track])] = []
-                for await r in group { out.append(r) }
-                return out.sorted { $0.0 < $1.0 }.map(\.1)
-            }
+            let known = await Task.detached { Recommender.known(library) }.value
+            // One artist to go on (an album ending): its neighbours too.
+            let tracks = await Autoplay.pool(seeds: seeds, widening: seeds.count == 1, known: known, hidden: hidden, catalog: catalog)
             guard let self, !Task.isCancelled else { return }
             self.extendTask = nil
-            self.append(Autoplay.pick(Autoplay.merge(radios), excluding: self.queue))
+            self.append(Autoplay.discover(tracks, excluding: self.queue, known: known, hidden: hidden))
         }
         extendTask = task
         return task

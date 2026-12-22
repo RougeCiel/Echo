@@ -4,12 +4,13 @@ import Foundation
 /// vous"). Never stored in the library: only a mix saved as a playlist is.
 public enum PersonalMix {
     public enum Kind: String, Codable, CaseIterable, Sendable {
-        case onRepeat, favorites, energy, chill, fresh
+        case onRepeat, favorites, discover, energy, chill, fresh
 
         public var title: String {
             switch self {
             case .onRepeat: return "En boucle"
             case .favorites: return "Favoris"
+            case .discover: return "Découvertes"
             case .energy: return "Énergie"
             case .chill: return "Détente"
             case .fresh: return "Nouveautés"
@@ -20,7 +21,8 @@ public enum PersonalMix {
         public var blurb: String {
             switch self {
             case .onRepeat: return "Les titres que vous écoutez en ce moment, encore et encore."
-            case .favorites: return "Vos titres préférés de toujours, et quelques-uns à retrouver."
+            case .favorites: return "Vos titres préférés du moment, et quelques-uns à retrouver."
+            case .discover: return "Des artistes nouveaux pour vous, proches de ce que vous écoutez ces jours-ci."
             case .energy: return "Des titres qui donnent envie de bouger, d'après vos goûts."
             case .chill: return "Des titres pour ralentir, d'après vos goûts."
             case .fresh: return "Les dernières sorties de vos artistes."
@@ -34,18 +36,18 @@ public enum PersonalMix {
         public var minimumTracks: Int {
             switch self {
             case .onRepeat: return 8
-            case .favorites, .energy, .chill: return 12
+            case .favorites, .discover, .energy, .chill: return 12
             case .fresh: return 6
             }
         }
 
-        /// The mood mixes are the generator's own path. They follow the
-        /// listener's preferences: mostly tracks they know (`.known`), with
-        /// discoveries only when too few known tracks fit the mood.
+        /// The mood mixes and Découvertes are the generator's own path. A mood
+        /// mix is half tracks they know, half new ones close to their taste.
         public var request: MixRequest? {
             switch self {
-            case .energy: return MixRequest(mood: .energy, familiarity: .known, minutes: 100)
-            case .chill: return MixRequest(mood: .chill, familiarity: .known, minutes: 100)
+            case .energy: return MixRequest(mood: .energy, familiarity: .mixed, minutes: 100)
+            case .chill: return MixRequest(mood: .chill, familiarity: .mixed, minutes: 100)
+            case .discover: return MixRequest(familiarity: .discover, minutes: 100)
             default: return nil
             }
         }
@@ -62,6 +64,14 @@ public enum PersonalMix {
         }
         let c = calendar.dateComponents([.year, .month, .day], from: now)
         return String(format: "%04d-%02d-%02d", c.year ?? 0, c.month ?? 0, c.day ?? 0)
+    }
+
+    /// A mix made for this period, outdated all the same: a listening session
+    /// has passed since (8 plays, 2 hours at least). Not Favoris (weekly) nor
+    /// Nouveautés, which do not come from what just played.
+    public static func isOutdated(_ kind: Kind, generatedAt: Date, history: [HistoryEntry], now: Date) -> Bool {
+        guard kind != .favorites, kind != .fresh, now.timeIntervalSince(generatedAt) >= 2 * 3600 else { return false }
+        return history.prefix(8).count { $0.playedAt > generatedAt } == 8
     }
 
     /// The same mix all day (or week); "Renouveler le mix" bumps `reroll`.
@@ -182,7 +192,7 @@ public struct MixRequest: Codable, Hashable, Sendable {
     public func title(genreName: (String) -> String?) -> String {
         let names = genres.compactMap(genreName)
         if let artist {
-            return mood.map { "\($0.title) · autour de \(artist.name)" } ?? "Autour de \(artist.name)"
+            return mood.map { "\($0.title) · autour \(Self.of(artist.name))" } ?? "Autour \(Self.of(artist.name))"
         }
         if let first = names.first {
             return mood.map { "\($0.title) · \(first)" } ?? names.joined(separator: ", ")
@@ -201,7 +211,7 @@ public struct MixRequest: Codable, Hashable, Sendable {
             what.append("d'après vos goûts")
         }
         if !names.isEmpty { what.append("plutôt " + Self.list(names)) }
-        if let artist { what.append("autour de \(artist.name)") }
+        if let artist { what.append("autour \(Self.of(artist.name))") }
         let discovery: String
         switch familiarity {
         case .known: discovery = "avec vos valeurs sûres"
@@ -209,6 +219,12 @@ public struct MixRequest: Codable, Hashable, Sendable {
         case .discover: discovery = "plein de découvertes"
         }
         return "Un mix \(what.joined(separator: " ")), \(discovery), pendant \(Self.duration(minutes))."
+    }
+
+    /// « de Daft Punk », « d'Avicii ».
+    static func of(_ name: String) -> String {
+        let first = name.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: nil).first
+        return first.map { "aeiou".contains($0) } == true ? "d'\(name)" : "de \(name)"
     }
 
     /// « Jazz », « Jazz et Blues », « Jazz, Blues et Soul & Funk ».
@@ -306,6 +322,8 @@ public struct GeneratedMix: Codable, Equatable, Sendable, Identifiable {
         case fewerKnown
         /// Too few discoveries: more known tracks.
         case fewerNew
+        /// Shorter than asked: nothing more fits.
+        case shorter
     }
 
     /// The kind's raw value, or "wish".

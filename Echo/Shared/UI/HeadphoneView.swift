@@ -5,7 +5,7 @@ import SwiftUI
 /// headphone's correction, before the equalizer.
 struct HeadphoneView: View {
     @State private var audio = EqualizerStore.shared
-    @State private var query = ""
+    @SearchText private var query
     @State private var entries: [AutoEQEntry] = []
     @State private var state: LoadState = .loading
     @State private var applying: AutoEQEntry?
@@ -89,6 +89,7 @@ struct HeadphoneView: View {
         .background(Mono.background.ignoresSafeArea())
         #if os(iOS)
         .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: Text("Sennheiser HD 600, AirPods Pro…"))
+        .keepsTabsWhileSearching()
         #elseif os(macOS)
         .searchable(text: $query, prompt: Text("Sennheiser HD 600, AirPods Pro…"))
         #endif

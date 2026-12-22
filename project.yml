@@ -68,7 +68,9 @@ targets:
         CFBundleURLTypes:
           - CFBundleURLName: com.monochrome.echo
             CFBundleURLSchemes: [echo, monochrome]
-        UILaunchScreen: {}
+        # The app's near-black: the system's launch screen is white in light mode.
+        UILaunchScreen:
+          UIColorName: LaunchBackground
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: true
           UISceneConfigurations:
@@ -79,6 +81,8 @@ targets:
         BGTaskSchedulerPermittedIdentifiers: [$(PRODUCT_BUNDLE_IDENTIFIER).downloads, "$(PRODUCT_BUNDLE_IDENTIFIER).downloads.continued.*"]
         EchoAppGroup: $(ECHO_APP_GROUP)
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
+        # An iPad is held any way up: upside down, the app stayed on its side in a small window.
+        UISupportedInterfaceOrientations~ipad: [UIInterfaceOrientationPortrait, UIInterfaceOrientationPortraitUpsideDown, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true
         NSLocalNetworkUsageDescription: Echo lit la musique depuis un serveur local sur cet appareil, peut interroger votre serveur Jackett ou Prowlarr, et se synchronise avec vos autres appareils sur le même réseau.

@@ -66,9 +66,10 @@ struct ArtistCard: View {
     let avatarURL: URL?
     /// The artist's id, when known: a right-click on the Mac follows them.
     var id: String? = nil
+    var width = Metrics.artistCardWidth
 
     var body: some View {
-        PosterCard(artworkURL: avatarURL, title: name, subtitle: PosterCard.artistSubtitle, width: Metrics.artistCardWidth, circle: true)
+        PosterCard(artworkURL: avatarURL, title: name, subtitle: PosterCard.artistSubtitle, width: width, circle: true)
             #if os(macOS)
             .contextMenu {
                 if let id { ArtistCardMenu(artist: FollowedArtist(id: id, name: name, avatarURL: avatarURL)) }
@@ -96,8 +97,9 @@ private struct ArtistCardMenu: View {
 }
 #endif
 
-/// Shelves show their scroll bar on the Mac: a mouse wheel does not scroll
-/// sideways, and the bar is the visible way to the cards past the edge.
+/// Shelves have a visible way to the cards past the edge on the Mac, where a
+/// mouse wheel does not scroll sideways: arrows under the pointer, or the
+/// scroll bar before macOS 15 (`shelfScrollIndicators`).
 #if os(macOS)
 let shelfIndicators = true
 #else
@@ -105,17 +107,130 @@ let shelfIndicators = false
 #endif
 
 extension View {
-    /// The pages hide their own scroll bars (`.scrollIndicators(.hidden)` on
-    /// the page), and that reaches the shelves inside: `showsIndicators: true`
-    /// alone does not bring the bar back. On the Mac the shelf asks for it
-    /// again, for its own axis (shown as the system setting says: with a
-    /// mouse, or always).
+    /// On the Mac, arrows at the shelf's ends while the pointer is over it:
+    /// with a mouse, or bars always shown, a thick grey bar ran under every
+    /// shelf. macOS 14 cannot tell where a shelf is scrolled to and keeps the
+    /// bar. The pages hide their own (`.scrollIndicators(.hidden)`), and that
+    /// reaches the shelves inside: `showsIndicators: true` alone does not
+    /// bring it back, so the shelf asks for it again, for its own axis.
+    @ViewBuilder
     func shelfScrollIndicators() -> some View {
         #if os(macOS)
-        scrollIndicators(.automatic, axes: .horizontal)
+        if #available(macOS 15.0, *) {
+            modifier(ShelfPager())
+        } else {
+            scrollIndicators(.automatic, axes: .horizontal)
+        }
         #else
         self
         #endif
+    }
+}
+
+#if os(macOS)
+/// The arrows of a shelf: each turns most of a page, and shows only while
+/// there is more on its side.
+@available(macOS 15.0, *)
+private struct ShelfPager: ViewModifier {
+    /// Where the shelf is scrolled to.
+    private struct Extent: Equatable {
+        var offset: CGFloat = 0
+        var last: CGFloat = 0
+        var page: CGFloat = 0
+
+        init() {}
+
+        init(_ geo: ScrollGeometry) {
+            offset = geo.contentOffset.x + geo.contentInsets.leading
+            // The visible part, insets included: the page also runs under the
+            // sidebar, which `containerSize` leaves out.
+            last = geo.contentSize.width + geo.contentInsets.leading + geo.contentInsets.trailing - geo.visibleRect.width
+            page = geo.containerSize.width
+        }
+
+        // One point off is there: offsets are fractional at times.
+        var hasBefore: Bool { offset > 1 }
+        var hasAfter: Bool { offset < last - 1 }
+    }
+
+    /// The extent as the shelf scrolls, kept out of the view's state: only
+    /// an arrow coming or going redraws anything.
+    private final class Tracker { var extent = Extent() }
+
+    @State private var position = ScrollPosition()
+    @State private var tracker = Tracker()
+    @State private var hasBefore = false
+    @State private var hasAfter = false
+    @State private var hovering = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func body(content: Content) -> some View {
+        content
+            // `.hidden` is a preference the Mac overrides when its bars are
+            // always shown.
+            .scrollIndicators(.never, axes: .horizontal)
+            .scrollPosition($position)
+            .onScrollGeometryChange(for: Extent.self) { Extent($0) } action: { _, extent in
+                tracker.extent = extent
+                if hasBefore != extent.hasBefore { hasBefore = extent.hasBefore }
+                if hasAfter != extent.hasAfter { hasAfter = extent.hasAfter }
+            }
+            .overlay(alignment: .leading) { if hovering && hasBefore { arrow(forward: false) } }
+            .overlay(alignment: .trailing) { if hovering && hasAfter { arrow(forward: true) } }
+            .animation(.easeOut(duration: 0.15), value: hovering)
+            .onHover { hovering = $0 }
+    }
+
+    private func arrow(forward: Bool) -> some View {
+        Button { turn(forward: forward) } label: {
+            Image(systemName: forward ? "chevron.right" : "chevron.left")
+                .font(.system(size: 13, weight: .bold))
+        }
+        .buttonStyle(MonoIconButtonStyle(diameter: 32))
+        .background(Circle().fill(Mono.background.opacity(0.8)))
+        .overlay(Circle().stroke(Mono.border, lineWidth: 1).allowsHitTesting(false))
+        .padding(.horizontal, 8)
+        .transition(.opacity)
+        // VoiceOver goes through the cards themselves.
+        .accessibilityHidden(true)
+    }
+
+    private func turn(forward: Bool) {
+        let extent = tracker.extent
+        let target = extent.offset + extent.page * (forward ? 0.8 : -0.8)
+        withAnimation(reduceMotion ? nil : .smooth(duration: 0.4)) {
+            if target <= 1 {
+                position.scrollTo(edge: .leading)
+            } else if target >= extent.last - 1 {
+                position.scrollTo(edge: .trailing)
+            } else {
+                position.scrollTo(x: target)
+            }
+        }
+    }
+}
+#endif
+
+/// Between a shelf's title and its scroll view, whose own top margin is
+/// already the gap (room for the hover lift and the shadows). Apple TV keeps
+/// more, for the focused card's.
+#if os(tvOS)
+let shelfTitleSpacing: CGFloat = 14 * Metrics.scale
+#else
+let shelfTitleSpacing: CGFloat = 0
+#endif
+
+private struct PosterReservesLinesKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+extension EnvironmentValues {
+    /// Set on a shelf's LazyHStack: its `PosterCard`s keep room for a title of
+    /// two lines. The row takes the height of its first cards, and a later
+    /// title of two lines was cut, or made its cover smaller.
+    var posterReservesLines: Bool {
+        get { self[PosterReservesLinesKey.self] }
+        set { self[PosterReservesLinesKey.self] = newValue }
     }
 }
 
@@ -124,17 +239,17 @@ struct Shelf<Item: Identifiable, Card: View>: View {
     let title: String
     let items: [Item]
     /// Opened by « Tout afficher » in the header.
-    var seeAll: AnyView? = nil
+    var seeAll: LibraryRoute? = nil
     /// « Tout afficher » as an action instead (the page shows more in place).
     var onSeeAll: (() -> Void)? = nil
     @ViewBuilder var card: (Item) -> Card
 
     var body: some View {
         if !items.isEmpty {
-            VStack(alignment: .leading, spacing: 14 * Metrics.scale) {
+            VStack(alignment: .leading, spacing: shelfTitleSpacing) {
                 SectionHeader(title: title) {
                     if let seeAll {
-                        NavigationLink { seeAll } label: { seeAllLabel }
+                        NavigationLink(value: seeAll) { seeAllLabel }
                             .monoInlineActionStyle()
                     } else if let onSeeAll {
                         Button(action: onSeeAll) { seeAllLabel }
@@ -151,6 +266,7 @@ struct Shelf<Item: Identifiable, Card: View>: View {
                     LazyHStack(alignment: .top, spacing: 16 * Metrics.scale) {
                         ForEach(items) { card($0) }
                     }
+                    .environment(\.posterReservesLines, true)
                     .padding(.horizontal, Metrics.pagePadding)
                     // Room for the hover lift / focus scale and shadows.
                     .padding(.vertical, 14 * Metrics.scale)

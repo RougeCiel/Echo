@@ -6,8 +6,8 @@ public enum CatalogError: Error, LocalizedError, Sendable {
 
     public var errorDescription: String? {
         switch self {
-        case .http(let code): return "Le catalogue a répondu \(code)."
-        case .decoding(let what): return "Réponse du catalogue illisible (\(what))."
+        case .http(404): return "Introuvable dans le catalogue."
+        case .http, .decoding: return "Le catalogue ne répond pas pour l'instant. Réessayez dans un moment."
         }
     }
 }

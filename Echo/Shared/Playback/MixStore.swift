@@ -4,7 +4,7 @@ import Observation
 
 /// The mixes made for the listener (« Faits pour vous ») and the last
 /// « J'ai envie de… », made by `MixEngine` from snapshots of the stores and
-/// kept in Caches/Monochrome/personal-mixes.json. A mix on show stays until
+/// kept in Caches/Monochrome/personal-mixes-2.json. A mix on show stays until
 /// the next one is ready. Never stored in the library: a mix worth keeping is
 /// saved as a playlist.
 @MainActor
@@ -50,7 +50,7 @@ final class MixStore {
     private(set) var failed: Set<PersonalMix.Kind> = []
 
     /// The order of a refresh: the free ones first, then the catalog's.
-    static let refreshOrder: [PersonalMix.Kind] = [.onRepeat, .favorites, .fresh, .energy, .chill]
+    static let refreshOrder: [PersonalMix.Kind] = [.onRepeat, .favorites, .fresh, .discover, .energy, .chill]
     /// `MixCache.removed`'s key for « Retirer » in a « J'ai envie de… » result.
     private static let wishId = "wish"
 
@@ -68,11 +68,20 @@ final class MixStore {
     /// every source answered: one that came out too short is not asked again
     /// all day.
     @ObservationIgnored private var attempted: [PersonalMix.Kind: String] = [:]
+    /// Made before an import that changed the tastes: made again.
+    private var outdated: Set<PersonalMix.Kind> = []
 
     init(url: URL = MixStore.cacheURL, catalog: any MusicCatalog = Catalog.shared) {
         self.url = url
         loader = MixPoolLoader(catalog: catalog)
-        let cache = MixCache.load(from: url).pruned(now: Date())
+        var cache = MixCache.load(from: url).pruned(now: Date())
+        // The file of the earlier recipes: only what the listener did in it.
+        let earlier = url.deletingLastPathComponent().appendingPathComponent("personal-mixes.json")
+        if earlier != url, !FileManager.default.fileExists(atPath: url.path), FileManager.default.fileExists(atPath: earlier.path) {
+            let kept = MixCache.load(from: earlier).pruned(now: Date())
+            cache = MixCache(lastWish: kept.lastWish, removed: kept.removed)
+            if (try? cache.save(to: url)) != nil { try? FileManager.default.removeItem(at: earlier) }
+        }
         var mixes: [PersonalMix.Kind: GeneratedMix] = [:]
         for mix in cache.mixes { if let kind = mix.kind { mixes[kind] = mix } }
         self.mixes = mixes
@@ -84,7 +93,8 @@ final class MixStore {
     nonisolated static let cacheURL: URL =
         FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("Monochrome", isDirectory: true)
-            .appendingPathComponent("personal-mixes.json")
+            // A new name when the recipes change: yesterday's mixes are not kept.
+            .appendingPathComponent("personal-mixes-2.json")
 
     /// The mix of a kind as it may be shown and played: without the artists
     /// hidden since it was made, as the other shelves hide them at once.
@@ -120,6 +130,25 @@ final class MixStore {
         let releases = Self.homeReleases()
         await queued(()) { store in await store.run(releases, catalog: catalog) }
     }
+
+    /// An import brought in what the listener loves: every mix follows.
+    func tastesChanged() {
+        outdated = Set(mixes.keys)
+        // Written down: the app may close before Home makes them again.
+        for kind in mixes.keys { mixes[kind]?.period = "" }
+        persist()
+        attempted = [:]
+        tooFew = []
+    }
+
+    /// A mix on show no longer says what they listen to (`refresh` makes it again).
+    func isOutdated(_ kind: PersonalMix.Kind) -> Bool {
+        guard let mix = mixes[kind] else { return false }
+        return outdated.contains(kind)
+            || PersonalMix.isOutdated(kind, generatedAt: mix.generatedAt, history: LibraryStore.shared.library.history, now: Date())
+    }
+
+    var hasOutdated: Bool { mixes.keys.contains(where: isOutdated) }
 
     /// « Renouveler le mix »: a new draw now, after the refresh running if any.
     func renew(_ kind: PersonalMix.Kind) async -> Renewal {
@@ -227,14 +256,16 @@ final class MixStore {
         let period = PersonalMix.period(kind, now: now, calendar: .current)
         let old = mixes[kind]
         if mode == .scheduled {
-            if old?.period == period { return .unchanged }
-            if kind.usesCatalog, attempted[kind] == period { return .unchanged }
+            let isOutdated = isOutdated(kind)
+            if old?.period == period, !isOutdated { return .unchanged }
+            if kind.usesCatalog, attempted[kind] == period, !isOutdated { return .unchanged }
         }
         // A new draw bumps the reroll, a top-up keeps it; a new period starts again at 0.
-        let current = old.flatMap { $0.period == period ? $0.reroll : nil }
+        let current = old.flatMap { $0.period == period || $0.period.isEmpty ? $0.reroll : nil }
         let reroll: Int
         switch mode {
-        case .scheduled: reroll = 0
+        // Outdated within its period: another draw, or the same tracks could come back.
+        case .scheduled: reroll = current.map { $0 + 1 } ?? 0
         case .renew: reroll = current.map { $0 + 1 } ?? 0
         case .topUp: reroll = current ?? 0
         }
@@ -249,6 +280,7 @@ final class MixStore {
         var c = context(kind: kind, now: now)
         let plan = MixEngine.plan(kind, c, newReleases: releases.list ?? [], seed: seed)
         if kind == .fresh, mode != .topUp, var renewed = old, !plan.inputKey.isEmpty, renewed.inputKey == plan.inputKey {
+            outdated.remove(kind)
             // The same releases make the same mix: stamped for today; asked
             // for a new draw, nothing to fetch again.
             if mode == .renew { return .unchanged }
@@ -267,7 +299,8 @@ final class MixStore {
             pool = loaded.candidates
             degraded = loaded.isDegraded
             if loaded.failed > 0 { partial = true }
-            let lookups = MixEngine.genreLookups(pool, c)
+            // Découvertes asks for no style and no mood: nothing to look up.
+            let lookups = kind == .discover ? [] : MixEngine.genreLookups(pool, c)
             if !lookups.isEmpty {
                 guard let genres = await loader.genres(ofReleases: lookups) else { return .failed }
                 TasteStore.shared.learn(releaseGenres: genres)
@@ -303,8 +336,9 @@ final class MixStore {
         failed.remove(kind)
         // A new draw or a top-up that came out short leaves the mix on show alone.
         if mode != .scheduled, old != nil { return .failed }
-        // Too few tracks now: the old mix would only be stale.
-        attempted[kind] = period
+        // Too few tracks now: the old mix would only be stale. With nothing
+        // to ask the catalog yet (a new listener), tried again once there is.
+        if !plan.sources.isEmpty { attempted[kind] = period }
         mixes[kind] = nil
         tooFew.insert(kind)
         persist()
@@ -315,6 +349,7 @@ final class MixStore {
         var made = made
         made.reroll = reroll
         mixes[kind] = made
+        outdated.remove(kind)
         failed.remove(kind)
         tooFew.remove(kind)
         persist()
@@ -469,6 +504,7 @@ final class MixStore {
         let home = HomeModel.shared
         var names: [String: String] = [:]
         for genre in home.genres { names[genre.id] = genre.name }
+        for style in SubStyle.all { names[style.id] = style.name }
         let taste = TasteStore.shared
         let removedKeys = kind.map { MixCache(removed: removed).removedKeys($0.rawValue, now: now) } ?? []
         return MixContext(library: LibraryStore.shared.library, stats: StatsStore.shared.stats,
@@ -478,7 +514,7 @@ final class MixStore {
     }
 
     private static func songKey(_ track: Track) -> String {
-        TextNormalizer.songKey(title: track.title, artist: track.primaryArtist)
+        TextNormalizer.listeningKey(title: track.title, artist: track.primaryArtist)
     }
 
     // MARK: Storage

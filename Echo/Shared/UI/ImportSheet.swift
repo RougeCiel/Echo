@@ -55,7 +55,8 @@ struct ImportSheet: View {
         }
         .interactiveDismissDisabled(importer.isRunning)
         #if os(macOS)
-        .frame(minWidth: 480, minHeight: 560)
+        // Lower than the smallest window, title and buttons included.
+        .frame(minWidth: 480, minHeight: 420, idealHeight: 560)
         #endif
     }
 
@@ -65,89 +66,116 @@ struct ImportSheet: View {
 
     // MARK: Choices
 
+    @ViewBuilder
     private var choices: some View {
-        List {
-            #if os(iOS)
-            Section {
-                Button { importer.importAppleMusic() } label: {
-                    Label("Bibliothèque Apple Music de cet appareil", systemImage: "music.note.house")
-                        .foregroundStyle(Mono.foreground)
-                }
-                .monoRow()
-            } header: {
-                LibraryHeader("En un geste")
-            } footer: {
-                Text("Vos playlists, vos albums et vos titres favoris, tels que l'app Musique les montre sur cet appareil. Echo demande d'abord l'accès.")
-            }
-            #endif
-            Section {
-                HStack(spacing: 10) {
-                    Image(systemName: "link")
-                        .foregroundStyle(Mono.mutedForeground)
-                    TextField("Lien de la playlist ou de l'album", text: $link)
-                        .focused($linkFocused)
-                        .textContentType(.URL)
-                        .autocorrectionDisabled()
-                        #if os(iOS)
-                        .keyboardType(.URL)
-                        .textInputAutocapitalization(.never)
-                        #endif
-                        .submitLabel(.go)
-                        .onSubmit { if linkIsValid { importer.importLink(link) } }
-                    if link.isEmpty {
-                        PasteButton(payloadType: String.self) { strings in
-                            if let first = strings.first { link = first }
-                        }
-                        .labelStyle(.iconOnly)
-                        .buttonBorderShape(.capsule)
-                    } else {
-                        Button { link = "" } label: {
-                            Image(systemName: "xmark.circle.fill").foregroundStyle(Mono.mutedForeground)
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("Effacer")
-                    }
-                }
-                .monoRow()
-                Button {
-                    linkFocused = false
-                    importer.importLink(link)
-                } label: {
-                    Label("Importer le lien", systemImage: "arrow.down.circle")
-                        .foregroundStyle(linkIsValid ? Mono.foreground : Mono.mutedForeground)
-                }
-                .disabled(!linkIsValid)
-                .monoRow()
-            } header: {
-                LibraryHeader("Une playlist ou un album")
-            } footer: {
-                Text("Le lien de partage d'une playlist ou d'un album Spotify, Apple Music, YouTube Music ou Deezer. La playlist doit être publique.")
-            }
+        #if os(macOS)
+        // The cards of Réglages: a List on the Mac cuts each explanation
+        // after one line.
+        Form { choiceSections }
+            .formStyle(.grouped)
+            .scrollContentBackground(.hidden)
+        #else
+        List { choiceSections }
+            .scrollContentBackground(.hidden)
+        #endif
+    }
 
-            Section {
-                Button { choosingFiles = true } label: {
-                    Label("Choisir des fichiers…", systemImage: "doc.badge.plus").foregroundStyle(Mono.foreground)
+    private static let linkTitle = "Lien de la playlist ou de l'album"
+    /// iPhone, iPad: the field under the titles of the other rows.
+    #if os(iOS)
+    private static let linkSpacing: CGFloat = 16
+    #else
+    private static let linkSpacing: CGFloat = 10
+    #endif
+
+    @ViewBuilder
+    private var choiceSections: some View {
+        #if os(iOS)
+        Section {
+            Button { importer.importAppleMusic() } label: {
+                Label("Bibliothèque Apple Music de cet appareil", systemImage: "music.note.house")
+                    .foregroundStyle(Mono.foreground)
+            }
+            .monoRow()
+        } header: {
+            LibraryHeader("En un geste")
+        } footer: {
+            Text("Vos playlists, vos albums et vos titres favoris, tels que l'app Musique les montre sur cet appareil. Echo demande d'abord l'accès.")
+        }
+        #endif
+        Section {
+            HStack(spacing: Self.linkSpacing) {
+                Image(systemName: "link")
+                    .foregroundStyle(Mono.mutedForeground)
+                    #if os(iOS)
+                    .frame(width: 24)
+                    #endif
+                TextField(Self.linkTitle, text: $link, prompt: settingsPrompt(Self.linkTitle, mac: Self.linkTitle))
+                    #if os(macOS)
+                    // The form would write the name beside the field too.
+                    .labelsHidden()
+                    #endif
+                    .focused($linkFocused)
+                    .textContentType(.URL)
+                    .autocorrectionDisabled()
+                    #if os(iOS)
+                    .keyboardType(.URL)
+                    .textInputAutocapitalization(.never)
+                    #endif
+                    .submitLabel(.go)
+                    .onSubmit { if linkIsValid { importer.importLink(link) } }
+                if link.isEmpty {
+                    PasteButton(payloadType: String.self) { strings in
+                        if let first = strings.first { link = first }
+                    }
+                    .labelStyle(.iconOnly)
+                    .buttonBorderShape(.capsule)
+                } else {
+                    Button { link = "" } label: {
+                        Image(systemName: "xmark.circle.fill").foregroundStyle(Mono.mutedForeground)
+                    }
+                    .buttonStyle(.plain)
+                    .monoIconLabel("Effacer")
+                }
+            }
+            .monoRow()
+            Button {
+                linkFocused = false
+                importer.importLink(link)
+            } label: {
+                Label("Importer le lien", systemImage: "arrow.down.circle")
+                    .foregroundStyle(linkIsValid ? Mono.foreground : Mono.mutedForeground)
+            }
+            .disabled(!linkIsValid)
+            .monoRow()
+        } header: {
+            LibraryHeader("Une playlist ou un album")
+        } footer: {
+            Text("Le lien de partage d'une playlist ou d'un album Spotify, Apple Music, YouTube Music ou Deezer. La playlist doit être publique.")
+        }
+
+        Section {
+            Button { choosingFiles = true } label: {
+                Label("Choisir des fichiers…", systemImage: "doc.badge.plus").foregroundStyle(Mono.foreground)
+            }
+            .monoRow()
+            ForEach(Self.guides, id: \.title) { guide in
+                DisclosureGroup {
+                    Text(guide.steps)
+                        .font(MonoFont.secondary)
+                        .foregroundStyle(Mono.mutedForeground)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.vertical, 4)
+                } label: {
+                    Text(guide.title).foregroundStyle(Mono.foreground)
                 }
                 .monoRow()
-                ForEach(Self.guides, id: \.title) { guide in
-                    DisclosureGroup {
-                        Text(guide.steps)
-                            .font(MonoFont.secondary)
-                            .foregroundStyle(Mono.mutedForeground)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .padding(.vertical, 4)
-                    } label: {
-                        Text(guide.title).foregroundStyle(Mono.foreground)
-                    }
-                    .monoRow()
-                }
-            } header: {
-                LibraryHeader("Toute une bibliothèque")
-            } footer: {
-                Text("Titres aimés, albums, artistes et playlists sont retrouvés dans le catalogue d'Echo, sinon sur YouTube ou SoundCloud : aucun titre n'est laissé de côté. Aucun compte n'est nécessaire, et rien n'est ajouté deux fois.")
             }
+        } header: {
+            LibraryHeader("Toute une bibliothèque")
+        } footer: {
+            Text("Titres aimés, albums, artistes et playlists sont retrouvés dans le catalogue d'Echo, sinon sur YouTube ou SoundCloud : aucun titre n'est laissé de côté. Aucun compte n'est nécessaire, et rien n'est ajouté deux fois.")
         }
-        .scrollContentBackground(.hidden)
     }
 
     #if os(macOS)

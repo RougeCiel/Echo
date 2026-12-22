@@ -75,6 +75,9 @@ public struct Playlist: Codable, Hashable, Sendable, Identifiable {
     /// The songs its source had at the last import: a song the listener
     /// removed since is not added back.
     public var importedTrackIds: [String]?
+    /// When each song joined the library it was imported from, by track id;
+    /// nil when its source did not say (or an older build imported it).
+    public var addedDates: [String: Date]?
 
     public init(id: UUID = UUID(), name: String, notes: String? = nil, tracks: [Track] = [], createdAt: Date = Date(),
                 source: PlaylistSource? = nil) {
@@ -90,6 +93,14 @@ public struct Playlist: Codable, Hashable, Sendable, Identifiable {
     /// The catalog's cover of a saved catalog playlist; nil: show `artworkURLs`.
     public var coverURL: URL? { source?.pictureURL }
     public var isHandMade: Bool { source == nil }
+    /// The year a playlist sums up, from its name (« Replay 2026 », « 2024 »,
+    /// « Été 2019 »); the last one of several, nil when it names none.
+    public func year(now: Date = Date()) -> Int? {
+        let current = Calendar(identifier: .gregorian).component(.year, from: now)
+        return name.split(whereSeparator: { !$0.isNumber })
+            .compactMap { $0.count == 4 ? Int($0) : nil }
+            .filter { (2000...current).contains($0) }.max()
+    }
     /// Changed in Echo since its last import (or never imported).
     public var isEditedSinceImport: Bool { importedAt.map { updatedAt.timeIntervalSince($0) > 1 } ?? true }
 
@@ -370,6 +381,29 @@ public struct UserLibrary: Codable, Equatable, Sendable {
         return true
     }
 
+    /// The playlists an import wrote: their own dates are the import's, and
+    /// say nothing of when their songs were liked. Older imports left no
+    /// `importedAt`, but gave all their playlists the same instant, which two
+    /// made by hand never share.
+    public var importedPlaylists: Set<UUID> {
+        var instants: [Date: Int] = [:]
+        for p in playlists { for date in Set([p.createdAt, p.updatedAt]) { instants[date, default: 0] += 1 } }
+        let albums = Set(folders.first { $0.id == WebLibraryImport.offCatalogFolderId }?.playlistIds ?? [])
+        return Set(playlists.filter { p in
+            p.isHandMade && (p.importedAt != nil || albums.contains(p.id)
+                || p.id.uuidString == WebLibraryImport.appleOtherSongsPlaylistId || (instants[p.createdAt] ?? 0) > 1 || (instants[p.updatedAt] ?? 0) > 1)
+        }.map(\.id))
+    }
+
+    /// The dates an import read for the songs of its playlists, also given to
+    /// the playlists it left as they were. Not an edit: `updatedAt` stays.
+    public mutating func adoptAddedDates(from imported: [Playlist]) {
+        for new in imported {
+            guard let dates = new.addedDates, let i = playlists.firstIndex(where: { $0.id == new.id }) else { continue }
+            playlists[i].addedDates = (playlists[i].addedDates ?? [:]).merging(dates) { _, new in new }
+        }
+    }
+
     /// « Playlist 1 », « Playlist 2 »… the first number not taken.
     public var defaultPlaylistName: String {
         let names = Set(playlists.map(\.name))
@@ -403,6 +437,10 @@ public struct UserLibrary: Codable, Equatable, Sendable {
         var playlist = playlists.remove(at: i)
         playlist.tracks += tracks
         playlist.updatedAt = date
+        // Each on its own date: the others of the list were not added today.
+        var dates = playlist.addedDates ?? [:]
+        for t in tracks { dates[t.id] = max(dates[t.id] ?? .distantPast, date) }
+        if !tracks.isEmpty { playlist.addedDates = dates }
         playlists.insert(playlist, at: 0)
     }
 
@@ -754,8 +792,15 @@ extension UserLibrary {
 
         var playlists: [UUID: Playlist] = [:]
         for playlist in libraries.flatMap(\.playlists) {
-            if let kept = playlists[playlist.id], kept.updatedAt >= playlist.updatedAt { continue }
-            playlists[playlist.id] = playlist
+            var latest = playlist
+            if let kept = playlists[playlist.id] {
+                if kept.updatedAt >= playlist.updatedAt { latest = kept }
+                // Known to one device only (it read them later): kept.
+                if kept.addedDates != nil || playlist.addedDates != nil {
+                    latest.addedDates = (kept.addedDates ?? [:]).merging(playlist.addedDates ?? [:]) { a, b in max(a, b) }
+                }
+            }
+            playlists[playlist.id] = latest
         }
         out.playlists = playlists.values
             .filter { p in removed["playlist:\(p.id)"].map { $0 < p.updatedAt } ?? true }

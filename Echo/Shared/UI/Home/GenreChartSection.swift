@@ -49,6 +49,7 @@ struct GenreChartSection: View {
                     ForEach(model.chartGenres) { g in
                         Button(g.name) { model.selectedGenreId = g.id }
                             .buttonStyle(MonoPillButtonStyle(selected: g.id == genre?.id))
+                            .accessibilityAddTraits(g.id == genre?.id ? .isSelected : [])
                             .id(g.id)
                     }
                 }
@@ -67,6 +68,16 @@ struct GenreChartSection: View {
         }
     }
 
+    /// « Top 20 »: beside the play discs « du jour » was cut, and in larger
+    /// text the number with it. Apple TV has the room.
+    private static func topTitle(_ count: Int) -> String {
+        #if os(tvOS)
+        return "Top \(count) du jour"
+        #else
+        return "Top \(count)"
+        #endif
+    }
+
     /// The genre's colour, its picture, its name and the play buttons.
     private func banner(_ genre: Genre) -> some View {
         let color = GenrePalette.color(for: genre)
@@ -76,12 +87,15 @@ struct GenreChartSection: View {
                 .frame(width: 64 * Metrics.scale, height: 64 * Metrics.scale)
                 .shadow(color: .black.opacity(0.3), radius: 8, y: 4)
             VStack(alignment: .leading, spacing: 2 * Metrics.scale) {
-                Text(tracks.isEmpty ? "Classement du jour" : "Top \(tracks.count) du jour")
+                Text(tracks.isEmpty ? "Classement du jour" : Self.topTitle(tracks.count))
                     .font(MonoFont.eyebrow)
                     .textCase(.uppercase)
                     .tracking(0.6)
                     .foregroundStyle(.white.opacity(0.75))
                     .lineLimit(1)
+                    #if !os(tvOS)
+                    .minimumScaleFactor(0.7)
+                    #endif
                 Text(genre.name)
                     .font(MonoFont.sectionTitle)
                     .foregroundStyle(.white)

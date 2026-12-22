@@ -20,7 +20,7 @@ struct GenreView: View {
                 if let feed {
                     chart
                     Shelf(title: "Albums populaires", items: feed.releases) { release in
-                        NavigationLink(value: release) { PosterCard(release: release, width: HomeMetrics.largePoster) }
+                        NavigationLink(value: release) { ReleaseCard(release: release, width: HomeMetrics.largePoster) }
                             .buttonStyle(MonoTileButtonStyle())
                     }
                     Shelf(title: "Playlists", items: feed.playlists) { playlist in
@@ -28,8 +28,10 @@ struct GenreView: View {
                             .buttonStyle(MonoTileButtonStyle())
                     }
                     Shelf(title: "Artistes", items: feed.artists) { artist in
-                        NavigationLink(value: ArtistLink(id: artist.id)) { PosterCard(artist: artist) }
-                            .buttonStyle(MonoTileButtonStyle())
+                        NavigationLink(value: ArtistLink(id: artist.id)) {
+                            ArtistCard(name: artist.name, avatarURL: artist.avatarURL, id: artist.id, width: HomeMetrics.poster)
+                        }
+                        .buttonStyle(MonoTileButtonStyle())
                     }
                 } else if let error {
                     VStack(spacing: 14 * Metrics.scale) {
@@ -123,6 +125,7 @@ struct GenreView: View {
                 Button { player.playShuffled(tracks) } label: { Label("Aléatoire", systemImage: "shuffle") }
                     .monoSecondaryButtonStyle()
             }
+            .monoActionRow()
             .disabled(tracks.isEmpty)
         }
     }

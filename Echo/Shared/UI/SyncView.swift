@@ -150,6 +150,8 @@ struct SyncView: View {
             #else
             LabeledContent("Nom") {
                 TextField("Nom", text: $center.deviceName)
+                    // The row already says it: the Mac wrote « Nom » twice.
+                    .labelsHidden()
                     .multilineTextAlignment(.trailing)
                     .autocorrectionDisabled()
             }
@@ -210,6 +212,9 @@ struct SyncView: View {
                 .background(Circle().fill(Mono.foreground))
             Text(text).font(MonoFont.secondary).foregroundStyle(Mono.foreground)
                 .fixedSize(horizontal: false, vertical: true)
+                // The line between two steps starts under the text, not in
+                // the middle of the number's disc.
+                .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
         }
         .padding(.vertical, 2)
         .monoRow()

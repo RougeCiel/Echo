@@ -31,9 +31,12 @@ struct EqualizerView: View {
                     HStack {
                         Slider(value: $store.settings.preamp, in: EqualizerSettings.preampRange, step: 0.5)
                             .frame(maxWidth: 260)
+                            .padding(.leading, 12)
                         Text(Self.db(store.settings.preamp))
                             .monospacedDigit()
                             .foregroundStyle(Mono.mutedForeground)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.6)
                             .frame(width: 64, alignment: .trailing)
                     }
                 }
@@ -43,14 +46,6 @@ struct EqualizerView: View {
                 }
                 .monoRow()
                 #endif
-            } header: {
-                // On Apple TV the side pane already says « Égaliseur ».
-                #if !os(tvOS)
-                Text("Égaliseur")
-                    .font(MonoFont.eyebrow)
-                    .textCase(.uppercase)
-                    .foregroundStyle(Mono.mutedForeground)
-                #endif
             } footer: {
                 SettingsFooter(Self.preampHelp)
             }
@@ -58,7 +53,17 @@ struct EqualizerView: View {
 
             Section {
                 bands
-                    .opacity(store.settings.enabled ? 1 : 0.4)
+                    #if !os(tvOS)
+                    // A veil of the card's colour, not an opacity: that one
+                    // faded each layer, and the tracks showed through the thumbs.
+                    .overlay {
+                        if !store.settings.enabled {
+                            Mono.card.opacity(0.6).allowsHitTesting(false)
+                        }
+                    }
+                    // The line under them from their edge, not from their first label.
+                    .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
+                    #endif
                     .monoRow()
                 Button("Remettre à zéro") { store.settings.apply(EqualizerPreset.all[0]); store.settings.preamp = 0 }
                     .monoRow()
@@ -84,6 +89,7 @@ struct EqualizerView: View {
         }) {
             TVBandEditor(band: $editedBand)
                 .preferredColorScheme(.dark)
+                .remotePlayPause()
         }
         #endif
     }
@@ -125,7 +131,8 @@ struct EqualizerView: View {
                         editing = true
                     } label: {
                         TVBandColumn(gain: store.settings.gains.indices.contains(i) ? store.settings.gains[i] : 0,
-                                     label: Self.hz(frequency), height: 220, barWidth: 26)
+                                     label: Self.hz(frequency), height: 220, barWidth: 26,
+                                     dimmed: !store.settings.enabled)
                             .frame(width: 56)
                     }
                     .buttonStyle(TVBandButtonStyle())
@@ -141,22 +148,47 @@ struct EqualizerView: View {
     }
     #else
     /// Spread across the card when they fit (a wide iPad or Mac window),
-    /// scrolling sideways only when they do not.
+    /// scrolling sideways only when they do not, with an indicator: the row
+    /// could end on a whole slider, as if there were no more.
     private var bands: some View {
         ViewThatFits(in: .horizontal) {
             bandRow(spread: true)
-            ScrollView(.horizontal, showsIndicators: false) {
+            ScrollView(.horizontal) {
                 bandRow(spread: false)
+                    #if os(macOS)
+                    // The scroll bar stays below the frequencies.
+                    .padding(.bottom, 10)
+                    #endif
             }
+            .scrollIndicators(.visible)
+            .scrollIndicatorsFlash(onAppear: true)
         }
     }
 
     private func bandRow(spread: Bool) -> some View {
         // Spread: tight gaps, the columns share out the rest of the card.
-        HStack(alignment: .bottom, spacing: spread ? 4 : (store.settings.bandCount > 16 ? 6 : 12)) {
+        #if os(iOS)
+        let spacing: CGFloat = spread ? 4 : 0
+        #else
+        let spacing: CGFloat = spread ? 4 : 8
+        #endif
+        return HStack(alignment: .bottom, spacing: spacing) {
             ForEach(Array(store.settings.frequencies.enumerated()), id: \.offset) { i, frequency in
-                BandSlider(gain: gainBinding(i), label: Self.hz(frequency))
-                    .frame(maxWidth: spread ? .infinity : nil)
+                let band = BandSlider(gain: gainBinding(i), label: Self.hz(frequency))
+                    // Columns of a set width: larger, the frequencies overlap.
+                    .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+                if spread {
+                    band.frame(maxWidth: .infinity)
+                } else {
+                    #if os(iOS)
+                    // Half a slider at the edge, whatever the phone's width.
+                    band.containerRelativeFrame(.horizontal) { width, _ in
+                        width / ((width / 44).rounded(.down) + 0.5)
+                    }
+                    #else
+                    band
+                    #endif
+                }
             }
         }
         .padding(.vertical, 8)
@@ -170,8 +202,11 @@ struct EqualizerView: View {
     }
 
     static func hz(_ f: Double) -> String {
-        f >= 1000 ? String(format: f >= 10_000 || f.truncatingRemainder(dividingBy: 1000) == 0 ? "%.0fk" : "%.1fk", f / 1000)
-            .replacingOccurrences(of: ".", with: ",") : String(Int(f))
+        guard f >= 1000 else { return String(Int(f)) }
+        // Rounded before choosing the format: « 5k », not « 5,0k », for 5 024 Hz.
+        let k = f >= 10_000 ? (f / 1000).rounded() : (f / 100).rounded() / 10
+        return String(format: k == k.rounded() ? "%.0fk" : "%.1fk", k)
+            .replacingOccurrences(of: ".", with: ",")
     }
 }
 
@@ -193,8 +228,15 @@ private struct BandSlider: View {
                 // and scrolling mid-drag, cancelling it.
                 .lineLimit(1)
                 .minimumScaleFactor(0.7)
+                #if os(macOS)
+                // Narrower: the 16 bands fit the window at its default size.
+                .frame(width: 32)
+                #else
                 .frame(width: 36)
+                #endif
             Slider(value: $gain, in: EqualizerSettings.gainRange)
+                // In the Mac's form, room was kept for a label: half a slider.
+                .labelsHidden()
                 .frame(width: height)
                 .rotationEffect(.degrees(-90))
                 .frame(width: 28, height: height)
@@ -230,6 +272,8 @@ private struct TVBandColumn: View {
     var active = false
     /// In the editor: the up and down arrows around the band changed.
     var editor = false
+    /// The equalizer is off: faded, but not the focused band.
+    var dimmed = false
     @Environment(\.monoFocused) private var focused
 
     var body: some View {
@@ -257,6 +301,7 @@ private struct TVBandColumn: View {
         }
         .font(MonoFont.caption)
         .foregroundStyle(Mono.foreground)
+        .opacity(dimmed && !lit ? 0.4 : 1)
         .animation(.easeOut(duration: 0.15), value: gain)
     }
 }
@@ -303,7 +348,7 @@ private struct TVBandEditor: View {
         VStack(spacing: 50) {
             VStack(spacing: 12) {
                 Text("Égaliseur").font(MonoFont.eyebrow).textCase(.uppercase).foregroundStyle(Mono.mutedForeground)
-                Text("\(EqualizerView.hz(settings.frequencies[min(band, count - 1)])) Hz · \(EqualizerView.db(gain))")
+                Text("\(frequencyTitle(settings.frequencies[min(band, count - 1)])) · \(EqualizerView.db(gain))")
                     .font(MonoFont.pageTitle)
                     .monospacedDigit()
                     .foregroundStyle(Mono.foreground)
@@ -342,6 +387,12 @@ private struct TVBandEditor: View {
         .padding(Metrics.pagePadding)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Mono.background.ignoresSafeArea())
+    }
+
+    /// « 1,3 kHz », « 500 Hz ».
+    private func frequencyTitle(_ f: Double) -> String {
+        let short = EqualizerView.hz(f)
+        return short.hasSuffix("k") ? "\(short.dropLast()) kHz" : "\(short) Hz"
     }
 
     private var gain: Double {

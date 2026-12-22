@@ -51,6 +51,23 @@ final class LyricsTests: XCTestCase {
         XCTAssertEqual(LyricsClient.cleanTitle("Stress ft. Someone"), "Stress")
     }
 
+    func testSiteTrackNamedArtistThenTitle() async throws {
+        let song = Track(id: SoundCloudTrack.idPrefix + "42", title: "Stromae - Papaoutai", artists: [ArtistRef(id: "2", name: "Casablanca Records")], duration: 232)
+        let named = try XCTUnwrap(LyricsClient.nameInTitle(of: song))
+        XCTAssertEqual(named.artist, "Stromae")
+        XCTAssertEqual(named.title, "Papaoutai")
+        // A catalog track keeps its own title and artist.
+        XCTAssertNil(LyricsClient.nameInTitle(of: Track(id: "3", title: "Alive - Live", artists: [ArtistRef(id: "4", name: "Daft Punk")], duration: 200)))
+
+        let stub = LRCLIBStub(get: (200, #"{"duration":232,"instrumental":false,"plainLyrics":null,"syncedLyrics":"[00:01.00]Où t'es"}"#))
+        let lyrics = try await LyricsClient(transport: stub, cacheDirectory: nil).lyrics(for: song)
+        XCTAssertEqual(lyrics?.lines.first?.text, "Où t'es")
+        let query = URLComponents(url: try XCTUnwrap(stub.urls.first), resolvingAgainstBaseURL: false)?.queryItems ?? []
+        XCTAssertEqual(query.first { $0.name == "artist_name" }?.value, "Stromae")
+        XCTAssertEqual(query.first { $0.name == "track_name" }?.value, "Papaoutai")
+        XCTAssertEqual(stub.urls.count, 1)
+    }
+
     func testExactLookupWithSyncedLyrics() async throws {
         let stub = LRCLIBStub(get: (200, #"{"duration":221,"instrumental":false,"plainLyrics":"Only love","syncedLyrics":"[00:01.00]Only love"}"#))
         let client = LyricsClient(transport: stub, cacheDirectory: nil)

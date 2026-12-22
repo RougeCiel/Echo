@@ -37,8 +37,10 @@ struct DiscographyView: View {
             VStack(alignment: .leading, spacing: 8 * Metrics.scale) {
                 TVPageTitle("Discographie")
                 controls
+                // The years are not pinned: under a clear navigation bar a
+                // pinned one was a dark band across the covers.
                 LazyVGrid(columns: columns,
-                          alignment: .leading, spacing: 20 * Metrics.scale, pinnedViews: pinned) {
+                          alignment: .leading, spacing: 20 * Metrics.scale) {
                     ForEach(sections) { section in
                         Section {
                             ForEach(section.releases) { r in
@@ -60,6 +62,7 @@ struct DiscographyView: View {
         .scrollIndicators(.hidden)
         .background(Mono.background.ignoresSafeArea())
         .monoNavigationTitle("Discographie")
+        .settingsTitleEdge()
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         #endif
@@ -131,14 +134,6 @@ struct DiscographyView: View {
         return inside.isEmpty ? nil : inside
     }
 
-    private var pinned: PinnedScrollableViews {
-        #if os(tvOS)
-        []
-        #else
-        .sectionHeaders
-        #endif
-    }
-
     private var controls: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8 * Metrics.scale) {
@@ -147,6 +142,7 @@ struct DiscographyView: View {
                     ForEach(filters) { f in
                         Button(f.rawValue) { withAnimation(.easeInOut(duration: 0.2)) { filter = f } }
                             .buttonStyle(MonoPillButtonStyle(selected: filter == f))
+                            .accessibilityAddTraits(filter == f ? .isSelected : [])
                     }
                 }
                 Menu {
@@ -192,6 +188,5 @@ struct DiscographyView: View {
             Spacer()
         }
         .padding(.vertical, 8 * Metrics.scale)
-        .background(Mono.background.opacity(0.92))
     }
 }

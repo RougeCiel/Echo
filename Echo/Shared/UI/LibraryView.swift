@@ -35,18 +35,19 @@ struct LibraryDestination: View {
 }
 
 /// The Bibliothèque tab, as Home is laid out: chips (Playlists, Albums,
-/// Artistes), four tiles (Titres aimés, Téléchargements, Historique, Récap),
+/// Artistes), four tiles (Titres aimés, Téléchargés, Historique, Récap),
 /// the playlists as large covers, then what was played last, the albums and
 /// the artists. A chip shows one kind alone.
 struct LibraryView: View {
     @State private var store = LibraryStore.shared
     @State private var ownPath = NavigationPath()
-    /// Apple TV: the root view owns the stack, so BACK from the tab bar
-    /// closes the page on top instead of leaving the app.
+    /// The root view owns the stack: links from the full player open
+    /// on it, and on Apple TV BACK from the tab bar closes the page on top
+    /// instead of leaving the app.
     private let outerPath: Binding<NavigationPath>?
     @State private var naming: PlaylistNaming?
     @State private var importer = LibraryImporter.shared
-    @State private var query = ""
+    @SearchText private var query
     @State private var scope: LibraryScope = .all
     @State private var filter: LibraryFilter?
     #if !os(tvOS)
@@ -70,43 +71,44 @@ struct LibraryView: View {
         NavigationStack(path: path) {
             Group {
                 if isSearching {
-                    List {
-                        #if os(tvOS)
-                        LibrarySearchResults(results: LibrarySearch.search(query, in: library), scope: $scope)
-                        #else
-                        if let results {
-                            LibrarySearchResults(results: results, scope: $scope)
-                        }
-                        #endif
+                    #if os(tvOS)
+                    searchList
+                    #else
+                    // The scopes in the page. `searchScopes` puts them in the
+                    // bar: the Mac's window grew, and on iPhone the room they
+                    // would take swallowed the touches meant for the chips.
+                    VStack(spacing: 0) {
+                        scopePills
+                        searchList
                     }
-                    #if !os(tvOS)
-                    .scrollContentBackground(.hidden)
                     #endif
                 } else {
                     collection
                 }
             }
             .background(Mono.background.ignoresSafeArea())
+            .macPlayerBar()
             // Apple TV: the tab names the page; the bar's title would float,
             // faded, over the chips and tiles.
             .monoNavigationTitle("Bibliothèque")
+            .sectionTitleDisplay()
             // tvOS: a search field and its keyboard above the library would
             // come first, and take the focus; « Rechercher » in the chips
             // opens the search on a page of its own (LibrarySearchPage).
             #if !os(tvOS)
-            .searchable(text: $query, prompt: "Dans la bibliothèque")
-            .searchScopes($scope, activation: .onSearchPresentation) {
-                ForEach(LibraryScope.allCases) { Text($0.rawValue).tag($0) }
-            }
+            .modifier(LibrarySearchField(query: $query))
             .task(id: "\(libraryRevision)|\(query)") { await search() }
             .onChange(of: store.library) { if isSearching { libraryRevision += 1 } }
+            // The next search starts from everything, not from the scope the
+            // last one ended in.
+            .onChange(of: isSearching) { _, searching in if !searching { scope = .all } }
             #endif
-            .navigationDestination(for: LibraryRoute.self) { LibraryDestination(route: $0) }
-            .navigationDestination(for: Release.self) { ReleaseView(releaseId: $0.id, preview: $0) }
-            .navigationDestination(for: ArtistLink.self) { ArtistView(artistId: $0.id) }
-            .navigationDestination(for: DiscographyLink.self) { DiscographyView(artist: $0.artist, filter: $0.filter) }
-            .navigationDestination(for: Genre.self) { GenreView(genre: $0) }
-            .navigationDestination(for: CatalogPlaylist.self) { CatalogPlaylistView(playlist: $0) }
+            .navigationDestination(for: LibraryRoute.self) { LibraryDestination(route: $0).macPlayerBar() }
+            .navigationDestination(for: Release.self) { ReleaseView(releaseId: $0.id, preview: $0).macPlayerBar() }
+            .navigationDestination(for: ArtistLink.self) { ArtistView(artistId: $0.id).macPlayerBar() }
+            .navigationDestination(for: DiscographyLink.self) { DiscographyView(artist: $0.artist, filter: $0.filter).macPlayerBar() }
+            .navigationDestination(for: Genre.self) { GenreView(genre: $0).macPlayerBar() }
+            .navigationDestination(for: CatalogPlaylist.self) { CatalogPlaylistView(playlist: $0).macPlayerBar() }
             // A playlist made here opens.
             .playlistNaming($naming, showsShortcuts: true) { path.wrappedValue.append(LibraryRoute.playlist($0)) }
             #if !os(tvOS)
@@ -129,7 +131,7 @@ struct LibraryView: View {
                     } label: {
                         Image(systemName: "plus")
                     }
-                    .accessibilityLabel("Ajouter")
+                    .monoIconLabel("Ajouter")
                 }
             }
             .sheet(isPresented: $importer.isPresented, onDismiss: {
@@ -151,6 +153,60 @@ struct LibraryView: View {
             #endif
         }
     }
+
+    /// The matches for the search.
+    private var searchList: some View {
+        #if os(tvOS)
+        List {
+            LibrarySearchResults(results: LibrarySearch.search(query, in: library), scope: $scope)
+        }
+        #else
+        // As Rechercher's results, not a List: on the Mac, made empty then
+        // filled with the first matches, it kept rows a line high.
+        ScrollViewReader { proxy in
+            ScrollView {
+                if let results {
+                    LazyVStack(alignment: .leading, spacing: 2) {
+                        LibrarySearchResults(results: results, scope: $scope)
+                    }
+                    .padding(.horizontal, Metrics.pagePadding - 12)
+                    .padding(.bottom, 16)
+                    .id(Self.topID)
+                }
+            }
+            #if os(iOS)
+            .scrollDismissesKeyboard(.immediately)
+            #endif
+            // Another scope starts from its top.
+            .onChange(of: scope) { proxy.scrollTo(Self.topID, anchor: .top) }
+        }
+        #endif
+    }
+
+    #if !os(tvOS)
+    /// What the search looks in, above its matches.
+    private var scopePills: some View {
+        ScrollViewReader { proxy in
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(LibraryScope.allCases) { s in
+                        Button(s.rawValue) { scope = s }
+                            .buttonStyle(MonoPillButtonStyle(selected: scope == s))
+                            .accessibilityAddTraits(scope == s ? .isSelected : [])
+                            .id(s)
+                    }
+                }
+                .padding(.horizontal, Metrics.pagePadding)
+                .padding(.vertical, 10)
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            // The last one starts cut at a phone's edge.
+            .onChange(of: scope) { _, s in
+                withAnimation(.easeInOut(duration: 0.25)) { proxy.scrollTo(s, anchor: .center) }
+            }
+        }
+    }
+    #endif
 
     #if !os(tvOS)
     /// The matches, once typing pauses, searched off the main thread.
@@ -176,6 +232,9 @@ struct LibraryView: View {
                 collectionContent
             }
             .scrollIndicators(.hidden)
+            #if os(iOS)
+            .modifier(HardTopEdge())
+            #endif
             // A chip, or « Tout afficher » low on the page: the new list from its top.
             .onChange(of: filter) { proxy.scrollTo(Self.topID, anchor: .top) }
         }
@@ -189,6 +248,9 @@ struct LibraryView: View {
                                                       .albums: library.savedReleases.count,
                                                       .artists: library.followedArtists.count])
                 .padding(.bottom, -Metrics.sectionSpacing * 0.4)
+                // Within what is scrolled to: outside, the page jumped by as
+                // much when a chip was chosen.
+                .padding(.top, 4 * Metrics.scale)
                 .id(Self.topID)
             switch filter {
             case nil:
@@ -208,7 +270,6 @@ struct LibraryView: View {
                 FollowedArtistsGrid()
             }
         }
-        .padding(.top, 4 * Metrics.scale)
         .padding(.bottom, 32 * Metrics.scale)
     }
 
@@ -260,6 +321,55 @@ struct LibraryView: View {
     }
 }
 
+#if !os(tvOS)
+/// The library's search field. Its scopes are in the page.
+private struct LibrarySearchField: ViewModifier {
+    @Binding var query: String
+
+    func body(content: Content) -> some View {
+        #if os(iOS)
+        // Always in view: once hidden with the large title, the field still
+        // took the touches meant for the chips under the bar.
+        content.searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always),
+                           prompt: "Dans la bibliothèque")
+            .keepsTabsWhileSearching()
+            .textInputAutocapitalization(.never)
+            .autocorrectionDisabled()
+        #else
+        content.searchable(text: $query, prompt: "Dans la bibliothèque")
+        #endif
+    }
+}
+#endif
+
+#if os(iOS)
+extension View {
+    /// iPad: an active search hid the tabs and the title, with no « Annuler »;
+    /// only erasing the text brought them back.
+    @ViewBuilder
+    func keepsTabsWhileSearching() -> some View {
+        if #available(iOS 17.1, *), UIDevice.current.userInterfaceIdiom == .pad {
+            searchPresentationToolbarBehavior(.avoidHidingContent)
+        } else {
+            self
+        }
+    }
+}
+
+/// iOS 26: what scrolls up stops on a firm edge under the bar and its search
+/// field; the soft one left names readable through the field.
+struct HardTopEdge: ViewModifier {
+    var active = true
+
+    func body(content: Content) -> some View {
+        if #available(iOS 26.0, *) {
+            content.scrollEdgeEffectStyle(active ? .hard : nil, for: .top)
+        } else {
+            content
+        }
+    }
+}
+#endif
 
 /// What the library search looks in.
 enum LibraryScope: String, CaseIterable, Identifiable {
@@ -272,7 +382,7 @@ enum LibraryScope: String, CaseIterable, Identifiable {
 /// then the matches.
 private struct LibrarySearchPage: View {
     @State private var store = LibraryStore.shared
-    @State private var query = ""
+    @SearchText private var query
     @State private var scope: LibraryScope = .all
 
     var body: some View {
@@ -303,11 +413,8 @@ private struct LibrarySearchResults: View {
     @Binding var scope: LibraryScope
 
     /// Nothing in the scope chosen (« Playlists » while only tracks match):
-    /// on Apple TV, a page blank under the keyboard otherwise.
+    /// a blank page otherwise.
     private var shownEmpty: Bool {
-        #if !os(tvOS)
-        return results.isEmpty
-        #else
         switch scope {
         case .all: return results.isEmpty
         case .tracks: return results.tracks.isEmpty
@@ -315,14 +422,15 @@ private struct LibrarySearchResults: View {
         case .artists: return results.artists.isEmpty
         case .playlists: return results.playlists.isEmpty
         }
-        #endif
     }
 
     var body: some View {
         let all = scope == .all
         if shownEmpty {
             MonoMessage(symbol: "magnifyingglass", title: "Aucun résultat",
-                        message: "Rien de tel dans vos titres aimés, playlists, albums, artistes ou votre historique.")
+                        message: all || results.isEmpty
+                            ? "Rien de tel dans vos titres aimés, playlists, albums, artistes ou votre historique."
+                            : "Rien dans « \(scope.rawValue) ». Essayez « Tout ».")
                 .frame(maxWidth: .infinity)
                 .padding(.top, 40)
                 .listRowBackground(Color.clear)
@@ -333,7 +441,7 @@ private struct LibrarySearchResults: View {
         if (all || scope == .tracks) && !results.tracks.isEmpty {
             Section {
                 ForEach(all ? Array(results.tracks.prefix(5)) : results.tracks) { track in
-                    TrackButton(track: track, queue: results.tracks).monoRow()
+                    TrackButton(track: track, queue: results.tracks)
                 }
                 if all && results.tracks.count > 5 {
                     #if os(tvOS)
@@ -344,48 +452,59 @@ private struct LibrarySearchResults: View {
                     }
                     .libraryListRow()
                     #else
-                    Button("Afficher les \(Format.number(results.tracks.count)) titres") { withAnimation { scope = .tracks } }
-                        .foregroundStyle(Mono.mutedForeground)
-                        .monoRow()
+                    Button { scope = .tracks } label: {
+                        Text("Afficher les \(Format.number(results.tracks.count)) titres")
+                            .monoMutedLinkForeground()
+                            .padding(.vertical, 4)
+                            .searchRowLabel()
+                    }
+                    .buttonStyle(MonoRowButtonStyle())
                     #endif
                 }
-            } header: { LibraryHeader("Titres").libraryHeaderInsets() }
+            } header: { LibrarySearchHeader("Titres") }
         }
         if (all || scope == .albums) && !results.releases.isEmpty {
             Section {
                 ForEach(results.releases) { release in
                     NavigationLink(value: release) {
                         ResultRow(title: release.title, detail: release.artistLine, artwork: release.artworkURL)
-                            .libraryRowLabel()
+                            .searchRowLabel()
                     }
-                    .libraryListRow()
-                    .monoRow()
+                    .searchRow()
                 }
-            } header: { LibraryHeader("Albums").libraryHeaderInsets() }
+            } header: { LibrarySearchHeader("Albums") }
         }
         if (all || scope == .artists) && !results.artists.isEmpty {
             Section {
                 ForEach(results.artists) { artist in
                     NavigationLink(value: ArtistLink(id: artist.id)) {
-                        ResultRow(title: artist.name, detail: nil, artwork: artist.avatarURL, round: true)
-                            .libraryRowLabel()
+                        ArtistResultRow(id: artist.id, name: artist.name, avatarURL: artist.avatarURL)
+                            .searchRowLabel()
                     }
-                    .libraryListRow()
-                    .monoRow()
+                    .searchRow()
                 }
-            } header: { LibraryHeader("Artistes").libraryHeaderInsets() }
+            } header: { LibrarySearchHeader("Artistes") }
         }
         if (all || scope == .playlists) && !results.playlists.isEmpty {
             Section {
                 ForEach(results.playlists) { playlist in
-                    NavigationLink(value: LibraryRoute.playlist(playlist.id)) { PlaylistRow(playlist: playlist).libraryRowLabel() }
-                        .libraryListRow()
-                        .monoRow()
+                    NavigationLink(value: LibraryRoute.playlist(playlist.id)) {
+                        PlaylistRow(playlist: playlist, side: searchRowArtwork / Metrics.scale).searchRowLabel()
+                    }
+                    .searchRow()
                 }
-            } header: { LibraryHeader("Playlists").libraryHeaderInsets() }
+            } header: { LibrarySearchHeader("Playlists") }
         }
     }
 }
+
+/// The covers of the search's rows: the track rows' size, for one column of
+/// covers (their own on Apple TV).
+#if os(tvOS)
+private let searchRowArtwork: CGFloat = 48 * Metrics.scale
+#else
+private let searchRowArtwork: CGFloat = Metrics.rowArtwork
+#endif
 
 /// A cover (or a round photo), a name and a detail line.
 private struct ResultRow: View {
@@ -395,9 +514,10 @@ private struct ResultRow: View {
     var round = false
 
     var body: some View {
-        HStack(spacing: 12 * Metrics.scale) {
+        // The track rows' gap: the names under one another.
+        HStack(spacing: 14 * Metrics.scale) {
             ArtworkView(url: artwork, cornerRadius: 6, circle: round, placeholderSymbol: round ? "person.fill" : "music.note")
-                .frame(width: 48 * Metrics.scale, height: 48 * Metrics.scale)
+                .frame(width: searchRowArtwork, height: searchRowArtwork)
             // Dark on the white plate of a focused row (tvOS).
             VStack(alignment: .leading, spacing: 2) {
                 Text(title).monoLinkForeground(Mono.foreground).lineLimit(1)
@@ -406,6 +526,26 @@ private struct ResultRow: View {
                 }
             }
         }
+    }
+}
+
+/// An artist found in the library. One only met in its tracks comes without a
+/// photo: looked up once the row shows.
+private struct ArtistResultRow: View {
+    let id: String
+    let name: String
+    let avatarURL: URL?
+    @State private var found: URL?
+
+    var body: some View {
+        ResultRow(title: name, detail: nil, artwork: avatarURL ?? found, round: true)
+            .task(id: id) {
+                guard avatarURL == nil, found == nil else { return }
+                // Typing on takes the row away: no request for it then.
+                try? await Task.sleep(for: .milliseconds(300))
+                guard !Task.isCancelled else { return }
+                found = try? await Catalog.shared.artistSummary(id: id)?.avatarURL
+            }
     }
 }
 
@@ -424,22 +564,28 @@ extension View {
         listRowInsets(EdgeInsets(top: vertical, leading: libraryRowSide, bottom: vertical, trailing: libraryRowSide))
     }
 
-    /// tvOS: a section header at the page's margins. Nothing elsewhere.
+    /// tvOS: a section header at the page's margins. Mac: above the covers of
+    /// a List's rows. Nothing on iOS.
     @ViewBuilder
     func libraryHeaderInsets() -> some View {
         #if os(tvOS)
         listRowInsets(EdgeInsets(top: 0, leading: Metrics.pagePadding, bottom: 0, trailing: Metrics.pagePadding))
+        #elseif os(macOS)
+        padding(.leading, libraryRowSide + 12)
         #else
         self
         #endif
     }
 
     /// tvOS: a List row drawn as the app's rows (a white plate, dark text
-    /// when focused), within the page's margins. Nothing elsewhere.
+    /// when focused), within the page's margins. Mac: the app's rows too, lit
+    /// under the pointer. Nothing on iOS.
     @ViewBuilder
     func libraryListRow() -> some View {
         #if os(tvOS)
         buttonStyle(MonoRowButtonStyle()).libraryRowInsets()
+        #elseif os(macOS)
+        buttonStyle(MonoRowButtonStyle())
         #else
         self
         #endif
@@ -457,7 +603,97 @@ extension View {
         self
         #endif
     }
+
+    /// The label of a search match that is not a track: a track row's
+    /// padding, so that every cover starts on the same line.
+    @ViewBuilder
+    fileprivate func searchRowLabel() -> some View {
+        #if os(tvOS)
+        libraryRowLabel()
+        #else
+        padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+        #endif
+    }
+
+    /// A search match: a List's row on Apple TV, a row of the page elsewhere.
+    @ViewBuilder
+    fileprivate func searchRow() -> some View {
+        #if os(tvOS)
+        libraryListRow()
+        #else
+        buttonStyle(MonoRowButtonStyle())
+        #endif
+    }
+
+    /// The rows of a playlist's or a mix's page: bare on iOS and the Mac, as
+    /// the album page's (and as wide on iOS: a track row pads itself by 12),
+    /// the library's on Apple TV.
+    @ViewBuilder
+    func trackPageRow(vertical: CGFloat = 0) -> some View {
+        #if os(iOS)
+        listRowInsets(EdgeInsets(top: vertical, leading: Metrics.pagePadding - 12, bottom: vertical, trailing: Metrics.pagePadding - 12))
+            .listRowBackground(Color.clear)
+            .listRowSeparator(.hidden)
+        #elseif os(macOS)
+        modifier(HoverPlate())
+            .libraryRowInsets(vertical: vertical)
+            .listRowBackground(Color.clear)
+            .listRowSeparator(.hidden)
+        #else
+        libraryRowInsets(vertical: vertical).monoRow()
+        #endif
+    }
+
+    /// The header row of those pages, on the covers' own margin.
+    @ViewBuilder
+    func trackPageHeaderRow() -> some View {
+        #if os(iOS)
+        listRowInsets(EdgeInsets(top: 0, leading: Metrics.pagePadding, bottom: 0, trailing: Metrics.pagePadding))
+            .listRowBackground(Color.clear)
+            .listRowSeparator(.hidden)
+        #elseif os(macOS)
+        // The List adds a margin of its own to these.
+        listRowInsets(EdgeInsets(top: 0, leading: libraryRowSide + 12, bottom: 0, trailing: libraryRowSide + 12))
+            .listRowBackground(Color.clear)
+            .listRowSeparator(.hidden)
+        #else
+        // The page's margins, as the album pages'.
+        listRowInsets(EdgeInsets(top: 0, leading: Metrics.pagePadding, bottom: 0, trailing: Metrics.pagePadding))
+            .listRowBackground(Color.clear)
+        #endif
+    }
+
+    /// The List of those pages: a plain page on iOS, as the album's.
+    @ViewBuilder
+    func trackPageList() -> some View {
+        #if os(iOS)
+        listStyle(.plain).contentMargins(.top, 0, for: .scrollContent)
+        #else
+        self
+        #endif
+    }
 }
+
+#if os(macOS)
+/// The plate of `MonoRowButtonStyle` under the pointer, for the rows of a
+/// List that reorders: their buttons stay plain, their drag untouched.
+private struct HoverPlate: ViewModifier {
+    @State private var hovering = false
+
+    func body(content: Content) -> some View {
+        content
+            .background {
+                if hovering {
+                    RoundedRectangle(cornerRadius: Mono.radiusSmall, style: .continuous).fill(Mono.secondary)
+                }
+            }
+            .onHover { hovering = $0 }
+    }
+}
+#endif
 
 /// The search field and the order menu of a library page.
 private struct LibraryPageControls: ViewModifier {
@@ -475,7 +711,16 @@ private struct LibraryPageControls: ViewModifier {
         content
         #else
         content
+            #if os(iOS)
+            // iPad: under the title, as in the library; on the tabs' own row,
+            // the active field took their place.
+            .searchable(text: $query,
+                        placement: UIDevice.current.userInterfaceIdiom == .pad ? .navigationBarDrawer(displayMode: .always) : .automatic,
+                        prompt: prompt)
+            .keepsTabsWhileSearching()
+            #else
             .searchable(text: $query, prompt: prompt)
+            #endif
             .toolbar {
                 if let order {
                     ToolbarItem(placement: .primaryAction) {
@@ -486,7 +731,7 @@ private struct LibraryPageControls: ViewModifier {
                         } label: {
                             Image(systemName: "arrow.up.arrow.down")
                         }
-                        .accessibilityLabel("Trier")
+                        .monoIconLabel("Trier")
                     }
                 }
             }
@@ -513,7 +758,24 @@ struct LibraryHeader: View {
     }
 }
 
-/// A track row in a List that plays `queue` from this track.
+/// The name of a kind of matches, as in Rechercher (a List's header on Apple TV).
+private struct LibrarySearchHeader: View {
+    let text: String
+    init(_ text: String) { self.text = text }
+
+    var body: some View {
+        #if os(tvOS)
+        LibraryHeader(text).libraryHeaderInsets()
+        #else
+        SectionHeader(text)
+            .padding(.horizontal, 12)
+            .padding(.top, 18)
+            .padding(.bottom, 6)
+        #endif
+    }
+}
+
+/// A track row of the search that plays `queue` from this track.
 private struct TrackButton: View {
     @Environment(PlayerController.self) private var player
     let track: Track
@@ -525,12 +787,8 @@ private struct TrackButton: View {
         } label: {
             TrackRow(track: track)
         }
-        #if os(tvOS)
         .buttonStyle(MonoRowButtonStyle())
         .trackMenu(track)
-        #else
-        .buttonStyle(.plain)
-        #endif
         .libraryRowInsets()
     }
 }
@@ -567,14 +825,16 @@ private struct FolderView: View {
             .background(Mono.background.ignoresSafeArea())
             #if !os(tvOS)
             .navigationTitle(folder.name)
+            .inlineTitleOnPad()
+            .settingsTitleEdge()
             .toolbar {
                 ToolbarItem(placement: .primaryAction) {
                     Menu {
                         FolderActions(folder: folder, naming: $naming, onDelete: { confirmDelete = true })
                     } label: {
-                        Image(systemName: "ellipsis.circle")
+                        Image(systemName: MonoSymbol.more)
                     }
-                    .accessibilityLabel("Plus")
+                    .monoIconLabel("Plus")
                 }
             }
             #endif
@@ -630,43 +890,38 @@ struct PlaylistView: View {
     #if os(iOS)
     @Environment(\.horizontalSizeClass) private var sizeClass
     private var compact: Bool { sizeClass == .compact }
+    /// A phone on its side: too low for a cover above the text.
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
+    private var headerShape: TrackPageHeaderShape { TrackPageHeaderShape(compactWidth: compact, compactHeight: verticalSizeClass == .compact) }
+    #elseif os(macOS)
+    private let compact = false
+    private let headerShape = TrackPageHeaderShape.beside
     #else
     private let compact = false
+    private let headerShape = TrackPageHeaderShape.stacked
     #endif
     @State private var store = LibraryStore.shared
     @State private var naming: PlaylistNaming?
     @State private var confirmDelete = false
     @State private var confirmUpdate = false
     @State private var updating = false
-    @State private var showsCatalog = false
-    /// The Deezer page « Voir la playlist Deezer » opened, kept apart from
-    /// the copy: removing the copy from that page must not close it.
-    @State private var catalogPage: CatalogPlaylist?
+    @Environment(\.openPage) private var openPage
     @State private var addingTracks = false
     let id: UUID
 
     var body: some View {
-        content
-            .navigationDestination(isPresented: $showsCatalog) {
-                if let catalogPage { CatalogPlaylistView(playlist: catalogPage) }
-            }
-    }
-
-    @ViewBuilder
-    private var content: some View {
         if let playlist = store.library.playlist(id: id) {
             List {
                 Section {
-                    header(playlist)
-                        .listRowBackground(Color.clear)
-                        #if os(tvOS)
-                        // The page's margins, as the album pages'.
-                        .listRowInsets(EdgeInsets(top: 0, leading: Metrics.pagePadding, bottom: 0, trailing: Metrics.pagePadding))
-                        #endif
+                    header(playlist).trackPageHeaderRow()
                 }
                 Section {
                     if playlist.tracks.isEmpty {
-                        emptyState.listRowBackground(Color.clear)
+                        emptyState
+                            .listRowBackground(Color.clear)
+                            #if !os(tvOS)
+                            .listRowSeparator(.hidden)
+                            #endif
                     }
                     // Keyed by track (and copy): a row removed or moved takes its
                     // own identity along, not its neighbour's.
@@ -684,8 +939,7 @@ struct PlaylistView: View {
                         #else
                         .buttonStyle(.plain)
                         #endif
-                        .libraryRowInsets()
-                        .monoRow()
+                        .trackPageRow()
                     }
                     #if !os(tvOS)
                     .onDelete { offsets in store.update { $0.removeTracks(at: offsets, from: id) } }
@@ -704,31 +958,37 @@ struct PlaylistView: View {
                             }
                             .foregroundStyle(Mono.foreground)
                             .padding(.horizontal, 12 * Metrics.scale)
+                            #if os(macOS)
+                            .padding(.vertical, 4)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .contentShape(Rectangle())
+                            #endif
                         }
                         .buttonStyle(.plain)
-                        .libraryRowInsets(vertical: 4)
-                        .monoRow()
+                        .trackPageRow(vertical: 4)
                     }
                 }
             }
+            .trackPageList()
             #if !os(tvOS)
             .scrollContentBackground(.hidden)
             #endif
-            .background(Mono.background.ignoresSafeArea())
+            // The first cover's colour from the top, as a mix's page has its own.
+            .background {
+                ArtworkTinted(url: playlist.coverURL ?? playlist.artworkURLs.first) { PageWash(color: $0.color) }
+            }
             // The bar's title once the header's is gone, as on catalog playlists
             // (none on tvOS: the header shows the name).
-            .modifier(ScrollRevealedTitle(title: playlist.name, after: Metrics.headerArtwork * 0.7 + 90))
+            .modifier(ScrollRevealedTitle(title: playlist.name, after: headerShape.titleScroll(cover: Metrics.headerArtwork * 0.7)))
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
-            // iPad: rows stop on a firm edge under the inline title, as in Réglages.
-            .settingsTitleEdge()
             .toolbar {
                 if !playlist.tracks.isEmpty { EditButton() }
             }
             #endif
             .playlistNaming($naming)
             #if os(tvOS)
-            .fullScreenCover(isPresented: $addingTracks) { AddTracksSheet(playlist: playlist) }
+            .fullScreenCover(isPresented: $addingTracks) { AddTracksSheet(playlist: playlist).remotePlayPause() }
             #else
             .sheet(isPresented: $addingTracks) { AddTracksSheet(playlist: playlist) }
             #endif
@@ -791,7 +1051,7 @@ struct PlaylistView: View {
                 .foregroundStyle(Mono.mutedForeground)
                 .multilineTextAlignment(.center)
             Button { addingTracks = true } label: {
-                Label("Ajouter des titres", systemImage: "plus").lineLimit(1).fixedSize()
+                Label("Ajouter des titres", systemImage: "plus").labelStyle(CompactLabelStyle(iconOnly: false)).fixedSize()
             }
             .buttonStyle(MonoPrimaryButtonStyle())
             .initialFocus()
@@ -801,12 +1061,29 @@ struct PlaylistView: View {
         .padding(.vertical, 24 * Metrics.scale)
     }
 
+    /// The cover, then the name and the buttons: under it on a phone, beside
+    /// it where the page is wide or low.
     private func header(_ playlist: Playlist) -> some View {
-        VStack(alignment: .leading, spacing: 14 * Metrics.scale) {
+        let side = headerShape.coverSide(Metrics.headerArtwork * 0.7)
+        return headerShape.layout {
             PlaylistCover(playlist: playlist)
-                .frame(width: Metrics.headerArtwork * 0.7, height: Metrics.headerArtwork * 0.7)
+                .frame(width: side, height: side)
                 .shadow(color: .black.opacity(0.5), radius: 20, y: 10)
-                .frame(maxWidth: .infinity)
+                .frame(maxWidth: headerShape == .stacked ? .infinity : nil)
+            headerInfo(playlist)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(.top, 8)
+        // The first cover of the list is not one with the header's.
+        #if os(iOS)
+        .padding(.bottom, 20)
+        #else
+        .padding(.bottom, 8)
+        #endif
+    }
+
+    private func headerInfo(_ playlist: Playlist) -> some View {
+        VStack(alignment: .leading, spacing: 14 * Metrics.scale) {
             let fromCatalog = playlist.source?.catalogId != nil
             Text(fromCatalog ? "PLAYLIST DEEZER" : "PLAYLIST")
                 .font(MonoFont.eyebrow).tracking(1).foregroundStyle(Mono.foreground.opacity(0.85))
@@ -825,7 +1102,7 @@ struct PlaylistView: View {
                     .lineLimit(3)
             }
             HStack(spacing: 8 * Metrics.scale) {
-                Text([Format.titles(playlist.tracks.count), Format.totalLength(playlist.duration)].compactMap { $0 }.joined(separator: " • "))
+                Text([Format.titles(playlist.tracks.count), Format.totalLength(playlist.duration)].compactMap { $0 }.joined(separator: " · "))
                     .font(MonoFont.secondary)
                     .foregroundStyle(Mono.mutedForeground)
                 // « Mettre à jour depuis Deezer » at work: a few paced requests.
@@ -834,66 +1111,145 @@ struct PlaylistView: View {
                         .accessibilityLabel("Mise à jour…")
                 }
             }
-            HStack(spacing: 10 * Metrics.scale) {
-                Button { player.play(playlist.tracks) } label: { Label("Lire", systemImage: "play.fill").labelStyle(.titleAndIcon).lineLimit(1).fixedSize() }
-                    .buttonStyle(MonoPrimaryButtonStyle())
-                    .disabled(playlist.tracks.isEmpty)
-                    // Empty, the page opens on « Ajouter des titres ».
-                    .initialFocus(!playlist.tracks.isEmpty)
-                Button { player.playShuffled(playlist.tracks) } label: {
-                    Label("Aléatoire", systemImage: "shuffle").labelStyle(CompactLabelStyle(iconOnly: compact))
-                }
-                .monoSecondaryButtonStyle()
-                .disabled(playlist.tracks.count < 2)
-                .accessibilityLabel("Aléatoire")
-                TracksDownloadButton(tracks: playlist.tracks, iconOnly: compact)
-                Menu {
-                    Button { addingTracks = true } label: { Label("Ajouter des titres", systemImage: "plus") }
-                    QueueMenuItems(tracks: playlist.tracks)
-                    #if !os(tvOS)
-                    ShareLink(item: ShareText.playlist(named: playlist.name, tracks: playlist.tracks), subject: Text(playlist.name)) {
-                        Label("Partager", systemImage: "square.and.arrow.up")
-                    }
-                    .disabled(playlist.tracks.isEmpty)
-                    #endif
-                    if fromCatalog {
-                        Divider()
-                        Button { confirmUpdate = true } label: {
-                            Label("Mettre à jour depuis Deezer", systemImage: "arrow.clockwise")
-                        }
-                        .disabled(updating)
-                        Button {
-                            catalogPage = Self.catalogPlaylist(of: playlist)
-                            showsCatalog = catalogPage != nil
-                        } label: {
-                            Label("Voir la playlist Deezer", systemImage: "music.note.list")
-                        }
-                    }
-                    Divider()
-                    let pinned = store.library.isPinned(playlist.id)
-                    Button { store.update { $0.togglePin(playlist.id) } } label: {
-                        Label(pinned ? "Désépingler" : "Épingler", systemImage: pinned ? "pin.slash" : "pin")
-                    }
-                    Button { naming = .rename(playlist) } label: { Label("Modifier", systemImage: "pencil") }
-                    Button(role: .destructive) { confirmDelete = true } label: { Label("Supprimer", systemImage: "trash") }
-                } label: {
-                    Image(systemName: "ellipsis").frame(minWidth: 20 * Metrics.scale, minHeight: 22 * Metrics.scale)
-                }
-                .monoSecondaryButtonStyle()
-                .accessibilityLabel("Plus")
-                #if !os(tvOS)
-                // From the button that asked (not over the cover); the name in
-                // the message, where a long one wraps well.
-                .confirmationDialog("Supprimer la playlist ?", isPresented: $confirmDelete, titleVisibility: .visible) {
-                    deleteButton
-                } message: {
-                    Text("« \(playlist.name) » sera supprimée de la bibliothèque.")
-                }
-                #endif
-            }
-            .buttonStyle(.borderless)
+            actions(playlist)
+                .buttonStyle(.borderless)
         }
-        .padding(.vertical, 8)
+    }
+
+    @ViewBuilder
+    private func actions(_ playlist: Playlist) -> some View {
+        #if os(tvOS)
+        actionRow(playlist, iconOnly: false)
+        #else
+        // Each at its full width, or the row measured would be a clipped one.
+        ViewThatFits(in: .horizontal) {
+            if !compact {
+                actionRow(playlist, iconOnly: false).fixedSize(horizontal: true, vertical: false)
+            }
+            actionRow(playlist, iconOnly: true).fixedSize(horizontal: true, vertical: false)
+            // Large text: the row pushed the page wider than the screen.
+            VStack(alignment: .leading, spacing: 10) {
+                playButton(playlist)
+                HStack(spacing: 10) { secondaryActions(playlist, iconOnly: true) }
+                    .monoActionRow()
+            }
+        }
+        #endif
+    }
+
+    private func actionRow(_ playlist: Playlist, iconOnly: Bool) -> some View {
+        HStack(spacing: 10 * Metrics.scale) {
+            playButton(playlist)
+            secondaryActions(playlist, iconOnly: iconOnly)
+        }
+        .monoActionRow()
+    }
+
+    private func playButton(_ playlist: Playlist) -> some View {
+        Button { player.play(playlist.tracks) } label: { Label("Lire", systemImage: "play.fill").labelStyle(CompactLabelStyle(iconOnly: false)).fixedSize() }
+            .buttonStyle(MonoPrimaryButtonStyle())
+            .disabled(playlist.tracks.isEmpty)
+            // Empty, the page opens on « Ajouter des titres ».
+            .initialFocus(!playlist.tracks.isEmpty)
+    }
+
+    @ViewBuilder
+    private func secondaryActions(_ playlist: Playlist, iconOnly: Bool) -> some View {
+        Button { player.playShuffled(playlist.tracks) } label: {
+            Label("Aléatoire", systemImage: "shuffle").labelStyle(CompactLabelStyle(iconOnly: iconOnly))
+        }
+        .monoSecondaryButtonStyle()
+        .disabled(playlist.tracks.count < 2)
+        .monoIconLabel("Aléatoire")
+        TracksDownloadButton(tracks: playlist.tracks, iconOnly: iconOnly)
+        Menu {
+            Button { addingTracks = true } label: { Label("Ajouter des titres", systemImage: "plus") }
+            QueueMenuItems(tracks: playlist.tracks)
+            #if !os(tvOS)
+            ShareLink(item: ShareText.playlist(named: playlist.name, tracks: playlist.tracks), subject: Text(playlist.name)) {
+                Label("Partager", systemImage: "square.and.arrow.up")
+            }
+            .disabled(playlist.tracks.isEmpty)
+            #endif
+            if playlist.source?.catalogId != nil {
+                Divider()
+                Button { confirmUpdate = true } label: {
+                    Label("Mettre à jour depuis Deezer", systemImage: "arrow.clockwise")
+                }
+                .disabled(updating)
+                Button {
+                    if let page = Self.catalogPlaylist(of: playlist) { openPage(page) }
+                } label: {
+                    Label("Voir la playlist Deezer", systemImage: "music.note.list")
+                }
+            }
+            Divider()
+            let pinned = store.library.isPinned(playlist.id)
+            Button { store.update { $0.togglePin(playlist.id) } } label: {
+                Label(pinned ? "Désépingler" : "Épingler", systemImage: pinned ? "pin.slash" : "pin")
+            }
+            // Not « Modifier »: the bar's own button reorders and removes tracks.
+            Button { naming = .rename(playlist) } label: { Label("Nom et description…", systemImage: "pencil") }
+            Button(role: .destructive) { confirmDelete = true } label: { Label("Supprimer", systemImage: "trash") }
+        } label: {
+            MonoMoreLabel()
+        }
+        .monoMoreMenuStyle()
+        .monoIconLabel("Plus")
+        #if !os(tvOS)
+        // From the button that asked (not over the cover); the name in
+        // the message, where a long one wraps well.
+        .confirmationDialog("Supprimer la playlist ?", isPresented: $confirmDelete, titleVisibility: .visible) {
+            deleteButton
+        } message: {
+            Text("« \(playlist.name) » sera supprimée de la bibliothèque.")
+        }
+        #endif
+    }
+}
+
+/// How the header of a playlist's or a mix's page is laid out.
+enum TrackPageHeaderShape {
+    /// The cover above the text: a phone upright, Apple TV.
+    case stacked
+    /// Side by side, as on the album page: iPad, Mac.
+    case beside
+    /// Side by side with a smaller cover: a phone on its side.
+    case low
+
+    init(compactWidth: Bool, compactHeight: Bool) {
+        self = compactHeight ? .low : (compactWidth ? .stacked : .beside)
+    }
+
+    var layout: AnyLayout {
+        switch self {
+        case .stacked: return AnyLayout(VStackLayout(alignment: .leading, spacing: 14 * Metrics.scale))
+        case .beside: return AnyLayout(HStackLayout(alignment: .bottom, spacing: 32))
+        case .low: return AnyLayout(HStackLayout(alignment: .center, spacing: 24))
+        }
+    }
+
+    /// On an iPad, the album page's cover on every page.
+    func coverSide(_ side: CGFloat) -> CGFloat {
+        switch self {
+        case .low: return 130
+        case .stacked: return side
+        case .beside:
+            #if os(iOS)
+            return Metrics.headerArtwork
+            #else
+            return side
+            #endif
+        }
+    }
+
+    /// How far the page scrolls before its name, gone, shows in the bar.
+    func titleScroll(cover: CGFloat) -> CGFloat {
+        switch self {
+        case .stacked: return cover + 90
+        case .beside: return coverSide(cover)
+        case .low: return 90
+        }
     }
 }
 
@@ -959,7 +1315,7 @@ private struct PlaylistNamingModifier: ViewModifier {
     func body(content: Content) -> some View {
         content
             #if os(tvOS)
-            .fullScreenCover(item: editing) { editor(for: $0) }
+            .fullScreenCover(item: editing) { editor(for: $0).remotePlayPause() }
             #else
             .sheet(item: editing) { editor(for: $0) }
             #endif
@@ -1037,32 +1393,103 @@ struct AddToPlaylistSheet: View {
     /// Suggested for « Nouvelle playlist » (`LibraryStore.pendingPlaylistName`).
     var suggestedName = ""
 
+    /// A long name ran under the button beside it (the page has room for it
+    /// on Apple TV).
+    private var title: String {
+        guard tracks.count == 1 else { return "Ajouter \(Format.titles(tracks.count))" }
+        #if !os(tvOS)
+        if tracks[0].title.count > 24 { return "Ajouter à une playlist" }
+        #endif
+        return "Ajouter « \(tracks[0].title) »"
+    }
+
+    private func add(to playlist: Playlist) {
+        store.update { $0.add(tracks, to: playlist.id) }
+        ToastCenter.shared.show(tracks.count == 1 ? "Ajouté à « \(playlist.name) »"
+                                                  : "\(Format.number(tracks.count)) titres ajoutés à « \(playlist.name) »",
+                                symbol: "checkmark")
+        dismiss()
+    }
+
+    #if os(tvOS)
+    /// A page, as the playlist editor: the system's sheet was too narrow for
+    /// the title, and its focus white under white names. BACK closes it.
+    var body: some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 4 * Metrics.scale) {
+                Text(title)
+                    .font(MonoFont.pageTitle)
+                    .foregroundStyle(Mono.foreground)
+                    .lineLimit(2)
+                    .accessibilityAddTraits(.isHeader)
+                    .padding(.horizontal, 12 * Metrics.scale)
+                    .padding(.bottom, 16 * Metrics.scale)
+                Button { naming = .new(tracks: tracks, name: suggestedName) } label: {
+                    HStack(spacing: 14 * Metrics.scale) {
+                        Image(systemName: "plus")
+                            .font(.system(size: 18 * Metrics.scale, weight: .semibold))
+                            // White on its square, which stays dark in focus.
+                            .foregroundStyle(Mono.foreground)
+                            .frame(width: 48 * Metrics.scale, height: 48 * Metrics.scale)
+                            .background(RoundedRectangle(cornerRadius: Mono.radiusSmall, style: .continuous).fill(Mono.secondary))
+                        Text("Nouvelle playlist").monoLinkForeground(Mono.foreground)
+                    }
+                    .modifier(TVRow())
+                }
+                .buttonStyle(MonoRowButtonStyle())
+                ForEach(store.library.playlists) { playlist in
+                    Button { add(to: playlist) } label: {
+                        PlaylistRow(playlist: playlist).modifier(TVRow())
+                    }
+                    .buttonStyle(MonoRowButtonStyle())
+                }
+            }
+            .font(MonoFont.body)
+            .frame(maxWidth: 560 * Metrics.scale)
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 20 * Metrics.scale)
+        }
+        .scrollIndicators(.hidden)
+        .background(Mono.background.ignoresSafeArea())
+        // A playlist created here already holds the tracks.
+        .playlistNaming($naming, onCreate: { _ in dismiss() })
+        .preferredColorScheme(.dark)
+    }
+
+    private struct TVRow: ViewModifier {
+        func body(content: Content) -> some View {
+            content
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 12 * Metrics.scale)
+                .padding(.vertical, 6 * Metrics.scale)
+        }
+    }
+    #else
     var body: some View {
         NavigationStack {
             List {
                 Button { naming = .new(tracks: tracks, name: suggestedName) } label: {
-                    Label("Nouvelle playlist", systemImage: "plus").foregroundStyle(Mono.foreground)
+                    // The size of the covers below: the names line up.
+                    HStack(spacing: 14) {
+                        NewPlaylistSquare().frame(width: 48, height: 48)
+                        Text("Nouvelle playlist").foregroundStyle(Mono.foreground)
+                        Spacer(minLength: 0)
+                    }
+                    .contentShape(Rectangle())
                 }
+                .buttonStyle(.plain)
                 .monoRow()
                 ForEach(store.library.playlists) { playlist in
-                    Button {
-                        store.update { $0.add(tracks, to: playlist.id) }
-                        ToastCenter.shared.show(tracks.count == 1 ? "Ajouté à « \(playlist.name) »"
-                                                                  : "\(Format.number(tracks.count)) titres ajoutés à « \(playlist.name) »",
-                                                symbol: "checkmark")
-                        dismiss()
-                    } label: {
+                    Button { add(to: playlist) } label: {
                         PlaylistRow(playlist: playlist).contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .monoRow()
                 }
             }
-            #if !os(tvOS)
             .scrollContentBackground(.hidden)
-            #endif
             .background(Mono.background.ignoresSafeArea())
-            .navigationTitle(tracks.count == 1 ? "Ajouter « \(tracks[0].title) »" : "Ajouter \(Format.titles(tracks.count))")
+            .navigationTitle(title)
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
             #endif
@@ -1070,9 +1497,6 @@ struct AddToPlaylistSheet: View {
                 ToolbarItem(placement: .cancellationAction) { Button("Annuler") { dismiss() } }
             }
             // A playlist created here already holds the tracks.
-            #if os(tvOS)
-            .playlistNaming($naming, onCreate: { _ in dismiss() })
-            #else
             // Said once the sheets are gone: shown under them, the editor's
             // toast was missed.
             .playlistNaming($naming, onCreate: { id in
@@ -1086,13 +1510,13 @@ struct AddToPlaylistSheet: View {
                                             symbol: "checkmark")
                 }
             })
-            #endif
         }
         #if os(macOS)
         .frame(minWidth: 360, minHeight: 420)
         #endif
         .preferredColorScheme(.dark)
     }
+    #endif
 }
 
 // MARK: - Collection pages
@@ -1115,7 +1539,7 @@ private struct TrackListPage<Empty: View>: View {
     #if !os(tvOS)
     @Environment(\.dynamicTypeSize) private var typeSize
     #endif
-    @State private var query = ""
+    @SearchText private var query
     /// The tracks shown, and what they were worked out from: filtered and
     /// sorted off the body (thousands of liked tracks), again only when the
     /// query, the order or the tracks change.
@@ -1174,8 +1598,10 @@ private struct TrackListPage<Empty: View>: View {
         .scrollIndicators(.hidden)
         .background(Mono.background.ignoresSafeArea())
         .monoNavigationTitle(title)
+        .inlineTitleOnPad()
+        .settingsTitleEdge()
         .modifier(LibraryPageControls(query: $query, order: self.tracks.isEmpty ? nil : order,
-                                      prompt: "Titre, artiste ou album"))
+                                      prompt: "Titre ou artiste"))
         #if !os(tvOS)
         .task(id: key) { await update() }
         #endif
@@ -1216,8 +1642,7 @@ private struct TrackListPage<Empty: View>: View {
                 Spacer()
                 trailing?(compact)
             }
-            .fixedSize(horizontal: false, vertical: true)
-            .environment(\.monoPillsFillHeight, true)
+            .monoActionRow()
         }
         #endif
     }
@@ -1232,7 +1657,7 @@ private struct TrackListPage<Empty: View>: View {
         }
         .monoSecondaryButtonStyle()
         .disabled(tracks.count < 2)
-        .accessibilityLabel("Aléatoire")
+        .monoIconLabel("Aléatoire")
     }
     #endif
 
@@ -1297,6 +1722,15 @@ private struct HistoryView: View {
     }
 }
 
+#if !os(iOS)
+/// Mac: covers on the page's margin; centred, they sat inset in wider cells.
+#if os(macOS)
+private let coverAlignment: Alignment = .topLeading
+#else
+private let coverAlignment: Alignment = .top
+#endif
+#endif
+
 /// The saved albums, as covers (the « Albums » chip).
 private struct SavedReleasesGrid: View {
     @State private var store = LibraryStore.shared
@@ -1344,7 +1778,7 @@ private struct SavedReleasesGrid: View {
                 .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
                 .padding(.horizontal, Metrics.pagePadding)
                 #else
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: Metrics.cardWidth), spacing: 16 * Metrics.scale, alignment: .top)],
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: Metrics.cardWidth), spacing: 16 * Metrics.scale, alignment: coverAlignment)],
                           alignment: .leading, spacing: 20 * Metrics.scale) {
                     ForEach(releases) { release in
                         NavigationLink(value: release) { ReleaseCard(release: release) }
@@ -1414,7 +1848,7 @@ private struct FollowedArtistsGrid: View {
                 .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
                 .padding(.horizontal, Metrics.pagePadding)
                 #else
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: Metrics.artistCardWidth), spacing: 16 * Metrics.scale, alignment: .top)],
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: Metrics.artistCardWidth), spacing: 16 * Metrics.scale, alignment: coverAlignment)],
                           alignment: .leading, spacing: 20 * Metrics.scale) {
                     ForEach(artists, id: \.item.id) { saved in
                         NavigationLink(value: ArtistLink(id: saved.item.id)) {
@@ -1445,13 +1879,20 @@ private struct PlaylistPicker: ViewModifier {
     let active: Bool
 
     func body(content: Content) -> some View {
-        content.sheet(isPresented: Binding(get: { active && store.pendingPlaylistTracks != nil },
-                                           set: { if !$0 {
-                                               store.pendingPlaylistTracks = nil
-                                               store.pendingPlaylistName = nil
-                                           } })) {
-            AddToPlaylistSheet(tracks: store.pendingPlaylistTracks ?? [], suggestedName: store.pendingPlaylistName ?? "")
-        }
+        let shown = Binding(get: { active && store.pendingPlaylistTracks != nil },
+                            set: { if !$0 {
+                                store.pendingPlaylistTracks = nil
+                                store.pendingPlaylistName = nil
+                            } })
+        #if os(tvOS)
+        content.fullScreenCover(isPresented: shown) { sheet.remotePlayPause() }
+        #else
+        content.sheet(isPresented: shown) { sheet }
+        #endif
+    }
+
+    private var sheet: some View {
+        AddToPlaylistSheet(tracks: store.pendingPlaylistTracks ?? [], suggestedName: store.pendingPlaylistName ?? "")
     }
 }
 

@@ -210,15 +210,22 @@ public enum TasteEngine {
     /// How much each sign counts, and how fast it fades (half-life).
     public enum Weight {
         public static let play = 1.0
+        /// On top, for what plays these very hours: today's listening leads.
+        public static let playNow = 1.5
         public static let like = 3.0
         public static let savedRelease = 2.5
         public static let follow = 4.0
         public static let inPlaylist = 0.8
+        /// A song added to the library it was imported from, on its own date.
+        public static let added = 2.0
+        /// A song of a playlist that sums up a year (« Replay 2026 »).
+        public static let yearPlaylist = 1.5
         /// A saved catalog playlist or a saved mix weighs like this many
         /// tracks at most: 200 tracks picked by someone else, or by the
         /// mixes themselves, would otherwise drown what was really heard.
         public static let sourcedPlaylistTracks = 20.0
         public static let pickedArtist = 5.0
+        /// Twice that at first: a skip answers the play just before it.
         public static let skip = -1.5
         /// An explicit genre pick weighs at least this…
         public static let pickedGenre = 6.0
@@ -228,6 +235,9 @@ public enum TasteEngine {
 
         static let day: TimeInterval = 24 * 3600
         public static let playHalfLife = 21 * day
+        public static let playNowHalfLife = 1 * day
+        public static let addedHalfLife = 45 * day
+        public static let yearHalfLife = 180 * day
         public static let likeHalfLife = 180 * day
         public static let playlistHalfLife = 120 * day
         public static let skipHalfLife = 30 * day
@@ -236,6 +246,81 @@ public enum TasteEngine {
 
     static func decay(_ date: Date, now: Date, halfLife: TimeInterval) -> Double {
         pow(0.5, max(0, now.timeIntervalSince(date)) / halfLife)
+    }
+
+    /// The last day of a year; `decay` takes a day still to come as today.
+    static func end(ofYear year: Int) -> Date {
+        var c = Calendar(identifier: .gregorian)
+        c.timeZone = .gmt
+        return c.date(from: DateComponents(year: year, month: 12, day: 31)) ?? .distantPast
+    }
+
+    /// The year whose songs a playlist holds. One made in Echo since that
+    /// year (« Années 2000 ») is a playlist like another: it is loved now.
+    static func summedYear(_ p: Playlist, imported: Set<UUID>, now: Date) -> Int? {
+        guard p.isHandMade, let year = p.year(now: now) else { return nil }
+        return imported.contains(p.id) || p.createdAt <= end(ofYear: year + 1) ? year : nil
+    }
+
+    /// When the library last showed a liking for each track (id): liked,
+    /// added, in a year's playlist, put in a playlist made in Echo.
+    static func lastLoved(_ library: UserLibrary, now: Date) -> [String: Date] {
+        var out: [String: Date] = [:]
+        func note(_ id: String, _ date: Date) { out[id] = max(out[id] ?? .distantPast, min(date, now)) }
+        let undated = undatedLikes(library)
+        for t in library.likedTracks where !undated.contains(t.addedAt) { note(t.item.id, t.addedAt) }
+        let imported = library.importedPlaylists
+        for p in library.playlists where p.isHandMade {
+            if let year = summedYear(p, imported: imported, now: now) {
+                let date = end(ofYear: year)
+                for t in p.tracks { note(t.id, max(date, p.addedDates?[t.id] ?? .distantPast)) }
+            } else {
+                for t in p.tracks {
+                    if let date = p.addedDates?[t.id] { note(t.id, date) } else if !imported.contains(p.id) {
+                        // Added before Echo kept dates: some time since it was made.
+                        note(t.id, p.addedDates == nil ? p.updatedAt : p.createdAt)
+                    }
+                }
+            }
+        }
+        return out
+    }
+
+    /// The instants of imports that gave no date to the likes (Spotify's
+    /// file): they all got the import's own, which says nothing of them.
+    static func undatedLikes(_ library: UserLibrary) -> Set<Date> {
+        var count: [Date: Int] = [:]
+        for t in library.likedTracks { count[t.addedAt, default: 0] += 1 }
+        return Set(count.filter { $0.value > 20 }.keys)
+    }
+
+    /// What the tastes lean on right now, to tell the listener.
+    public struct Basis: Equatable, Sendable {
+        /// Plays of the last 24 hours.
+        public var playsToday = 0
+        /// Songs liked or added within the last 30 days.
+        public var addedLately = 0
+        /// The latest playlist of a year, this year's or last year's.
+        public var yearPlaylist: String?
+    }
+
+    public static func basis(_ library: UserLibrary, now: Date = Date()) -> Basis {
+        var out = Basis()
+        out.playsToday = library.history.prefix { now.timeIntervalSince($0.playedAt) <= Weight.day }.count
+        let since = now.addingTimeInterval(-30 * Weight.day)
+        let undated = undatedLikes(library)
+        var added = Set(library.likedTracks.filter { $0.addedAt >= since && !undated.contains($0.addedAt) }.map(\.item.id))
+        for p in library.playlists {
+            // Of the songs it still holds.
+            guard let dates = p.addedDates else { continue }
+            for t in p.tracks { if let date = dates[t.id], date >= since { added.insert(t.id) } }
+        }
+        out.addedLately = added.count
+        let current = Calendar(identifier: .gregorian).component(.year, from: now)
+        out.yearPlaylist = library.playlists.filter(\.isHandMade)
+            .compactMap { p in p.year(now: now).map { (p.name, $0) } }
+            .filter { $0.1 >= current - 1 }.max { $0.1 < $1.1 }?.0
+        return out
     }
 
     /// One sign: an artist, the release it came with (for its genre), a weight.
@@ -255,10 +340,20 @@ public enum TasteEngine {
             }
         }
         for h in library.history {
-            add(h.track.artists, h.track.releaseId, W.play * decay(h.playedAt, now: now, halfLife: W.playHalfLife))
+            add(h.track.artists, h.track.releaseId, W.play * decay(h.playedAt, now: now, halfLife: W.playHalfLife)
+                + W.playNow * decay(h.playedAt, now: now, halfLife: W.playNowHalfLife))
         }
+        // Likes a file gave no date to say what they like, not that they like
+        // it now: all together they count like an imported playlist.
+        let sameInstant = undatedLikes(library)
+        let undatedCount = library.likedTracks.count { sameInstant.contains($0.addedAt) }
+        let undatedScale = min(1, W.sourcedPlaylistTracks / Double(max(1, undatedCount)))
+        var likedOn: [String: Date] = [:]
         for t in library.likedTracks {
-            add(t.item.artists, t.item.releaseId, W.like * decay(t.addedAt, now: now, halfLife: W.likeHalfLife))
+            let undated = sameInstant.contains(t.addedAt)
+            if !undated { likedOn[t.item.id] = t.addedAt }
+            add(t.item.artists, t.item.releaseId, W.like * (undated ? undatedScale : 1)
+                * decay(t.addedAt, now: now, halfLife: W.likeHalfLife))
         }
         for r in library.savedReleases {
             add(r.item.artists, r.item.id, W.savedRelease * decay(r.addedAt, now: now, halfLife: W.likeHalfLife))
@@ -267,15 +362,44 @@ public enum TasteEngine {
             add([ArtistRef(id: f.item.id, name: f.item.name)], nil,
                 W.follow * decay(f.addedAt, now: now, halfLife: W.followHalfLife))
         }
+        let imported = library.importedPlaylists
+        // The last time each song was added somewhere; one liked since then
+        // already counts on that date.
+        var addedOn: [String: Date] = [:]
+        for p in library.playlists where summedYear(p, imported: imported, now: now) == nil {
+            guard let dates = p.addedDates else { continue }
+            for t in p.tracks { if let date = dates[t.id] { addedOn[t.id] = max(addedOn[t.id] ?? .distantPast, date) } }
+        }
+        func added(_ date: Date) -> Double { W.added * decay(date, now: now, halfLife: W.addedHalfLife) }
+        var dated = Set<String>()
         for p in library.playlists {
-            let fade = decay(p.updatedAt, now: now, halfLife: W.playlistHalfLife)
-            let scale = p.source == nil ? 1 : min(1, W.sourcedPlaylistTracks / Double(max(1, p.tracks.count)))
-            for t in p.tracks { add(t.artists, t.releaseId, W.inPlaylist * fade * scale) }
+            if let year = summedYear(p, imported: imported, now: now) {
+                // « Replay 2026 » is what they love now, « Replay 2015 » what
+                // they loved then, whenever both were imported.
+                let weight = W.yearPlaylist * decay(end(ofYear: year), now: now, halfLife: W.yearHalfLife)
+                // One added to it since counts on that day.
+                for t in p.tracks { add(t.artists, t.releaseId, max(weight, p.addedDates?[t.id].map(added) ?? 0)) }
+                continue
+            }
+            // An imported playlist's own date is the import's: its songs
+            // count on theirs, once each, and those without a date little.
+            let undated = p.tracks.filter { p.addedDates?[$0.id] == nil }
+            for t in p.tracks {
+                guard p.addedDates?[t.id] != nil, let date = addedOn[t.id], dated.insert(t.id).inserted,
+                      likedOn[t.id].map({ $0 < date }) ?? true else { continue }
+                add(t.artists, t.releaseId, added(date))
+            }
+            // Once songs have dates, the others were there before.
+            let fade = decay(p.addedDates == nil ? p.updatedAt : p.createdAt, now: now, halfLife: W.playlistHalfLife)
+            let capped = !p.isHandMade || imported.contains(p.id)
+            let scale = capped ? min(1, W.sourcedPlaylistTracks / Double(max(1, undated.count))) : 1
+            for t in undated { add(t.artists, t.releaseId, W.inPlaylist * fade * scale) }
         }
         for a in settings.artists { add([a], nil, W.pickedArtist) }
         for s in settings.skips {
             out.append(Sign(artist: ArtistRef(id: s.artistId, name: ""), releaseId: s.releaseId,
-                            weight: W.skip * decay(s.at, now: now, halfLife: W.skipHalfLife)))
+                            weight: W.skip * (decay(s.at, now: now, halfLife: W.skipHalfLife)
+                                + decay(s.at, now: now, halfLife: W.playNowHalfLife))))
         }
         return out
     }

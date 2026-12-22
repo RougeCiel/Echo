@@ -36,6 +36,19 @@ final class ToastCenter {
 
 private struct ToastOverlay: ViewModifier {
     @State private var center = ToastCenter.shared
+    #if os(iOS)
+    @Environment(\.horizontalSizeClass) private var sizeClass
+    #endif
+
+    /// Just under the navigation bar on iOS, whose buttons it covered; on an
+    /// iPad with its tabs at the top (iPadOS 18), under their capsule.
+    private var topInset: CGFloat {
+        #if os(iOS)
+        tabsAtTop(sizeClass) ? 62 : 58
+        #else
+        return 6
+        #endif
+    }
 
     func body(content: Content) -> some View {
         content.overlay(alignment: .top) {
@@ -45,8 +58,13 @@ private struct ToastOverlay: ViewModifier {
                     .foregroundStyle(Mono.foreground)
                     .padding(.horizontal, 16 * Metrics.scale)
                     .padding(.vertical, 10 * Metrics.scale)
+                    // Opaque: it may cover the page's title, whose letters
+                    // showed around its own.
+                    .background(Mono.card, in: Capsule())
                     .glassSurface(Capsule())
-                    .padding(.top, 6)
+                    .padding(.top, topInset)
+                    // Nothing to tap, and what it covers stays in reach.
+                    .allowsHitTesting(false)
                     .transition(.move(edge: .top).combined(with: .opacity))
                     .id(toast.id)
                     .accessibilityAddTraits(.isStaticText)

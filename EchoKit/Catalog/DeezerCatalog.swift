@@ -11,6 +11,8 @@ public protocol MusicCatalog: Sendable {
     func artist(id: String) async throws -> Artist
     /// Tracks of the artist and of similar artists, in a new order on each call.
     func radio(artistId: String) async throws -> [Track]
+    /// An artist's most played tracks, 50 at most.
+    func topTracks(artistId: String) async throws -> [Track]
     /// Ids of the artist's releases holding the same song as `track` (the
     /// album of a single, a best-of…), its own release included.
     func releaseIds(containing track: Track) async throws -> [String]
@@ -53,6 +55,7 @@ public protocol MusicCatalog: Sendable {
 public extension MusicCatalog {
     func searchPage(_ query: String, kind: SearchKind, offset: Int) async throws -> SearchResults { .empty }
     func radio(artistId: String) async throws -> [Track] { [] }
+    func topTracks(artistId: String) async throws -> [Track] { [] }
     func releaseIds(containing track: Track) async throws -> [String] { [] }
     func home() async throws -> HomeFeed { .empty }
     func latestReleases(of artist: ArtistRef) async throws -> [Release] { [] }
@@ -119,7 +122,10 @@ public actor DeezerCatalog: MusicCatalog {
     private var inFlight: [URL: Task<Data, Error>] = [:]
 
     public init(baseURL: URL = URL(string: "https://api.deezer.com")!,
-                transport: HTTPTransport = URLSessionTransport(),
+                // Half the usual wait: Deezer starts answering well within a
+                // second, whatever the list's length, and with the retries a
+                // request lost on the way kept a spinner up for 45 s.
+                transport: HTTPTransport = URLSessionTransport(timeout: 8),
                 cacheTTL: TimeInterval = 30 * 60) {
         self.baseURL = baseURL
         self.transport = transport
@@ -186,6 +192,11 @@ public actor DeezerCatalog: MusicCatalog {
                       albums: releases.filter { $0.kind == .album || $0.kind == .other },
                       singles: releases.filter { $0.kind == .single || $0.kind == .ep },
                       compilations: releases.filter { $0.kind == .compilation })
+    }
+
+    public func topTracks(artistId: String) async throws -> [Track] {
+        let page: Page<DTrack> = try await get("artist/\(artistId)/top", ["limit": "50"])
+        return page.data.map { $0.track() }
     }
 
     public func radio(artistId: String) async throws -> [Track] {
@@ -454,6 +465,8 @@ public actor DeezerCatalog: MusicCatalog {
         }
         let data = cached ? try await data(for: comps.url!) : try await Self.fetch(comps.url!, transport: transport)
         if let failure = try? JSONDecoder().decode(DError.self, from: data) {
+            // « no data »: withdrawn, trying again changes nothing.
+            if failure.error.code == 800 { throw CatalogError.http(404) }
             throw CatalogError.decoding("Deezer \(failure.error.code ?? 0): \(failure.error.message ?? "")")
         }
         do {

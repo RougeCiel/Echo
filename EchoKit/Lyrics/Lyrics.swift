@@ -114,8 +114,21 @@ public actor LyricsClient {
     }
 
     private func fetch(_ track: Track) async throws -> Lyrics? {
-        let title = Self.cleanTitle(track.title)
-        let artist = track.primaryArtist
+        if let named = Self.nameInTitle(of: track),
+           let lyrics = try await fetch(track, title: named.title, artist: named.artist) { return lyrics }
+        return try await fetch(track, title: Self.cleanTitle(track.title), artist: track.primaryArtist)
+    }
+
+    /// A site's track often holds both names in its title (« Stromae -
+    /// Papaoutai »), its artist being whoever put it online.
+    static func nameInTitle(of track: Track) -> (artist: String, title: String)? {
+        guard track.isFromSite, let dash = track.title.range(of: #"\s+[-–—]\s+"#, options: .regularExpression) else { return nil }
+        let artist = track.title[..<dash.lowerBound].trimmingCharacters(in: .whitespaces)
+        let title = cleanTitle(String(track.title[dash.upperBound...]))
+        return artist.isEmpty || title.isEmpty ? nil : (artist, title)
+    }
+
+    private func fetch(_ track: Track, title: String, artist: String) async throws -> Lyrics? {
         var get = URLComponents(url: base.appendingPathComponent("get"), resolvingAgainstBaseURL: false)!
         get.queryItems = [
             URLQueryItem(name: "track_name", value: title),
@@ -183,7 +196,13 @@ public actor LyricsClient {
 
     // MARK: Disk cache
 
-    private struct Stored: Codable { var lyrics: Lyrics?; var savedAt: Date }
+    private struct Stored: Codable {
+        var lyrics: Lyrics?
+        var savedAt: Date
+        /// The lookup that wrote it; nil before the names in a title counted.
+        var lookup: Int?
+    }
+    private static let lookup = 2
     /// "Not found" is looked up again after a week (lyrics get added).
     private static let missRetry: TimeInterval = 7 * 24 * 3600
 
@@ -194,12 +213,14 @@ public actor LyricsClient {
     private func readDisk(_ id: String) -> Stored? {
         guard let url = fileURL(id), let data = try? Data(contentsOf: url),
               let stored = try? JSONDecoder().decode(Stored.self, from: data) else { return nil }
-        if stored.lyrics == nil, Date().timeIntervalSince(stored.savedAt) > Self.missRetry { return nil }
+        // A miss of an older lookup says nothing of this one's.
+        if stored.lyrics == nil,
+           stored.lookup != Self.lookup || Date().timeIntervalSince(stored.savedAt) > Self.missRetry { return nil }
         return stored
     }
 
     private func writeDisk(_ id: String, _ lyrics: Lyrics?) {
-        guard let url = fileURL(id), let data = try? JSONEncoder().encode(Stored(lyrics: lyrics, savedAt: Date())) else { return }
+        guard let url = fileURL(id), let data = try? JSONEncoder().encode(Stored(lyrics: lyrics, savedAt: Date(), lookup: Self.lookup)) else { return }
         try? data.write(to: url, options: .atomic)
     }
 }

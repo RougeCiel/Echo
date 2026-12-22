@@ -145,7 +145,7 @@ private struct MixWishPresenter: ViewModifier {
     func body(content: Content) -> some View {
         let shown = Binding(get: { wish.isPresented }, set: { if !$0 { wish.close() } })
         #if os(tvOS)
-        content.fullScreenCover(isPresented: shown) { MixWishSheet() }
+        content.fullScreenCover(isPresented: shown) { MixWishSheet().remotePlayPause() }
         #else
         content.sheet(isPresented: shown) { MixWishSheet().modifier(WishSheetSizing()) }
         #endif
@@ -212,6 +212,7 @@ struct MixWishSheet: View {
     @State private var taste = TasteStore.shared
     @State private var library = LibraryStore.shared
     @State private var showsAllStyles = false
+    @State private var showsSubStyles = false
     @State private var showsOptions = false
     @State private var genresTried = false
     /// Pictures of the artists to build around, by id.
@@ -251,6 +252,7 @@ struct MixWishSheet: View {
         .onAppear {
             // Options chosen earlier stay in view.
             showsOptions = wish.request.artist != nil || wish.request.noExplicit
+            showsSubStyles = wish.request.genres.contains { $0 == SubStyle.parentId || SubStyle.of($0) != nil }
         }
     }
 
@@ -265,6 +267,7 @@ struct MixWishSheet: View {
                 NavigationStack { MixView(content: .wish) }
                     .playlistPicker()
                     .toastOverlay()
+                    .remotePlayPause()
             }
         #else
         NavigationStack {
@@ -278,9 +281,7 @@ struct MixWishSheet: View {
             .monoNavigationTitle("J'ai envie de…")
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
-            // An opaque bar: the choices scrolled up do not show through it.
-            .toolbarBackground(Mono.background, for: .navigationBar)
-            .toolbarBackground(.visible, for: .navigationBar)
+            .modifier(OpaqueBar())
             #endif
             #if !os(tvOS)
             // Apple TV: the remote's BACK closes the cover; « Annuler »
@@ -296,13 +297,14 @@ struct MixWishSheet: View {
     private var form: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 28 * Metrics.scale) {
-                #if os(macOS) || os(tvOS)
-                // A sheet on the Mac shows no navigation title, nor does the
-                // cover on Apple TV (see `monoNavigationTitle`).
-                Text("J'ai envie de…")
-                    .font(MonoFont.pageTitle)
-                    .foregroundStyle(Mono.foreground)
-                    .accessibilityAddTraits(.isHeader)
+                #if os(tvOS)
+                // The cover on Apple TV shows no navigation title (see
+                // `monoNavigationTitle`).
+                pageTitle
+                #elseif os(macOS)
+                // Nor does a sheet on the Mac before macOS 26, which draws it
+                // in the sheet's bar.
+                if #unavailable(macOS 26.0) { pageTitle }
                 #endif
                 resume
                 sentence
@@ -345,7 +347,16 @@ struct MixWishSheet: View {
         #endif
     }
 
-    private func genreName(_ id: String) -> String? { home.genres.first { $0.id == id }?.name }
+    #if os(macOS) || os(tvOS)
+    private var pageTitle: some View {
+        Text("J'ai envie de…")
+            .font(MonoFont.pageTitle)
+            .foregroundStyle(Mono.foreground)
+            .accessibilityAddTraits(.isHeader)
+    }
+    #endif
+
+    private func genreName(_ id: String) -> String? { home.genres.first { $0.id == id }?.name ?? SubStyle.of(id)?.name }
 
     // MARK: Top
 
@@ -426,6 +437,7 @@ struct MixWishSheet: View {
         }
         .buttonStyle(MonoPillButtonStyle(selected: selected))
         .accessibilityAddTraits(selected ? .isSelected : [])
+        .reachableFromRow()
     }
 
     /// One ambiance or none: tapping the chosen one again clears it.
@@ -456,32 +468,58 @@ struct MixWishSheet: View {
             if home.chartGenres.isEmpty {
                 if !genresTried { ProgressView().frame(maxWidth: .infinity) }
             } else {
-                let chosen = wish.request.genres
                 FlowLayout(spacing: 8 * Metrics.scale) {
-                    ForEach(shownGenres) { genre in
-                        let picked = chosen.contains(genre.id)
-                        pill(genre.name, symbol: picked ? "checkmark" : "plus", selected: picked) {
-                            if picked {
-                                wish.request.genres.removeAll { $0 == genre.id }
-                            } else if chosen.count < Self.maxStyles {
-                                wish.request.genres.append(genre.id)
-                            }
-                        }
-                        .disabled(!picked && chosen.count >= Self.maxStyles)
-                    }
+                    ForEach(shownGenres) { stylePill($0.id, $0.name) }
                 }
                 if home.chartGenres.count > Self.shortStyleList {
-                    Button {
-                        withAnimation(.easeInOut(duration: 0.2)) { showsAllStyles.toggle() }
-                    } label: {
-                        Label(showsAllStyles ? "Moins de styles" : "Plus de styles",
-                              systemImage: showsAllStyles ? "chevron.up" : "chevron.down")
-                            .font(MonoFont.secondary.weight(.semibold))
-                    }
-                    .monoInlineActionStyle()
+                    disclosure(showsAllStyles ? "Moins de styles" : "Plus de styles", open: $showsAllStyles)
                 }
             }
+            // The catalog's « Electro » holds them all: chosen one by one here.
+            disclosure("Techno et sous-styles", open: $showsSubStyles)
+            // Folded, the chosen ones stay: a choice never hides.
+            let shown = SubStyle.all.filter { showsSubStyles || wish.request.genres.contains($0.id) }
+            if !shown.isEmpty {
+                FlowLayout(spacing: 8 * Metrics.scale) {
+                    ForEach(shown) { stylePill($0.id, $0.name) }
+                }
+                #if os(tvOS)
+                .focusSection()
+                #endif
+            }
         }
+    }
+
+    private func stylePill(_ id: String, _ name: String) -> some View {
+        let chosen = wish.request.genres
+        let picked = chosen.contains(id)
+        return pill(name, symbol: picked ? "checkmark" : "plus", selected: picked) {
+            if picked {
+                wish.request.genres.removeAll { $0 == id }
+            } else if chosen.count < Self.maxStyles {
+                wish.request.genres.append(id)
+            }
+        }
+        .disabled(!picked && chosen.count >= Self.maxStyles)
+    }
+
+    private func disclosure(_ title: String, open: Binding<Bool>) -> some View {
+        Button {
+            withAnimation(.easeInOut(duration: 0.2)) { open.wrappedValue.toggle() }
+        } label: {
+            // The chevron after the text, as « Plus d'options ».
+            HStack(spacing: 6 * Metrics.scale) {
+                Text(title)
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 12 * Metrics.scale, weight: .bold))
+                    .rotationEffect(.degrees(open.wrappedValue ? 180 : 0))
+            }
+            .font(MonoFont.secondary.weight(.semibold))
+            .contentShape(Rectangle())
+        }
+        .monoInlineActionStyle()
+        .accessibilityValue(open.wrappedValue ? "Développé" : "Replié")
+        .reachableFromRow()
     }
 
     private var discovery: some View {
@@ -545,6 +583,7 @@ struct MixWishSheet: View {
             .buttonStyle(.plain)
             #endif
             .accessibilityValue(showsOptions ? "Développé" : "Replié")
+            .reachableFromRow()
             if showsOptions {
                 let artists = artistChoices
                 if !artists.isEmpty {
@@ -553,13 +592,13 @@ struct MixWishSheet: View {
                                                      alignment: .top)],
                                   spacing: 16 * Metrics.scale) {
                             ArtistBubble(artist: ArtistSummary(id: "", name: "Aucun"), picked: wish.request.artist == nil,
-                                         placeholderSymbol: "circle.slash") {
+                                         placeholderSymbol: "circle.slash", fillsColumn: true) {
                                 withAnimation(.spring(response: 0.3, dampingFraction: 0.7)) { wish.request.artist = nil }
                             }
                             ForEach(artists) { artist in
                                 let picked = wish.request.artist?.id == artist.id
                                 ArtistBubble(artist: ArtistSummary(id: artist.id, name: artist.name, avatarURL: pictures[artist.id]),
-                                             picked: picked) {
+                                             picked: picked, fillsColumn: true) {
                                     withAnimation(.spring(response: 0.3, dampingFraction: 0.7)) {
                                         wish.request.artist = picked ? nil : artist
                                     }
@@ -567,6 +606,8 @@ struct MixWishSheet: View {
                             }
                         }
                         #if os(tvOS)
+                        // The focus ring clear of the title above.
+                        .padding(.top, 10)
                         .focusSection()
                         #endif
                     }
@@ -597,6 +638,7 @@ struct MixWishSheet: View {
             footerButtons
             status.frame(maxWidth: .infinity, alignment: .leading)
         }
+        .reachableFromRow()
         .animation(.easeInOut(duration: 0.2), value: wish.creating)
         .animation(.easeInOut(duration: 0.2), value: wish.failure)
         #else
@@ -663,6 +705,7 @@ struct MixWishSheet: View {
             }
             .buttonStyle(MonoPrimaryButtonStyle())
         }
+        .monoActionRow()
     }
 
     // MARK: Loading
@@ -680,3 +723,19 @@ struct MixWishSheet: View {
         }
     }
 }
+
+#if os(iOS)
+/// An opaque bar, the choices scrolled up not showing through it. Not on
+/// iOS 26: they fade out under its bar, and the opaque one cut them flat.
+private struct OpaqueBar: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(iOS 26.0, *) {
+            content
+        } else {
+            content
+                .toolbarBackground(Mono.background, for: .navigationBar)
+                .toolbarBackground(.visible, for: .navigationBar)
+        }
+    }
+}
+#endif

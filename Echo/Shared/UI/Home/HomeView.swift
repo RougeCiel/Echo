@@ -46,7 +46,8 @@ struct HomeView: View {
         let day = PersonalMix.period(.onRepeat, now: Date(), calendar: .current)
         let releases = model.newReleasesLoaded ? model.newReleases.prefix(12).map(\.id).joined(separator: ",")
             : model.newReleasesFailed ? "unreachable" : "…"
-        return day + "|" + releases
+        // After a listening session, or an import.
+        return day + "|" + releases + (mixStore.hasOutdated ? "|outdated" : "")
     }
 
     /// Home's own first loads are done once its new releases are in (or out
@@ -76,7 +77,7 @@ struct HomeView: View {
                     YourPlaylistsShelf()
                     mixesShelf
                     Shelf(title: "Nouveautés pour vous", items: model.newReleases) { release in
-                        NavigationLink(value: release) { PosterCard(release: release) }
+                        NavigationLink(value: release) { ReleaseCard(release: release) }
                             .buttonStyle(MonoTileButtonStyle())
                     }
                     GenreChartSection(model: model)
@@ -90,7 +91,7 @@ struct HomeView: View {
                     ForYouShelf()
                     YourPlaylistsShelf()
                     VStack(spacing: 14 * Metrics.scale) {
-                        MonoMessage(symbol: "wifi.exclamationmark", title: "Accueil indisponible", message: error)
+                        MonoMessage(symbol: "wifi.exclamationmark", title: "Catalogue indisponible", message: error)
                         Button("Réessayer") { Task { await model.load(force: true) } }
                             .monoSecondaryButtonStyle()
                     }
@@ -114,7 +115,11 @@ struct HomeView: View {
                 TasteEntry()
                 #endif
             }
+            #if os(macOS)
+            .padding(.top, 16)
+            #else
             .padding(.top, 4 * Metrics.scale)
+            #endif
             .padding(.bottom, 32 * Metrics.scale)
             #if os(tvOS)
             // The TV's safe margins, inside the page: its colour reaches the edges.
@@ -138,7 +143,9 @@ struct HomeView: View {
         .ignoresSafeArea(.container, edges: .horizontal)
         #endif
         .background(Mono.background.ignoresSafeArea())
+        .macPlayerBar()
         .modifier(HomeTitle())
+        .modifier(HomeTopEdge())
         #if !os(tvOS)
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
@@ -173,17 +180,17 @@ struct HomeView: View {
         .task(id: mixRefreshKey) {
             await MixStore.shared.refresh(catalog: homeSettled)
         }
-        .navigationDestination(for: Release.self) { ReleaseView(releaseId: $0.id, preview: $0) }
-        .navigationDestination(for: ArtistLink.self) { ArtistView(artistId: $0.id) }
-        .navigationDestination(for: DiscographyLink.self) { DiscographyView(artist: $0.artist, filter: $0.filter) }
-        .navigationDestination(for: Genre.self) { GenreView(genre: $0) }
-        .navigationDestination(for: CatalogPlaylist.self) { CatalogPlaylistView(playlist: $0) }
-        .navigationDestination(for: TasteRoute.self) { _ in TasteView(opensArtists: false) }
-        .navigationDestination(for: RecapRoute.self) { _ in RecapView() }
-        .navigationDestination(for: LibraryRoute.self) { LibraryDestination(route: $0) }
+        .navigationDestination(for: Release.self) { ReleaseView(releaseId: $0.id, preview: $0).macPlayerBar() }
+        .navigationDestination(for: ArtistLink.self) { ArtistView(artistId: $0.id).macPlayerBar() }
+        .navigationDestination(for: DiscographyLink.self) { DiscographyView(artist: $0.artist, filter: $0.filter).macPlayerBar() }
+        .navigationDestination(for: Genre.self) { GenreView(genre: $0).macPlayerBar() }
+        .navigationDestination(for: CatalogPlaylist.self) { CatalogPlaylistView(playlist: $0).macPlayerBar() }
+        .navigationDestination(for: TasteRoute.self) { _ in TasteView(opensArtists: false).macPlayerBar() }
+        .navigationDestination(for: RecapRoute.self) { _ in RecapView().macPlayerBar() }
+        .navigationDestination(for: LibraryRoute.self) { LibraryDestination(route: $0).macPlayerBar() }
         .navigationDestination(for: MixRoute.self) { route in
             switch route {
-            case .personal(let kind): MixView(content: .personal(kind))
+            case .personal(let kind): MixView(content: .personal(kind)).macPlayerBar()
             }
         }
     }
@@ -193,7 +200,8 @@ struct HomeView: View {
     @ViewBuilder
     private var mixesShelf: some View {
         // Favoris, once ready, says more than the liked tracks shuffled.
-        let mixes = model.mixes(library: store.library, hasFavorites: mixStore.ready(.favorites) != nil)
+        let mixes = model.mixes(library: store.library, hasFavorites: mixStore.ready(.favorites) != nil,
+                                hasDiscoveries: mixStore.ready(.discover) != nil)
         Shelf(title: "Vos mix", items: mixes) { mix in
             MixCard(mix: mix) { Task { await model.play(mix, with: player) } }
                 .contextMenu {
@@ -210,7 +218,7 @@ struct HomeView: View {
     private func personalShelves(_ profile: TasteProfile) -> some View {
         // « En boucle » is the name of a mix now (« Faits pour vous »).
         Shelf(title: "Vos albums du moment", items: shelves.heavyRotation) { release in
-            NavigationLink(value: release) { PosterCard(release: release) }
+            NavigationLink(value: release) { ReleaseCard(release: release) }
                 .buttonStyle(MonoTileButtonStyle())
         }
         let hidden = Set(taste.settings.hiddenArtists.map(\.id))
@@ -287,7 +295,7 @@ struct HomeView: View {
         let albums = favorite.map { $0.feed.releases }.flatMap { $0.isEmpty ? nil : $0 }
         Shelf(title: albums != nil ? "Albums populaires · \(favorite!.genre.name)" : "Albums populaires",
               items: albums ?? feed.topReleases) { release in
-            NavigationLink(value: release) { PosterCard(release: release, width: HomeMetrics.largePoster) }
+            NavigationLink(value: release) { ReleaseCard(release: release, width: HomeMetrics.largePoster) }
                 .buttonStyle(MonoTileButtonStyle())
         }
         let playlists = favorite.map { $0.feed.playlists }.flatMap { $0.isEmpty ? nil : $0 }
@@ -297,11 +305,13 @@ struct HomeView: View {
                 .buttonStyle(MonoTileButtonStyle())
         }
         Shelf(title: "Sélection de la rédaction", items: feed.selection) { release in
-            NavigationLink(value: release) { PosterCard(release: release) }
+            NavigationLink(value: release) { ReleaseCard(release: release) }
                 .buttonStyle(MonoTileButtonStyle())
         }
         Shelf(title: "Artistes populaires", items: feed.topArtists) { artist in
-            NavigationLink(value: ArtistLink(id: artist.id)) { PosterCard(artist: artist) }
+            NavigationLink(value: ArtistLink(id: artist.id)) {
+                ArtistCard(name: artist.name, avatarURL: artist.avatarURL, id: artist.id, width: HomeMetrics.poster)
+            }
                 .buttonStyle(MonoTileButtonStyle())
         }
         Shelf(title: "Sets du moment · hearthis.at", items: model.sets) { set in
@@ -339,16 +349,22 @@ private struct TasteEntry: View {
 }
 #endif
 
-/// "Bonsoir" and the date: under the title on iOS 26 and the Mac, at the top
-/// of the page before (and on Apple TV).
+/// Home's name in the bar, with "Bonsoir" and the date under it on the Mac.
+/// Elsewhere the greeting is in the page, where it has one (`HomeGreeting`).
 private struct HomeTitle: ViewModifier {
+    #if os(iOS)
+    @Environment(\.horizontalSizeClass) private var sizeClass
+    #endif
+
     func body(content: Content) -> some View {
         #if os(iOS)
-        if #available(iOS 26.0, *) {
-            content.navigationTitle("Accueil").navigationSubtitle(HomeGreeting.line(Date()))
-        } else {
-            content.navigationTitle("Accueil")
-        }
+        // Tabs at the top: they name the page, and the greeting is its title.
+        // The system's large title did not come back after a pushed page.
+        let tabsAtTop = tabsAtTop(sizeClass)
+        // On iPhone, on the row of « Vos goûts » (see `sectionTitleDisplay`).
+        content
+            .navigationTitle(tabsAtTop ? "" : "Accueil")
+            .sectionTitleDisplay()
         #elseif os(macOS)
         content.navigationTitle("Accueil").navigationSubtitle(HomeGreeting.line(Date()))
         #else
@@ -357,8 +373,33 @@ private struct HomeTitle: ViewModifier {
     }
 }
 
+/// iPad, iOS 26: covers and buttons scrolled under the clock and the tabs stop
+/// on a firm edge. Not at the top of the page, whose colour runs up there.
+private struct HomeTopEdge: ViewModifier {
+    #if os(iOS)
+    @State private var scrolled = false
+    #endif
+
+    func body(content: Content) -> some View {
+        #if os(iOS)
+        if #available(iOS 26.0, *), UIDevice.current.userInterfaceIdiom == .pad {
+            content
+                .onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y + $0.contentInsets.top > 40 } action: { scrolled = $1 }
+                .scrollEdgeEffectStyle(scrolled ? .hard : nil, for: .top)
+        } else {
+            content
+        }
+        #else
+        content
+        #endif
+    }
+}
+
 /// The greeting at the top of the page, where the title bar has no subtitle.
 struct HomeGreeting: View {
+    #if os(iOS)
+    @Environment(\.horizontalSizeClass) private var sizeClass
+    #endif
     private static let french = Locale(identifier: "fr_FR")
 
     static func greeting(_ date: Date) -> String {
@@ -378,7 +419,7 @@ struct HomeGreeting: View {
 
     private var shown: Bool {
         #if os(iOS)
-        if #available(iOS 26.0, *) { return false }
+        if #available(iOS 26.0, *) { return tabsAtTop(sizeClass) }
         return true
         #elseif os(macOS)
         return false

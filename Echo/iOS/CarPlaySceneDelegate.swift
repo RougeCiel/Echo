@@ -72,7 +72,7 @@ final class CarPlaySceneDelegate: UIResponder, @preconcurrency CPTemplateApplica
     }
 
     private func downloadsTab() -> CPListTemplate {
-        let template = CPListTemplate(title: "Téléchargements", sections: [])
+        let template = CPListTemplate(title: "Téléchargés", sections: [])
         template.tabImage = UIImage(systemName: "arrow.down.circle")
         template.emptyViewTitleVariants = ["Aucun téléchargement"]
         template.emptyViewSubtitleVariants = ["Les albums téléchargés s'écoutent sans réseau."]
@@ -218,7 +218,9 @@ private final class CarPlayImages {
         guard let url else { return }
         if let hit = cache[url] { return item.setImage(hit) }
         Task {
-            guard let (data, _) = try? await URLSession.shared.data(from: url),
+            guard let (data, response) = try? await URLSession.shared.data(from: url),
+                  // The catalogue's bright placeholder (an empty image id): no cover.
+                  response.url?.absoluteString.contains("/d41d8cd98f00b204e9800998ecf8427e/") != true,
                   let image = UIImage(data: data) else { return }
             let size = CPListItem.maximumImageSize
             let thumb = UIGraphicsImageRenderer(size: size).image { _ in image.draw(in: CGRect(origin: .zero, size: size)) }

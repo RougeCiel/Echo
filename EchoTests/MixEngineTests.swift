@@ -51,7 +51,7 @@ final class MixEngineTests: XCTestCase {
         XCTAssertEqual(PersonalMix.period(.favorites, now: late, calendar: paris), "2026-W50")
         XCTAssertEqual(PersonalMix.period(.favorites, now: late, calendar: tokyo), "2026-W51")
         XCTAssertTrue(PersonalMix.Kind.favorites.isWeekly)
-        XCTAssertEqual(PersonalMix.Kind.allCases.map(\.minimumTracks), [8, 12, 12, 12, 6])
+        XCTAssertEqual(PersonalMix.Kind.allCases.map(\.minimumTracks), [8, 12, 12, 12, 12, 6])
     }
 
     // MARK: Determinism
@@ -128,6 +128,7 @@ final class MixEngineTests: XCTestCase {
                     switch kind {
                     case .onRepeat: return (110 * 60, 4, 3)
                     case .favorites: return (180 * 60, 4, 2)
+                    case .discover: return (100 * 60, 1, 1)
                     case .energy, .chill: return (100 * 60, 3, 2)
                     case .fresh: return (110 * 60, 3, 2)
                     }
@@ -364,8 +365,8 @@ final class MixEngineTests: XCTestCase {
         w.library.createPlaylist(named: "Un", tracks: [a])
         w.library.createPlaylist(named: "Deux", tracks: [a])
         let mix = ids(MixEngine.make(.favorites, w.context, pool: [], seed: 1))
-        XCTAssertEqual(mix.first, "A")
-        XCTAssertEqual(mix.last, "B")
+        // Heard and loved lately: both before the likes of ten months ago.
+        XCTAssertEqual(mix.prefix(2), ["A", "B"])
     }
 
     func testFavoritesMonthsHeardBonus() {
@@ -497,9 +498,9 @@ final class MixEngineTests: XCTestCase {
         XCTAssertTrue(chill.tracks.contains { $0.title.contains("Acoustic") })
     }
 
-    /// The automatic mood mixes follow the listener: mostly known tracks,
-    /// discoveries only to fill up.
-    func testAutomaticMoodMixesPreferKnownTracks() throws {
+    /// The automatic mood mixes: half known tracks, half discoveries; more
+    /// discoveries when too few known tracks fit.
+    func testAutomaticMoodMixesAreHalfKnown() throws {
         var w = MixWorld(now: now)
         w.settings.learn(release: "dance", genre: "113")
         for i in 0..<30 { w.play(mixTrack("k\(i)", artist: "k\(i)", release: "dance\(i)"), ago: Double(i + 1) * 3600) }
@@ -507,7 +508,7 @@ final class MixEngineTests: XCTestCase {
         let pool = (0..<40).map { MixCandidate(track: mixTrack("n\($0)", artist: "n\($0)"), mood: MoodHint(energy: 0.88, confidence: 0.5)) }
         let mix = try XCTUnwrap(MixEngine.make(.energy, w.context, pool: pool, seed: 1))
         let known = mix.tracks.filter { $0.id.hasPrefix("k") }.count
-        XCTAssertGreaterThanOrEqual(Double(known) / Double(mix.tracks.count), 0.8)
+        XCTAssertEqual(Double(known) / Double(mix.tracks.count), 0.5, accuracy: 0.1)
         XCTAssertFalse(mix.notes.contains(.fewerKnown))
         // Few known tracks fit: discoveries fill the mix, and say so.
         let few = MixWorld(now: now)
@@ -535,7 +536,7 @@ final class MixEngineTests: XCTestCase {
         let chill = try XCTUnwrap(MixEngine.make(.chill, c, pool: calm, seed: 1))
         for mix in [energy, chill] {
             let known = mix.tracks.filter { $0.id.contains("-") }.count
-            XCTAssertGreaterThanOrEqual(Double(known) / Double(mix.tracks.count), 0.8, mix.title)
+            XCTAssertEqual(Double(known) / Double(mix.tracks.count), 0.5, accuracy: 0.1, mix.title)
             XCTAssertFalse(mix.notes.contains(.fewerKnown), mix.title)
         }
         XCTAssertTrue(energy.tracks.contains { $0.id.hasPrefix("rock-") })
@@ -771,13 +772,14 @@ final class MixEngineTests: XCTestCase {
         }
         XCTAssertEqual(worst, 7)
 
-        // Around an artist: its radio and a similar artist's, one the listener likes first.
+        // Around an artist: its radio and similar artists', those the listener likes first.
         let around = MixEngine.plan(MixRequest(artist: x), c, recommended: recommended, seed: 1)
-        XCTAssertEqual(around.sources, [.artistRadio(x), .artistRadio(ArtistRef(id: "near2", name: "N2"))])
+        XCTAssertEqual(around.sources, [.artistRadio(x), .artistRadio(ArtistRef(id: "near2", name: "N2")),
+                                        .artistRadio(ArtistRef(id: "near1", name: "N1"))])
         // Discovering with nothing chosen: recommended artists and the listener's top ones.
         let open = MixEngine.plan(MixRequest(familiarity: .discover), c, recommended: recommended, seed: 1)
         XCTAssertEqual(open.sources.map { if case .artistRadio(let a) = $0 { return a.id } else { return "" } },
-                       ["rec0", "rec1", "top1", "top2"])
+                       ["rec0", "rec1", "rec2", "rec3", "top2", "top1"])
         // Known tracks with nothing chosen: no request at all.
         XCTAssertTrue(MixEngine.plan(MixRequest(familiarity: .known), c, recommended: recommended, seed: 1).sources.isEmpty)
         // The automatic mood mixes: two mood radios and the listener's top artists' radios.
@@ -841,8 +843,8 @@ final class MixEngineTests: XCTestCase {
         XCTAssertEqual(MixRequest(mood: .party, artist: x).summary(genreName: name),
                        "Un mix pour une soirée autour de Daft Punk, entre valeurs sûres et découvertes, pendant 1 heure.")
         XCTAssertEqual(PersonalMix.Kind.energy.request?.summary(genreName: name),
-                       "Un mix énergique, avec vos valeurs sûres, pendant 1 h 40.")
-        XCTAssertEqual(PersonalMix.Kind.chill.request?.familiarity, .known)
+                       "Un mix énergique, entre valeurs sûres et découvertes, pendant 1 h 40.")
+        XCTAssertEqual(PersonalMix.Kind.chill.request?.familiarity, .mixed)
 
         // Read leniently: a mood from a later build loses only the mood.
         let decoded = try JSONDecoder().decode(MixRequest.self, from: Data(#"{"mood":"rave","minutes":30,"genres":["129"]}"#.utf8))

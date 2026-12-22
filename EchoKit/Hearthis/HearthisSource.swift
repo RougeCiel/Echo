@@ -46,10 +46,9 @@ public actor HearthisSource {
         let permalink_url: String?
         let stream_url: String?
         let genre: String?
-        let tags: String?
         let plays: Int
 
-        enum CodingKeys: String, CodingKey { case id, permalink, title, duration, user, artwork_url, permalink_url, stream_url, genre, tags, playback_count }
+        enum CodingKeys: String, CodingKey { case id, permalink, title, duration, user, artwork_url, permalink_url, stream_url, genre, playback_count }
 
         init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -62,7 +61,6 @@ public actor HearthisSource {
             permalink_url = try c.decodeIfPresent(String.self, forKey: .permalink_url)
             stream_url = try c.decodeIfPresent(String.self, forKey: .stream_url)
             genre = try c.decodeIfPresent(String.self, forKey: .genre)
-            tags = try c.decodeIfPresent(String.self, forKey: .tags)
             plays = Int(try Self.string(c, .playback_count) ?? "") ?? 0
         }
 
@@ -137,8 +135,9 @@ public actor HearthisSource {
             if user == name { return true }
             // A namesake's ("Justice BL" for Justice): not theirs.
             if mentions(hit.user.username) { return false }
-            // A recording of them uploaded by someone else.
-            return mentions(cleanTitle(hit.title)) || mentions(hit.tags ?? "")
+            // A recording of them uploaded by someone else. Not from its tags:
+            // they name whoever is in fashion (a trance set for Hans Zimmer).
+            return mentions(cleanTitle(hit.title))
         }
         .sorted { $0.plays > $1.plays }
         .map(\.set)

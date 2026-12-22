@@ -31,7 +31,7 @@ struct SourcesView: View {
                 Toggle("Lecture depuis YouTube", isOn: $settings.youtubeFallback)
                     .monoRow()
                 if settings.youtubeFallback {
-                    SettingsPicker("Démarrage d'un titre", selection: $settings.startMode, choices: SourceStartMode.allCases) {
+                    SettingsPicker(Self.startModeTitle, selection: $settings.startMode, choices: SourceStartMode.allCases) {
                         $0.label
                     }
                     .monoRow()
@@ -75,15 +75,19 @@ struct SourcesView: View {
                 }
                 .opacity(settings.audiomackTest == .running ? 0.5 : 1)
                 #else
-                TextField("Clé (consumer key)", text: $settings.audiomackKey)
+                TextField("Clé (consumer key)", text: $settings.audiomackKey,
+                          prompt: settingsPrompt("Clé (consumer key)", mac: "Facultatif"))
                     #if os(iOS)
                     .textInputAutocapitalization(.never)
                     #endif
                     .autocorrectionDisabled()
                     .monoRow()
-                SecureField("Secret (consumer secret)", text: $settings.audiomackSecret)
+                SecureField("Secret (consumer secret)", text: $settings.audiomackSecret,
+                            prompt: settingsPrompt("Secret (consumer secret)", mac: "Facultatif"))
                     .monoRow()
                 Button("Tester") { settings.runAudiomackTest() }
+                    // Told from the empty fields above while it is disabled.
+                    .font(MonoFont.body.weight(.semibold))
                     .disabled(settings.audiomackKey.isEmpty || settings.audiomackSecret.isEmpty || settings.audiomackTest == .running)
                     .monoRow()
                 if let test = settings.audiomackTest {
@@ -123,6 +127,13 @@ struct SourcesView: View {
         Text(text).font(MonoFont.eyebrow).textCase(.uppercase).foregroundStyle(Mono.mutedForeground)
     }
 
+    #if os(tvOS)
+    private static let startModeTitle = "Démarrage d'un titre"
+    #else
+    /// Short: with a longer title, the value dropped to a second line on iPhone.
+    private static let startModeTitle = "Démarrage"
+    #endif
+
     private static let builtInFooter = "Elles sont interrogées ensemble pour chaque album. Quand aucune n'a l'album d'un titre, l'app cherche le même morceau sur un autre disque de l'artiste (l'album d'un single, une compilation)."
     private static let soundCloudFooter = "Remixes, edits, mixtapes, artistes indépendants : les titres de SoundCloud apparaissent dans la recherche, et un titre du catalogue sans torrent est lu depuis SoundCloud quand son artiste l'y a publié. Sans compte. Les titres de label réservés aux abonnés SoundCloud Go (extraits de 30 s ou protégés) sont ignorés. Écoute seulement, pas de téléchargement dans la bibliothèque."
     private static let audiomackIntro = "Rap, afro, dancehall, électro indépendante : les titres d'Audiomack apparaissent dans la recherche, et un titre du catalogue sans torrent est lu depuis Audiomack quand son artiste l'y a publié. Écoute seulement, jamais de téléchargement dans la bibliothèque. "
@@ -160,7 +171,7 @@ struct SourcesView: View {
         ("The Pirate Bay", "apibay"),
         ("Knaben", "agrégateur"),
         ("Torrents-CSV", "index"),
-        ("Bitsearch", "index DHT"),
+        ("Bitsearch", "index"),
     ]
 }
 

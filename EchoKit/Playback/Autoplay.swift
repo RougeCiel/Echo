@@ -61,6 +61,74 @@ public enum Autoplay {
         return out
     }
 
+    /// What a radio plays: tracks to discover, not the same few artists. One
+    /// track per artist, two by artists new to the listener (not in `known`)
+    /// for one by those they know, none by an artist among the last
+    /// `recentArtists` of the queue; those come last, only to fill a batch
+    /// nothing else fills. `seed` (the radio's own artist) opens it.
+    /// Nothing by an artist of `hidden` (« Ne plus recommander »), but `seed`.
+    public static func discover(_ candidates: [Track], excluding queue: [Track], seed: String? = nil,
+                                known: Set<String>, hidden: Set<String> = [], limit: Int = batchSize) -> [Track] {
+        var ids = Set(queue.map(\.id)), keys = Set(queue.map(key))
+        let recent = Set(queue.suffix(recentArtists).compactMap { $0.artists.first?.id })
+        var met = Set<String>()
+        var fresh: [Track] = [], familiar: [Track] = [], spare: [Track] = []
+        for track in candidates {
+            guard ids.insert(track.id).inserted, keys.insert(key(track)).inserted else { continue }
+            let artist = track.artists.first?.id ?? ""
+            if artist != seed, hidden.contains(artist) { continue }
+            if recent.contains(artist) || !met.insert(artist).inserted {
+                spare.append(track)
+            } else if artist == seed {
+                familiar.insert(track, at: 0)
+            } else if known.contains(artist) {
+                familiar.append(track)
+            } else {
+                fresh.append(track)
+            }
+        }
+        var out: [Track] = []
+        var i = 0, j = 0
+        while out.count < limit, i < familiar.count || j < fresh.count {
+            if out.count % 3 == 0 ? i < familiar.count : j >= fresh.count {
+                out.append(familiar[i])
+                i += 1
+            } else {
+                out.append(fresh[j])
+                j += 1
+            }
+        }
+        // Too short to go on: better an artist again than silence.
+        if out.count < minimumBatch { out += pick(spare, excluding: queue + out, limit: minimumBatch - out.count) }
+        return out
+    }
+
+    /// Artists heard this recently do not come back.
+    static let recentArtists = 12
+    /// A batch shorter than this takes artists again.
+    static let minimumBatch = 5
+
+    /// The tracks to draw a radio from: the radios of `seeds`, and of three
+    /// artists similar to the first one, those the listener does not know
+    /// first when `widening`.
+    public static func pool(seeds: [String], widening: Bool, known: Set<String>, hidden: Set<String> = [],
+                            catalog: any MusicCatalog) async -> [Track] {
+        var ids = seeds
+        if widening, let first = seeds.first {
+            let related = ((try? await catalog.relatedArtists(of: first)) ?? []).map(\.id).filter { !seeds.contains($0) && !hidden.contains($0) }
+            ids += (related.filter { !known.contains($0) } + related.filter { known.contains($0) }).prefix(3)
+        }
+        let radios = await withTaskGroup(of: (Int, [Track]).self) { group in
+            for (n, id) in ids.enumerated() {
+                group.addTask { (n, (try? await catalog.radio(artistId: id)) ?? []) }
+            }
+            var out: [(Int, [Track])] = []
+            for await r in group { out.append(r) }
+            return out.sorted { $0.0 < $1.0 }.map(\.1)
+        }
+        return merge(radios)
+    }
+
     /// Several radios merged in turn: the first seed leads, the others add variety.
     public static func merge(_ radios: [[Track]]) -> [Track] {
         var out: [Track] = []
@@ -72,6 +140,6 @@ public enum Autoplay {
     }
 
     static func key(_ track: Track) -> String {
-        TextNormalizer.songKey(title: track.title, artist: track.artists.first?.name)
+        TextNormalizer.listeningKey(title: track.title, artist: track.artists.first?.name)
     }
 }

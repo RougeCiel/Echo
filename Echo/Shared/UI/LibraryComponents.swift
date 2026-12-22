@@ -14,69 +14,146 @@ enum LibraryFilter: String, CaseIterable, Identifiable {
 struct LibraryFilterBar: View {
     @Binding var filter: LibraryFilter?
     let counts: [LibraryFilter: Int]
+    #if os(tvOS)
+    @Environment(\.openPage) private var openPage
+    @FocusState private var searchFocused: Bool
+    @State private var searching = false
+    #endif
+    #if !os(tvOS)
+    @Environment(\.dynamicTypeSize) private var typeSize
+    /// The row moved from its start: the first chip slides under the cross.
+    @State private var scrolled = false
+    #endif
 
     var body: some View {
-        ScrollViewReader { proxy in
+        #if os(tvOS)
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8 * Metrics.scale) {
-                #if os(tvOS)
                 // A chip for everything, chosen while nothing else is: one
                 // chip always shows what the page holds, and the row never
                 // shifts under the focus as a cross comes and goes.
                 Button("Tout") { choose(nil) }
                     .buttonStyle(MonoPillButtonStyle(selected: filter == nil))
                     .accessibilityAddTraits(filter == nil ? .isSelected : [])
-                #else
-                if filter != nil {
-                    Button { choose(nil) } label: {
-                        Image(systemName: "xmark")
-                            .font(.system(size: 13 * Metrics.scale, weight: .bold))
-                            .padding(.vertical, 2 * Metrics.scale)
-                    }
-                    .buttonStyle(MonoPillButtonStyle(selected: false))
-                    .accessibilityLabel("Tout afficher")
-                    .transition(.scale(scale: 0.6).combined(with: .opacity))
-                }
-                #endif
-                ForEach(LibraryFilter.allCases) { f in
-                    Button { choose(filter == f ? nil : f) } label: {
-                        HStack(spacing: 6 * Metrics.scale) {
-                            Text(f.rawValue)
-                            if let n = counts[f], n > 0 {
-                                Text(Format.number(n)).monospacedDigit().opacity(0.55)
-                            }
-                        }
-                    }
-                    .buttonStyle(MonoPillButtonStyle(selected: filter == f))
-                    .accessibilityAddTraits(filter == f ? .isSelected : [])
-                    .id(f)
-                }
-                #if os(tvOS)
+                chips
                 // The library search, on a page of its own: the tab carries
                 // no search field on a TV.
-                NavigationLink(value: LibraryRoute.search) {
+                Button {
+                    searching = true
+                    openPage(LibraryRoute.search)
+                } label: {
                     Label("Rechercher", systemImage: "magnifyingglass")
                 }
                 .buttonStyle(MonoPillButtonStyle(selected: false))
-                #endif
+                .focused($searchFocused)
+                .onAppear {
+                    // BACK from the search: on this chip again, not the first.
+                    // Once the page is back: sooner, the first chip took the
+                    // focus after it.
+                    guard searching else { return }
+                    searching = false
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
+                        searchFocused = false
+                        DispatchQueue.main.async { searchFocused = true }
+                    }
+                }
             }
             .padding(.horizontal, Metrics.pagePadding)
             .padding(.vertical, 8 * Metrics.scale)
         }
-        #if os(tvOS)
         .scrollClipDisabled()
         #else
-        // The chip chosen whole on screen: the last ones start cut at the edge.
-        .onChange(of: filter) { _, f in
-            guard let f else { return }
-            // After the layout that brings in the cross at the start: sooner,
-            // the row grows under the scroll and the chip ends at the edge.
-            Task { @MainActor in
-                try? await Task.sleep(for: .milliseconds(60))
-                withAnimation(.easeInOut(duration: 0.25)) { proxy.scrollTo(f, anchor: .center) }
+        HStack(spacing: 0) {
+            // Beside the row, not in it: it scrolled away as the chosen chip
+            // was brought to the centre.
+            if filter != nil {
+                Button { choose(nil) } label: {
+                    ZStack {
+                        // As tall as the chips' text.
+                        Text(verbatim: " ")
+                        Image(systemName: "xmark").font(.system(size: 13, weight: .bold))
+                    }
+                }
+                .buttonStyle(MonoPillButtonStyle(selected: false))
+                .monoIconLabel("Tout afficher")
+                .padding(.leading, Metrics.pagePadding)
+                .transition(.scale(scale: 0.6).combined(with: .opacity))
+            }
+            ScrollViewReader { proxy in
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: Self.chipSpacing) { chips }
+                        .padding(.leading, filter == nil ? Metrics.pagePadding : Self.chipSpacing)
+                        .padding(.trailing, Metrics.pagePadding)
+                        .padding(.vertical, 8)
+                        .onGeometryChange(for: Bool.self) { $0.frame(in: .scrollView).minX < -1 } action: { scrolled = $0 }
+                        .id(Self.rowID)
+                }
+                // Beside the cross, chips fade out instead of being cut; at rest
+                // the fade falls on the gap.
+                .mask {
+                    HStack(spacing: 0) {
+                        LinearGradient(colors: [filter == nil ? .black : .clear, .black], startPoint: .leading, endPoint: .trailing)
+                            .frame(width: scrolled ? 20 : Self.chipSpacing)
+                        Color.black
+                    }
+                }
+                // The chip chosen whole on screen: the last ones start cut at
+                // the edge. None chosen: the row back on the page's margin.
+                .onChange(of: filter) { _, f in
+                    // After the layout that brings in the cross, or takes it
+                    // away: sooner, the row moves under the scroll and the
+                    // chip ends at the edge.
+                    Task { @MainActor in
+                        try? await Task.sleep(for: .milliseconds(60))
+                        withAnimation(.easeInOut(duration: 0.25)) { show(f, in: proxy) }
+                    }
+                }
+                // Back from a search, which rebuilds the row at its start.
+                .onAppear {
+                    guard let filter else { return }
+                    Task { @MainActor in
+                        try? await Task.sleep(for: .milliseconds(60))
+                        show(filter, in: proxy)
+                    }
+                }
             }
         }
         #endif
+    }
+
+    #if !os(tvOS)
+    /// The end of the row for the last chip, else its start, where the first
+    /// two are whole (not in large type: the chosen one is then centred).
+    private func show(_ f: LibraryFilter?, in proxy: ScrollViewProxy) {
+        if let f, typeSize > .xLarge {
+            proxy.scrollTo(f, anchor: .center)
+        } else {
+            proxy.scrollTo(Self.rowID, anchor: f == LibraryFilter.allCases.last ? .trailing : .leading)
+        }
+    }
+
+    private static let rowID = "library-chips"
+    #if os(iOS)
+    /// Tight, for the three chips to fit a phone's width.
+    private static let chipSpacing: CGFloat = 6
+    #else
+    private static let chipSpacing: CGFloat = 8
+    #endif
+    #endif
+
+    private var chips: some View {
+        ForEach(LibraryFilter.allCases) { f in
+            Button { choose(filter == f ? nil : f) } label: {
+                HStack(spacing: 6 * Metrics.scale) {
+                    Text(f.rawValue)
+                    if let n = counts[f], n > 0 {
+                        Text(Format.number(n)).monospacedDigit().opacity(0.55)
+                    }
+                }
+            }
+            .buttonStyle(MonoPillButtonStyle(selected: filter == f))
+            .accessibilityAddTraits(filter == f ? .isSelected : [])
+            .id(f)
         }
     }
 
@@ -87,7 +164,7 @@ struct LibraryFilterBar: View {
 
 // MARK: - Quick tiles
 
-/// The four doors of the Bibliothèque (Titres aimés, Téléchargements,
+/// The four doors of the Bibliothèque (Titres aimés, Téléchargés,
 /// Historique, Récap), as Home's quick picks: 2 columns on iPhone, 4 wider.
 struct LibraryTilesGrid: View {
     @State private var store = LibraryStore.shared
@@ -100,6 +177,11 @@ struct LibraryTilesGrid: View {
         if typeSize.isAccessibilitySize { return 1 }
         return sizeClass == .regular ? 4 : HomeMetrics.quickPickColumns
     }
+    #elseif os(macOS)
+    /// The grid's width: four tiles in a narrow window cut even their names.
+    @State private var width: CGFloat = 0
+    /// Four or two, never three and one left alone.
+    private var columns: Int { width == 0 || width >= 680 ? 4 : 2 }
     #else
     private let columns = HomeMetrics.quickPickColumns
     #endif
@@ -117,6 +199,9 @@ struct LibraryTilesGrid: View {
             tile(.recap, symbol: "chart.bar.xaxis", colors: [rgb(0.42, 0.16, 0.62), rgb(0.86, 0.22, 0.42)],
                  title: "Récap", detail: RecapView.monthName(Calendar.current.component(.month, from: Date())))
         }
+        #if os(macOS)
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+        #endif
         .padding(.horizontal, Metrics.pagePadding)
     }
 
@@ -325,12 +410,58 @@ struct FolderCover: View {
 
 // MARK: - Cards
 
+/// A card's name and the line under it. Two lines for the name, as the album
+/// cards: playlists often start alike. One on Apple TV.
+struct CardTexts: View {
+    let name: String
+    let detail: String
+    /// Instead of a detail too long for the card (`PosterCard.shortSubtitle`).
+    var shortDetail: String?
+    /// In a shelf: room for two lines under every card. The row takes its
+    /// height from the first ones, and a longer name further on shrank its cover.
+    var reservesLines = false
+
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            #if !os(tvOS)
+            if reservesLines {
+                texts("A\nA", "A").hidden().accessibilityHidden(true)
+            }
+            #endif
+            texts(name, detail)
+        }
+        .multilineTextAlignment(.leading)
+    }
+
+    private func texts(_ name: String, _ detail: String) -> some View {
+        VStack(alignment: .leading, spacing: 3 * Metrics.scale) {
+            Text(name)
+                .font(MonoFont.body.weight(.semibold))
+                .foregroundStyle(Mono.foreground)
+                #if os(tvOS)
+                .lineLimit(1)
+                #else
+                .lineLimit(2)
+                #endif
+            ViewThatFits(in: .horizontal) {
+                Text(detail)
+                if let shortDetail { Text(shortDetail) }
+            }
+            .font(MonoFont.secondary)
+            .foregroundStyle(Mono.mutedForeground)
+            .lineLimit(1)
+        }
+    }
+}
+
 /// A playlist as a large cover, its name and what it holds (« Deezer ·
 /// 62 titres », « Mix · 30 titres », « Vide »). Fills its grid cell; give it
 /// a width in a shelf.
 struct PlaylistCard: View {
     let playlist: Playlist
     var pinned = false
+    /// In a shelf (`CardTexts`).
+    var reservesLines = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 3 * Metrics.scale) {
@@ -339,14 +470,7 @@ struct PlaylistCard: View {
                 .overlay(alignment: .topLeading) { if pinned { PinBadge().padding(6 * Metrics.scale) } }
                 .shadow(color: .black.opacity(0.35), radius: 10, y: 5)
                 .padding(.bottom, 7 * Metrics.scale)
-            Text(playlist.name)
-                .font(MonoFont.body.weight(.semibold))
-                .foregroundStyle(Mono.foreground)
-                .lineLimit(1)
-            Text(Self.subtitle(of: playlist))
-                .font(MonoFont.secondary)
-                .foregroundStyle(Mono.mutedForeground)
-                .lineLimit(1)
+            CardTexts(name: playlist.name, detail: Self.subtitle(of: playlist), reservesLines: reservesLines)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .combine)
@@ -374,14 +498,8 @@ struct FolderCard: View {
                 .overlay(alignment: .topLeading) { if pinned { PinBadge().padding(6 * Metrics.scale) } }
                 .shadow(color: .black.opacity(0.35), radius: 10, y: 5)
                 .padding(.bottom, 7 * Metrics.scale)
-            Text(folder.name)
-                .font(MonoFont.body.weight(.semibold))
-                .foregroundStyle(Mono.foreground)
-                .lineLimit(1)
-            Text("Dossier · " + (playlists.count == 1 ? "1 playlist" : "\(playlists.count) playlists"))
-                .font(MonoFont.secondary)
-                .foregroundStyle(Mono.mutedForeground)
-                .lineLimit(1)
+            CardTexts(name: folder.name,
+                      detail: "Dossier · " + (playlists.count == 1 ? "1 playlist" : "\(playlists.count) playlists"))
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .combine)
@@ -460,7 +578,7 @@ struct PlaylistRow: View {
     var side: CGFloat = 48
 
     var body: some View {
-        HStack(spacing: 12 * Metrics.scale) {
+        HStack(spacing: 14 * Metrics.scale) {
             PlaylistCover(playlist: playlist)
                 .frame(width: side * Metrics.scale, height: side * Metrics.scale)
             VStack(alignment: .leading, spacing: 2) {
@@ -482,7 +600,7 @@ struct FolderRow: View {
     var side: CGFloat = 48
 
     var body: some View {
-        HStack(spacing: 12 * Metrics.scale) {
+        HStack(spacing: 14 * Metrics.scale) {
             FolderCover(urls: FolderCard.covers(of: playlists), cornerRadius: Mono.radiusSmall)
                 .frame(width: side * Metrics.scale, height: side * Metrics.scale)
             VStack(alignment: .leading, spacing: 2) {
@@ -522,7 +640,7 @@ struct PlaylistActions: View {
         let pinned = library.isPinned(playlist.id)
         Button { player.play(playlist.tracks) } label: { Label("Lire", systemImage: "play.fill") }
             .disabled(playlist.tracks.isEmpty)
-        Button { player.playShuffled(playlist.tracks) } label: { Label("Lecture aléatoire", systemImage: "shuffle") }
+        Button { player.playShuffled(playlist.tracks) } label: { Label("Aléatoire", systemImage: "shuffle") }
             .disabled(playlist.tracks.count < 2)
         QueueMenuItems(tracks: playlist.tracks)
         Divider()
@@ -544,7 +662,7 @@ struct PlaylistActions: View {
                 Label("Déplacer vers", systemImage: "folder")
             }
         }
-        Button { naming = .rename(playlist) } label: { Label("Modifier", systemImage: "pencil") }
+        Button { naming = .rename(playlist) } label: { Label("Nom et description…", systemImage: "pencil") }
         Divider()
         Button(role: .destructive, action: onDelete) { Label("Supprimer", systemImage: "trash") }
     }
@@ -646,7 +764,7 @@ struct PlaylistGrid: View {
         LazyVStack(alignment: .leading, spacing: 2 * Metrics.scale) {
             if let onNew {
                 Button(action: onNew) {
-                    HStack(spacing: 12 * Metrics.scale) {
+                    HStack(spacing: 14 * Metrics.scale) {
                         NewPlaylistSquare()
                             .frame(width: 56 * Metrics.scale, height: 56 * Metrics.scale)
                         Text("Nouvelle playlist").monoLinkForeground(Mono.foreground)
@@ -751,7 +869,7 @@ struct LibrarySortMenu<Value: Hashable>: View {
         .menuIndicator(.hidden)
         .fixedSize()
         #endif
-        .accessibilityLabel("Trier")
+        .monoIconLabel("Trier")
     }
 }
 
@@ -791,7 +909,12 @@ struct PlaylistsSection: View {
     }
     private var stacksHeader: Bool { typeSize.isAccessibilitySize }
     #else
+    #if os(tvOS)
+    /// One row of the grid, « Nouvelle playlist » included.
+    private let overviewCount = 4
+    #else
     private let overviewCount = 5
+    #endif
     private var headerLayout: AnyLayout { AnyLayout(HStackLayout(alignment: .center, spacing: 4 * Metrics.scale)) }
     private let stacksHeader = false
     #endif
@@ -814,7 +937,7 @@ struct PlaylistsSection: View {
                 if limited, let showAll {
                     // No colour of its own: on Apple TV the focused button turns it dark.
                     Button(action: showAll) {
-                        Text("Tout afficher (\(Format.number(total)))")
+                        Text("Tout afficher")
                             .font(MonoFont.secondary.weight(.semibold))
                     }
                     .monoInlineActionStyle()
@@ -842,7 +965,7 @@ struct PlaylistsSection: View {
                     #else
                     .buttonStyle(.plain)
                     #endif
-                    .accessibilityLabel(asList ? "Afficher en grille" : "Afficher en liste")
+                    .monoIconLabel(asList ? "Afficher en grille" : "Afficher en liste")
                     }
                 }
             }
@@ -896,7 +1019,7 @@ struct PlaylistsEmptyState: View {
                 .foregroundStyle(Mono.mutedForeground)
                 .fixedSize(horizontal: false, vertical: true)
             ViewThatFits(in: .horizontal) {
-                HStack(spacing: 10 * Metrics.scale) { buttons }
+                HStack(spacing: 10 * Metrics.scale) { buttons }.monoActionRow()
                 VStack(alignment: .leading, spacing: 10 * Metrics.scale) { buttons }
             }
             .padding(.top, 4 * Metrics.scale)
@@ -918,7 +1041,7 @@ struct PlaylistsEmptyState: View {
 /// Every playlist on a page of its own (Home's « Vos playlists »).
 struct LibraryPlaylistsPage: View {
     @State private var naming: PlaylistNaming?
-    @State private var created: UUID?
+    @Environment(\.openPage) private var openPage
 
     var body: some View {
         ScrollView {
@@ -933,8 +1056,9 @@ struct LibraryPlaylistsPage: View {
         .scrollIndicators(.hidden)
         .background(Mono.background.ignoresSafeArea())
         .monoNavigationTitle("Playlists")
-        .playlistNaming($naming) { created = $0 }
-        .navigationDestination(item: $created) { PlaylistView(id: $0) }
+        .inlineTitleOnPad()
+        .settingsTitleEdge()
+        .playlistNaming($naming) { openPage(LibraryRoute.playlist($0)) }
     }
 }
 
@@ -946,9 +1070,10 @@ struct YourPlaylistsShelf: View {
         let library = store.library
         let recent = UserLibrary.sorted(library.playlists, by: .recent)
         let shown = Array((recent.filter { library.isPinned($0.id) } + recent.filter { !library.isPinned($0.id) }).prefix(10))
-        Shelf(title: "Vos playlists", items: shown, seeAll: AnyView(LibraryPlaylistsPage())) { playlist in
+        Shelf(title: "Vos playlists", items: shown, seeAll: .playlists) { playlist in
             NavigationLink(value: LibraryRoute.playlist(playlist.id)) {
-                PlaylistCard(playlist: playlist, pinned: library.isPinned(playlist.id)).frame(width: HomeMetrics.poster)
+                PlaylistCard(playlist: playlist, pinned: library.isPinned(playlist.id), reservesLines: true)
+                    .frame(width: HomeMetrics.poster)
             }
             .buttonStyle(MonoTileButtonStyle())
         }

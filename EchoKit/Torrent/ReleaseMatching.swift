@@ -324,6 +324,13 @@ public enum TextNormalizer {
         return "\(normalize(artist ?? ""))|\(t)"
     }
 
+    /// `songKey` for a list to listen to: an extended mix is the same song
+    /// again. (Not to match files: their lengths differ.)
+    public static func listeningKey(title: String, artist: String?) -> String {
+        songKey(title: title, artist: artist)
+            .replacingOccurrences(of: #"(?<=\S) extended( mix| version| edit)?$"#, with: "", options: .regularExpression)
+    }
+
     /// A normalized title without the words naming the version a song is known by
     /// ("radio edit", "original mix", "remastered 2011"): other releases and file
     /// names often leave them out.

@@ -114,6 +114,10 @@ struct PlayMixIntent: AudioPlaybackIntent {
             guard !liked.isEmpty else { throw MixFailure.nothing("Aucun titre aimé.") }
             player.playShuffled(liked)
         case .discovery:
+            if MixStore.shared.ready(.discover) != nil {
+                do { try await MixStore.shared.playForIntent(.discover) } catch { throw MixFailure.nothing(error.localizedDescription) }
+                return .result()
+            }
             // An artist close to a favourite, new to the listener.
             let known = Recommender.known(library)
             var picks: [ArtistSummary] = []

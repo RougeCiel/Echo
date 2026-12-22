@@ -7,8 +7,18 @@ struct SearchView: View {
     typealias Filter = SearchModel.Filter
     @Environment(PlayerController.self) private var player
     @Bindable var model: SearchModel
+    #if os(iOS)
+    @Environment(\.horizontalSizeClass) private var sizeClass
+    /// The page's width: the result grids' columns follow it.
+    @State private var pageWidth: CGFloat = 0
+    #endif
 
-    private var query: String { model.query }
+    static let fieldPrompt = "Artistes, albums, titres"
+
+    private var query: String {
+        _ = model.writes
+        return model.query
+    }
     private var results: SearchResults { model.results }
     private var error: String? { model.error }
     private var isSearching: Bool { model.isSearching }
@@ -21,14 +31,15 @@ struct SearchView: View {
 
     var body: some View {
         ScrollView {
-            // Lazy: the end-of-list spinner loads the next page only once
-            // scrolled to.
-            LazyVStack(alignment: .leading, spacing: Metrics.sectionSpacing) {
+            // Not lazy: the lists inside are, and one lazy stack in another
+            // measured itself without end once « Titres » was scrolled.
+            VStack(alignment: .leading, spacing: Metrics.sectionSpacing) {
                 if hasResults {
                     filters
                     content
                 } else if let error {
-                    MonoMessage(symbol: "exclamationmark.triangle", title: "Recherche impossible", message: error)
+                    MonoMessage(symbol: "wifi.exclamationmark", title: "Recherche impossible", message: error,
+                                retry: { model.search() })
                         .padding(.top, 60)
                 } else if model.searchedQuery == query, !isSearching {
                     MonoMessage(symbol: "magnifyingglass", title: "Aucun résultat",
@@ -36,7 +47,7 @@ struct SearchView: View {
                         .padding(.top, 60)
                 } else if query.trimmingCharacters(in: .whitespaces).count >= 2 {
                     // Debounce or request in flight.
-                    ProgressView().controlSize(.large).frame(maxWidth: .infinity).padding(.top, 120)
+                    SearchProgress(query: query).padding(.top, 120)
                 } else {
                     recentSearches
                     BrowseView()
@@ -46,15 +57,35 @@ struct SearchView: View {
         }
         .scrollIndicators(.hidden)
         .background(Mono.background.ignoresSafeArea())
+        #if os(iOS)
+        .modifier(HardTopEdge(active: UIDevice.current.userInterfaceIdiom == .pad))
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { pageWidth = $0 }
+        // The active field hides the navigation bar, and its edge effect
+        // with it: the results ran behind the clock at full strength.
+        .overlay(alignment: .top) {
+            // Not on iPad, where the bar stays: this covered its title.
+            if model.fieldActive, UIDevice.current.userInterfaceIdiom == .phone {
+                Color.clear
+                    .frame(height: 0)
+                    .frame(maxWidth: .infinity)
+                    .background(Mono.background.opacity(0.92), ignoresSafeAreaEdges: .top)
+                    .allowsHitTesting(false)
+            }
+        }
+        #endif
+        .macPlayerBar()
         // Apple TV: the tab names the page; the bar's title would float,
         // faded, over the results.
         .monoNavigationTitle("Rechercher")
+        .sectionTitleDisplay()
         #if os(iOS)
         // Bound so that tapping the Rechercher tab opens the field with its
         // keyboard (PhoneRoot), as in Apple Music.
-        .searchable(text: $model.query, isPresented: $model.fieldActive, prompt: "Artistes, albums, titres")
+        .searchable(text: $model.fieldText, isPresented: $model.fieldActive, placement: Self.fieldPlacement,
+                    prompt: Self.fieldPrompt)
+        .keepsTabsWhileSearching()
         #else
-        .searchable(text: $model.query, prompt: "Artistes, albums, titres")
+        .searchable(text: $model.fieldText, prompt: Self.fieldPrompt)
         #endif
         #if os(iOS)
         // Names, not sentences: « stromae » stays as typed, in the field
@@ -62,7 +93,14 @@ struct SearchView: View {
         .textInputAutocapitalization(.never)
         .autocorrectionDisabled()
         #endif
-        .onSubmit(of: .search) { if hasResults || isSearching { model.remember(query) } }
+        .onSubmit(of: .search) {
+            // Still searching: kept once something is found (`search`).
+            if model.searchedQuery == query {
+                if hasResults { model.remember(query) }
+            } else {
+                model.submittedQuery = query
+            }
+        }
         // Opened or played from the results: the search led somewhere.
         .onChange(of: model.path.count) { old, new in
             if new > old, let q = model.searchedQuery, q == query, hasResults { model.remember(q) }
@@ -76,18 +114,27 @@ struct SearchView: View {
                 model.remember(q)
             }
         }
-        .task(id: query) { await search() }
-        .navigationDestination(for: Release.self) { ReleaseView(releaseId: $0.id, preview: $0) }
-        .navigationDestination(for: ArtistLink.self) { ArtistView(artistId: $0.id) }
-        .navigationDestination(for: DiscographyLink.self) { DiscographyView(artist: $0.artist, filter: $0.filter) }
-        .navigationDestination(for: Genre.self) { GenreView(genre: $0) }
-        .navigationDestination(for: CatalogPlaylist.self) { CatalogPlaylistView(playlist: $0) }
+        // By id: a link opened over a page of the same kind replaces it.
+        .navigationDestination(for: Release.self) { ReleaseView(releaseId: $0.id, preview: $0).id($0.id).macPlayerBar() }
+        .navigationDestination(for: ArtistLink.self) { ArtistView(artistId: $0.id).id($0.id).macPlayerBar() }
+        .navigationDestination(for: DiscographyLink.self) { DiscographyView(artist: $0.artist, filter: $0.filter).macPlayerBar() }
+        .navigationDestination(for: Genre.self) { GenreView(genre: $0).macPlayerBar() }
+        .navigationDestination(for: CatalogPlaylist.self) { CatalogPlaylistView(playlist: $0).id($0.id).macPlayerBar() }
         .alert("Lien introuvable", isPresented: Binding(get: { model.linkError != nil }, set: { if !$0 { model.linkError = nil } })) {
             Button("OK", role: .cancel) {}
         } message: {
             Text(model.linkError ?? "")
         }
     }
+
+    #if os(iOS)
+    /// iPad: always shown, across the page under the title. Left to itself
+    /// the field shrinks to a second magnifier beside the tabs, and the text
+    /// searched shows nowhere. On iPhone the search tab places it.
+    private static var fieldPlacement: SearchFieldPlacement {
+        UIDevice.current.userInterfaceIdiom == .pad ? .navigationBarDrawer(displayMode: .always) : .automatic
+    }
+    #endif
 
     // MARK: Recent searches
 
@@ -137,7 +184,7 @@ struct SearchView: View {
                                 .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
-                        .accessibilityLabel("Retirer « \(q) »")
+                        .monoIconLabel("Retirer « \(q) »")
                         #endif
                     }
                 }
@@ -154,6 +201,7 @@ struct SearchView: View {
                 ForEach(availableFilters) { f in
                     Button(f.rawValue) { withAnimation(.easeInOut(duration: 0.2)) { filter = f } }
                         .buttonStyle(MonoPillButtonStyle(selected: filter == f))
+                        .accessibilityAddTraits(filter == f ? .isSelected : [])
                 }
             }
             .padding(.horizontal, Metrics.pagePadding)
@@ -203,7 +251,7 @@ struct SearchView: View {
             Shelf(title: "Audiomack", items: model.audiomack) { song in
                 AudiomackCard(song: song, shelf: model.audiomack)
             }
-            Shelf(title: "Sets DJ · hearthis.at", items: model.sets) { set in
+            Shelf(title: "Sets et lives · hearthis.at", items: model.sets) { set in
                 SetCard(set: set, shelf: model.sets)
             }
         case .tracks:
@@ -211,17 +259,19 @@ struct SearchView: View {
                 .padding(.horizontal, Metrics.pagePadding - 12 * Metrics.scale)
             more(.tracks)
         case .albums:
-            grid(minimum: Metrics.cardWidth) {
+            grid(minimum: Metrics.cardWidth) { width in
                 ForEach(results.releases) { release in
-                    NavigationLink(value: release) { ReleaseCard(release: release) }
+                    NavigationLink(value: release) { ReleaseCard(release: release, width: width) }
                         .buttonStyle(MonoCardButtonStyle())
                 }
             }
             more(.releases)
         case .artists:
-            grid(minimum: Metrics.artistCardWidth) {
+            grid(minimum: Metrics.artistCardWidth) { width in
                 ForEach(results.artists) { artist in
-                    NavigationLink(value: ArtistLink(id: artist.id)) { ArtistCard(name: artist.name, avatarURL: artist.avatarURL, id: artist.id) }
+                    NavigationLink(value: ArtistLink(id: artist.id)) {
+                        ArtistCard(name: artist.name, avatarURL: artist.avatarURL, id: artist.id, width: width)
+                    }
                         .buttonStyle(MonoCardButtonStyle())
                 }
             }
@@ -250,7 +300,8 @@ struct SearchView: View {
     @ViewBuilder
     private func more(_ kind: SearchKind) -> some View {
         if results.hasMore(kind) {
-            Group {
+            // Lazy: shows, and so loads, only once scrolled to.
+            LazyVStack {
                 if model.moreFailed.contains(kind) {
                     Button("Réessayer") { Task { await model.loadMore(kind) } }
                         .buttonStyle(MonoPillButtonStyle(selected: false))
@@ -267,69 +318,52 @@ struct SearchView: View {
         }
     }
 
-    /// .card-grid: auto-fill columns of fixed-width cards.
-    private func grid<Content: View>(minimum: CGFloat, @ViewBuilder content: () -> Content) -> some View {
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: minimum), spacing: 16 * Metrics.scale, alignment: .top)],
-                  alignment: .leading, spacing: 20 * Metrics.scale, content: content)
+    /// .card-grid: as many columns as fit, each card given its width. On iOS
+    /// the library grids' columns, which the cards fill: narrower than their
+    /// column, they sat inset from the page's margins.
+    private func grid<Content: View>(minimum: CGFloat, @ViewBuilder content: (CGFloat) -> Content) -> some View {
+        #if os(iOS)
+        let width = max(0, pageWidth - 2 * Metrics.pagePadding)
+        let count = LibraryGridColumns.count(width: width, compact: sizeClass == .compact)
+        let card = LibraryGridColumns.cardWidth(width: width, count: count)
+        return LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: LibraryGridColumns.spacing, alignment: .top), count: count),
+                         alignment: .leading, spacing: 20 * Metrics.scale) { content(card) }
             .padding(.horizontal, Metrics.pagePadding)
+        #else
+        #if os(macOS)
+        let alignment = Alignment.topLeading
+        #else
+        let alignment = Alignment.top
+        #endif
+        return LazyVGrid(columns: [GridItem(.adaptive(minimum: minimum), spacing: 16 * Metrics.scale, alignment: alignment)],
+                         alignment: .leading, spacing: 20 * Metrics.scale) { content(minimum) }
+            .padding(.horizontal, Metrics.pagePadding)
+        #endif
     }
+}
 
-    private func search() async {
-        let q = query
-        guard q.trimmingCharacters(in: .whitespaces).count >= 2 else {
-            model.results = .empty
-            model.sets = []
-            model.audiomack = []
-            model.soundcloud = []
-            model.error = nil
-            model.searchedQuery = nil
-            return
-        }
-        // A pasted album, artist or track link opens it.
-        if let link = DeepLink(text: q) {
-            if case .search = link {} else {
-                model.query = ""
-                await model.open(link, player: player)
-                return
+/// Waiting for the results; after a few seconds, a line says that the search
+/// is still going.
+private struct SearchProgress: View {
+    let query: String
+    @State private var slow = false
+
+    var body: some View {
+        VStack(spacing: 14 * Metrics.scale) {
+            ProgressView().controlSize(.large)
+            if slow {
+                Text("La recherche prend plus de temps que prévu…")
+                    .font(MonoFont.secondary)
+                    .foregroundStyle(Mono.mutedForeground)
+                    .multilineTextAlignment(.center)
             }
         }
-        // Back on the page with the same query: keep what is shown.
-        guard q != model.searchedQuery else { return }
-        // A new query: the last one's failure no longer stands (the spinner
-        // shows instead, then this one's answer).
-        model.error = nil
-        try? await Task.sleep(nanoseconds: 350_000_000) // debounce
-        guard !Task.isCancelled else { return }
-        model.isSearching = true
-        defer { model.isSearching = false }
-        do {
-            let r = try await Catalog.shared.search(q)
-            guard !Task.isCancelled else { return }
-            model.results = r
-            model.sets = []
-            model.audiomack = []
-            model.soundcloud = []
-            Task { [model] in
-                let songs = await AudiomackSource.shared.search(songs: q)
-                if model.searchedQuery == q { model.audiomack = songs }
-            }
-            Task { [model] in
-                let tracks = await SoundCloudSource.shared.search(tracks: q)
-                if model.searchedQuery == q { model.soundcloud = tracks }
-            }
-            // The query names an artist: their sets, not their namesakes'.
-            let artist = r.artists.first { TextNormalizer.normalize($0.name) == TextNormalizer.normalize(q) }
-            Task { [model] in
-                let sets = if let artist { await HearthisSource.shared.sets(of: artist.name) }
-                           else { await HearthisSource.shared.search(sets: q) }
-                if model.searchedQuery == q { model.sets = sets }
-            }
-            model.moreFailed = []
-            model.error = nil
-            model.searchedQuery = q
-            model.filter = .all
-        } catch {
-            if !Task.isCancelled { model.error = error.localizedDescription }
+        .frame(maxWidth: .infinity)
+        .padding(.horizontal, Metrics.pagePadding)
+        .task(id: query) {
+            slow = false
+            try? await Task.sleep(for: .seconds(5))
+            if !Task.isCancelled { withAnimation { slow = true } }
         }
     }
 }
@@ -344,7 +378,19 @@ final class SearchModel {
         var id: Self { self }
     }
 
-    var query = ""
+    var query = "" {
+        didSet { if query != oldValue { search() } }
+    }
+    /// `query`, as the search field writes it (see `SearchText`).
+    var fieldText: String {
+        get { query }
+        set {
+            guard newValue != query else { return }
+            query = newValue
+            DispatchQueue.main.async { self.writes &+= 1 }
+        }
+    }
+    private(set) var writes = 0
     /// The search field is active, keyboard up (iOS: set when the
     /// Rechercher tab is chosen).
     var fieldActive = false
@@ -360,6 +406,8 @@ final class SearchModel {
     var filter: Filter = .all
     /// The query `results` answer.
     var searchedQuery: String?
+    /// A query submitted before its results came: remembered if there are some.
+    var submittedQuery: String?
     /// The search stack's pages (opened links push here).
     var path = NavigationPath()
     /// A link that led nowhere.
@@ -396,6 +444,86 @@ final class SearchModel {
     func clearRecent() {
         recent.clear()
         saveRecent()
+    }
+
+    @ObservationIgnored private var searching: Task<Void, Never>?
+
+    /// Searches for the query as it stands. Started by the query itself, not
+    /// by the page: typed while the page was drawn, the last letter never
+    /// restarted the page's task, and its spinner stayed.
+    func search() {
+        searching?.cancel()
+        isSearching = false
+        searching = Task { await search(query) }
+    }
+
+    private func search(_ q: String) async {
+        guard q.trimmingCharacters(in: .whitespaces).count >= 2 else {
+            results = .empty
+            sets = []
+            audiomack = []
+            soundcloud = []
+            error = nil
+            searchedQuery = nil
+            return
+        }
+        // A pasted album, artist or track link opens it.
+        if let link = DeepLink(text: q) {
+            if case .search = link {} else {
+                // Its own task: emptying the field cancels this one.
+                Task { await open(link, player: .shared) }
+                query = ""
+                return
+            }
+        }
+        // Back on the page with the same query: keep what is shown.
+        guard q != searchedQuery else { return }
+        // A new query: the last one's failure no longer stands (the spinner
+        // shows instead, then this one's answer).
+        error = nil
+        try? await Task.sleep(nanoseconds: 350_000_000) // debounce
+        guard !Task.isCancelled else { return }
+        isSearching = true
+        // Unless a newer search is under way.
+        defer { if !Task.isCancelled { isSearching = false } }
+        do {
+            let r = try await Catalog.shared.search(q)
+            guard !Task.isCancelled, q == query else { return }
+            results = r
+            sets = []
+            audiomack = []
+            soundcloud = []
+            Task {
+                let songs = await AudiomackSource.shared.search(songs: q)
+                if searchedQuery == q { audiomack = songs }
+            }
+            Task {
+                let tracks = await SoundCloudSource.shared.search(tracks: q)
+                if searchedQuery == q { soundcloud = tracks }
+            }
+            // The query names an artist: their sets, not their namesakes'.
+            let artist = r.artists.first { TextNormalizer.normalize($0.name) == TextNormalizer.normalize(q) }
+            Task {
+                let found = if let artist { await HearthisSource.shared.sets(of: artist.name) }
+                           else { await HearthisSource.shared.search(sets: q) }
+                if searchedQuery == q { sets = found }
+            }
+            moreFailed = []
+            error = nil
+            searchedQuery = q
+            filter = .all
+            if submittedQuery == q, !(r.tracks.isEmpty && r.releases.isEmpty && r.artists.isEmpty) { remember(q) }
+            submittedQuery = nil
+        } catch {
+            guard !Task.isCancelled, q == query else { return }
+            // Not the last query's results under this one, and « Réessayer » retries.
+            results = .empty
+            sets = []
+            audiomack = []
+            soundcloud = []
+            searchedQuery = nil
+            self.error = error.localizedDescription
+        }
     }
 
     /// Appends the next page of one list of results.

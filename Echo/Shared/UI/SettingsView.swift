@@ -19,8 +19,9 @@ struct SettingsView: View {
     /// checked again, so the list below does not jump.
     @State private var shownAddress: PublicAddress.Info?
     @State private var ownPath = NavigationPath()
-    /// Apple TV: the root view owns the stack, so BACK from the tab bar
-    /// closes the page on top instead of leaving the app.
+    /// The root view owns the stack: links from the full player open on it,
+    /// and on Apple TV BACK from the tab bar closes the page on top instead
+    /// of leaving the app.
     private let outerPath: Binding<NavigationPath>?
     @Environment(PlayerController.self) private var player
 
@@ -184,7 +185,7 @@ struct SettingsView: View {
                 }
                 .settingsHelp(Self.outputFooter)
                 Section {
-                    Toggle("Partager avec les autres pairs", isOn: $uploads.shares)
+                    Toggle("Partager avec les autres utilisateurs", isOn: $uploads.shares)
                         .monoRow()
                     if uploads.shares {
                         SettingsPicker("Envoi maximal", selection: $uploads.rateLimitKiB, choices: UploadPolicy.rateLimitChoices) { kib in
@@ -208,7 +209,13 @@ struct SettingsView: View {
                 .settingsHelp(Self.sharingFooter)
                 Section {
                     NavigationLink(value: SettingsRoute.privacy) {
+                        #if os(tvOS)
                         Label(PrivacyNotice.title, systemImage: "network.badge.shield.half.filled")
+                        #else
+                        // No symbol: the address rows below have none, and
+                        // the card's rows start on one edge.
+                        Text(PrivacyNotice.title)
+                        #endif
                     }
                     .monoRow()
                     publicAddressRows
@@ -249,31 +256,35 @@ struct SettingsView: View {
                 about
                 #endif
             }
+            .macPlayerBar()
             .onAppear { cache.refresh() }
             #if !os(tvOS)
             // Not the importer's own flag: the Bibliothèque presents its sheet with it.
             .sheet(isPresented: $importing, onDismiss: openImportedPlaylist) { ImportSheet() }
             // « Voir la playlist » after an import started here.
-            .navigationDestination(for: LibraryRoute.self) { LibraryDestination(route: $0) }
+            .navigationDestination(for: LibraryRoute.self) { LibraryDestination(route: $0).macPlayerBar() }
             #endif
             // « Vos goûts », its artist pages, and what they open in turn
             // (the stack registers them itself, once: not in each page).
             .navigationDestination(for: SettingsRoute.self) { route in
-                switch route {
-                case .sync: SyncView()
-                case .sources: SourcesView()
-                case .scrobbling: ScrobblingView()
-                case .equalizer: EqualizerView()
-                case .headphones: HeadphoneView()
-                case .privacy: PrivacyNoticeView()
+                Group {
+                    switch route {
+                    case .sync: SyncView()
+                    case .sources: SourcesView()
+                    case .scrobbling: ScrobblingView()
+                    case .equalizer: EqualizerView()
+                    case .headphones: HeadphoneView()
+                    case .privacy: PrivacyNoticeView()
+                    }
                 }
+                .macPlayerBar()
             }
-            .navigationDestination(for: TasteRoute.self) { _ in TasteView(opensArtists: false) }
-            .navigationDestination(for: Release.self) { ReleaseView(releaseId: $0.id, preview: $0) }
-            .navigationDestination(for: ArtistLink.self) { ArtistView(artistId: $0.id) }
-            .navigationDestination(for: DiscographyLink.self) { DiscographyView(artist: $0.artist, filter: $0.filter) }
-            .navigationDestination(for: Genre.self) { GenreView(genre: $0) }
-            .navigationDestination(for: CatalogPlaylist.self) { CatalogPlaylistView(playlist: $0) }
+            .navigationDestination(for: TasteRoute.self) { _ in TasteView(opensArtists: false).macPlayerBar() }
+            .navigationDestination(for: Release.self) { ReleaseView(releaseId: $0.id, preview: $0).macPlayerBar() }
+            .navigationDestination(for: ArtistLink.self) { ArtistView(artistId: $0.id).macPlayerBar() }
+            .navigationDestination(for: DiscographyLink.self) { DiscographyView(artist: $0.artist, filter: $0.filter).macPlayerBar() }
+            .navigationDestination(for: Genre.self) { GenreView(genre: $0).macPlayerBar() }
+            .navigationDestination(for: CatalogPlaylist.self) { CatalogPlaylistView(playlist: $0).macPlayerBar() }
             #if !os(iOS)
             .clearCacheConfirmation(isPresented: $confirmClear, cache: cache)
             #endif
@@ -370,7 +381,11 @@ struct SettingsView: View {
         Button {
             address.refresh()
         } label: {
+            #if os(tvOS)
             Label("Vérifier à nouveau", systemImage: "arrow.clockwise")
+            #else
+            Text("Vérifier à nouveau")
+            #endif
         }
         .disabled(address.state == .loading)
         .monoRow()
@@ -393,7 +408,11 @@ struct SettingsView: View {
     private func addressRows(_ info: PublicAddress.Info, checking: Bool = false) -> some View {
         if let ip = info.ipv4 { addressRow("Adresse IPv4", ip, checking: checking) }
         if let ip = info.ipv6 { addressRow("Adresse IPv6", ip, checking: checking) }
-        if let org = info.organization { addressRow("Opérateur", org, checking: checking) }
+        if let org = info.organization {
+            // « AS3215 Orange »: the name alone, without the network's number.
+            addressRow("Opérateur", org.replacingOccurrences(of: #"^AS\d+\s+"#, with: "", options: .regularExpression),
+                       checking: checking)
+        }
         if let place = info.place { addressRow("Localisation", place, checking: checking) }
     }
 

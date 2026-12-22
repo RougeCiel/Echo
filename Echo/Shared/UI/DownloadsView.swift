@@ -20,16 +20,16 @@ struct DownloadsView: View {
     #if os(tvOS)
     private static let emptyMessage = "Aucun album sur l'appareil. Sur la page d'un album, sélectionnez Télécharger pour l'écouter sans réseau."
     #elseif os(macOS)
-    private static let emptyMessage = "Aucun album sur l'appareil. Sur la page d'un album, cliquez sur Télécharger pour l'écouter sans réseau."
+    private static let emptyMessage = "Sur la page d'un album, cliquez sur Télécharger pour l'écouter sans réseau."
     #else
-    private static let emptyMessage = "Aucun album sur l'appareil. Sur la page d'un album, touchez Télécharger pour l'écouter sans réseau."
+    private static let emptyMessage = "Sur la page d'un album, touchez Télécharger pour l'écouter sans réseau."
     #endif
 
     var body: some View {
             List {
                 #if os(tvOS)
                 // The page's title in the page: the bar's floats, faded, over it.
-                TVPageTitle("Téléchargements")
+                TVPageTitle("Téléchargés")
                     .accessibilityAddTraits(.isHeader)
                     .listRowBackground(Color.clear)
                     .listRowInsets(EdgeInsets())
@@ -43,69 +43,12 @@ struct DownloadsView: View {
                         }
                     } header: { header("En cours") }
                 }
-                Section {
-                    if downloads.library.releases.isEmpty {
-                        Text(Self.emptyMessage)
-                            .foregroundStyle(Mono.mutedForeground)
-                            #if os(tvOS)
-                            // Something to focus on the page: with the focus
-                            // on the tab bar, BACK left the app.
-                            .monoReadableBlock()
-                            #endif
-                            // Room for the focus ring, which would cover the header.
-                            .pageRowInsets(vertical: 28)
-                            .monoRow()
-                    }
-                    ForEach(downloads.library.releases) { offline in
-                        Button { player.play(offline.playableTracks) } label: { OfflineRow(offline: offline).libraryRowLabel() }
-                            #if os(tvOS)
-                            .libraryListRow()
-                            #else
-                            .buttonStyle(.plain)
-                            #endif
-                            .contextMenu {
-                                Button { player.playShuffled(offline.playableTracks) } label: { Label("Aléatoire", systemImage: "shuffle") }
-                                #if !os(tvOS)
-                                Button { export(offline) } label: { Label("Exporter…", systemImage: "square.and.arrow.up") }
-                                    .disabled(exporting != nil)
-                                #endif
-                                #if os(tvOS)
-                                Button(role: .destructive) { downloads.remove(offline.id) } label: { Label("Supprimer", systemImage: "trash") }
-                                #else
-                                Button(role: .destructive) { pendingRemoval = offline } label: { Label("Supprimer", systemImage: "trash") }
-                                #endif
-                            }
-                            #if !os(tvOS)
-                            // No full swipe: asked first, as « Tout supprimer ».
-                            .swipeActions(allowsFullSwipe: false) {
-                                Button(role: .destructive) { pendingRemoval = offline } label: { Label("Supprimer", systemImage: "trash") }
-                            }
-                            // On the row: on iPad its popover points at the album.
-                            .confirmationDialog("Supprimer « \(offline.release.title) » de l'appareil ?",
-                                                isPresented: Binding(get: { pendingRemoval?.id == offline.id },
-                                                                     set: { if !$0 { pendingRemoval = nil } }),
-                                                titleVisibility: .visible) {
-                                Button("Supprimer", role: .destructive) { downloads.remove(offline.id) }
-                            } message: {
-                                Text("L'album ne sera plus disponible sans réseau.")
-                            }
-                            #endif
-                            .monoRow()
-                    }
-                } header: {
-                    header("Sur l'appareil")
-                } footer: {
-                    #if !os(tvOS)
-                    if let exporting {
-                        HStack(spacing: 6) { ProgressView().controlSize(.small); Text("Préparation de « \(exporting) »…") }
-                            .foregroundStyle(Mono.mutedForeground)
-                    }
-                    #endif
-                    if !downloads.library.releases.isEmpty {
-                        Text("\(Format.number(downloads.library.releases.count)) album\(downloads.library.releases.count > 1 ? "s" : "") · \(Format.bytes(downloads.library.totalBytes))")
-                            .foregroundStyle(Mono.mutedForeground)
-                    }
-                }
+                #if os(tvOS)
+                onDevice
+                #else
+                // Nothing kept: no section, a message over the page instead.
+                if !downloads.library.releases.isEmpty { onDevice }
+                #endif
                 if !downloads.library.releases.isEmpty {
                     Section {
                         Button("Tout supprimer", role: .destructive) { confirmRemoveAll = true }
@@ -118,7 +61,16 @@ struct DownloadsView: View {
             .scrollContentBackground(.hidden)
             #endif
             .background(Mono.background.ignoresSafeArea())
-            .monoNavigationTitle("Téléchargements")
+            #if !os(tvOS)
+            .overlay {
+                if downloads.jobs.isEmpty && downloads.library.releases.isEmpty {
+                    MonoMessage(symbol: "arrow.down.circle", title: "Rien hors ligne", message: Self.emptyMessage)
+                }
+            }
+            #endif
+            .monoNavigationTitle("Téléchargés")
+            .inlineTitleOnPad()
+            .settingsTitleEdge()
             .confirmationDialog("Supprimer tous les téléchargements ?", isPresented: $confirmRemoveAll, titleVisibility: .visible) {
                 Button("Tout supprimer", role: .destructive) { downloads.removeAll() }
             } message: {
@@ -136,6 +88,76 @@ struct DownloadsView: View {
                 Text(exportError ?? "")
             }
             #endif
+    }
+
+    /// The albums kept, and what they weigh.
+    private var onDevice: some View {
+        Section {
+            #if os(tvOS)
+            if downloads.library.releases.isEmpty {
+                Text(Self.emptyMessage)
+                    .foregroundStyle(Mono.mutedForeground)
+                    // Something to focus on the page: with the focus
+                    // on the tab bar, BACK left the app.
+                    .monoReadableBlock()
+                    // Room for the focus ring, which would cover the header.
+                    .pageRowInsets(vertical: 28)
+                    .monoRow()
+            }
+            #endif
+            ForEach(downloads.library.releases) { offline in
+                Button { player.play(offline.playableTracks) } label: { OfflineRow(offline: offline).libraryRowLabel() }
+                    #if os(tvOS)
+                    .libraryListRow()
+                    #else
+                    .buttonStyle(.plain)
+                    .pageRowInsets()
+                    #endif
+                    .contextMenu {
+                        Button { player.playShuffled(offline.playableTracks) } label: { Label("Aléatoire", systemImage: "shuffle") }
+                        #if !os(tvOS)
+                        Button { export(offline) } label: { Label("Exporter…", systemImage: "square.and.arrow.up") }
+                            .disabled(exporting != nil)
+                        #endif
+                        #if os(tvOS)
+                        Button(role: .destructive) { downloads.remove(offline.id) } label: { Label("Supprimer", systemImage: "trash") }
+                        #else
+                        Button(role: .destructive) { pendingRemoval = offline } label: { Label("Supprimer", systemImage: "trash") }
+                        #endif
+                    }
+                    #if !os(tvOS)
+                    // No full swipe: asked first, as « Tout supprimer ».
+                    .swipeActions(allowsFullSwipe: false) {
+                        Button(role: .destructive) { pendingRemoval = offline } label: { Label("Supprimer", systemImage: "trash") }
+                            // The app's tint, white, hid the symbol.
+                            .tint(.red)
+                    }
+                    // On the row: on iPad its popover points at the album.
+                    .confirmationDialog("Supprimer « \(offline.release.title) » de l'appareil ?",
+                                        isPresented: Binding(get: { pendingRemoval?.id == offline.id },
+                                                             set: { if !$0 { pendingRemoval = nil } }),
+                                        titleVisibility: .visible) {
+                        Button("Supprimer", role: .destructive) { downloads.remove(offline.id) }
+                    } message: {
+                        Text("L'album ne sera plus disponible sans réseau.")
+                    }
+                    #endif
+                    .monoRow()
+            }
+        } header: {
+            header("Sur l'appareil")
+        } footer: {
+            #if !os(tvOS)
+            if let exporting {
+                HStack(spacing: 6) { ProgressView().controlSize(.small); Text("Préparation de « \(exporting) »…") }
+                    .foregroundStyle(Mono.mutedForeground)
+            }
+            #endif
+            if !downloads.library.releases.isEmpty {
+                Text("\(Format.number(downloads.library.releases.count)) album\(downloads.library.releases.count > 1 ? "s" : "") · \(Format.bytes(downloads.library.totalBytes))")
+                    .foregroundStyle(Mono.mutedForeground)
+            }
+        }
     }
 
     #if !os(tvOS)
@@ -168,11 +190,14 @@ struct DownloadsView: View {
 
 private extension View {
     /// tvOS: a row's content at the page's margins (the List keeps to the
-    /// safe area). Nothing elsewhere.
+    /// safe area). Mac: the same, less what its List already adds. Nothing
+    /// on iOS.
     @ViewBuilder
     func pageRowInsets(vertical: CGFloat = 8) -> some View {
         #if os(tvOS)
         listRowInsets(EdgeInsets(top: vertical, leading: Metrics.pagePadding, bottom: vertical, trailing: Metrics.pagePadding))
+        #elseif os(macOS)
+        listRowInsets(EdgeInsets(top: vertical, leading: 16, bottom: vertical, trailing: 16))
         #else
         self
         #endif
@@ -223,11 +248,11 @@ private struct JobRow: View {
             if failed {
                 Button(action: retry) { Image(systemName: "arrow.clockwise") }
                     .buttonStyle(.borderless)
-                    .accessibilityLabel("Réessayer")
+                    .monoIconLabel("Réessayer")
             }
             Button(action: cancel) { Image(systemName: "xmark") }
                 .buttonStyle(.borderless)
-                .accessibilityLabel(failed ? "Retirer" : "Annuler")
+                .monoIconLabel(failed ? "Retirer" : "Annuler")
         }
     }
 
@@ -256,10 +281,10 @@ struct DownloadButton: View {
             }
         } label: {
             label(status)
-                .labelStyle(DownloadLabelStyle(iconOnly: iconOnly && !isDownloading(status)))
+                .labelStyle(CompactLabelStyle(iconOnly: iconOnly && !isDownloading(status)))
         }
         .monoSecondaryButtonStyle()
-        .accessibilityLabel(accessibility(status))
+        .monoIconLabel(accessibility(status))
         .confirmationDialog("Supprimer « \(release.title) » de l'appareil ?", isPresented: $confirmRemove, titleVisibility: .visible) {
             Button("Supprimer", role: .destructive) { downloads.remove(release.id) }
         }
@@ -294,13 +319,6 @@ struct DownloadButton: View {
             case .done:
                 Label("Téléchargé", systemImage: "checkmark.circle.fill")
             }
-    }
-
-    private struct DownloadLabelStyle: LabelStyle {
-        let iconOnly: Bool
-        func makeBody(configuration: Configuration) -> some View {
-            if iconOnly { Label(configuration).labelStyle(.iconOnly) } else { Label(configuration) }
-        }
     }
 
     static func label(for job: DownloadManager.Job) -> String {
@@ -344,7 +362,7 @@ struct TracksDownloadButton: View {
                 if status.pending > 0 {
                     Label("\(status.kept)/\(tracks.count)", systemImage: "stop.circle").monospacedDigit()
                 } else if complete {
-                    Label("Téléchargée", systemImage: "checkmark.circle.fill")
+                    Label("Téléchargé", systemImage: "checkmark.circle.fill")
                 } else if status.failed {
                     Label("Réessayer", systemImage: "exclamationmark.arrow.circlepath")
                 } else {
@@ -356,7 +374,7 @@ struct TracksDownloadButton: View {
         }
         .monoSecondaryButtonStyle()
         .disabled(tracks.isEmpty || complete)
-        .accessibilityLabel(accessibility(status, complete: complete))
+        .monoIconLabel(accessibility(status, complete: complete))
         .confirmationDialog("Arrêter le téléchargement ?", isPresented: $confirmCancel, titleVisibility: .visible) {
             Button("Arrêter", role: .destructive) { downloads.cancel(tracks: tracks) }
         } message: {

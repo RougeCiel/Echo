@@ -68,6 +68,11 @@ struct NowPlayingBar: View {
         Group {
             if compact { compactBar(track) } else { wideBar(track) }
         }
+        #if os(macOS)
+        // Dimmed over the glass: covers and titles scrolling under the bar
+        // showed through and mixed with its own.
+        .background(Mono.background.opacity(0.72), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        #endif
         .glassPanel(cornerRadius: compact ? 22 : 16, interactive: true)
         #if os(iOS)
         .expansionMiniSurface(expansion, cornerRadius: compact ? 22 : 16)
@@ -150,7 +155,7 @@ struct NowPlayingBar: View {
                 }
                 .font(.caption2)
                 .monospacedDigit()
-                .foregroundStyle(Mono.mutedForeground)
+                .foregroundStyle(Self.quietText)
             }
             #if os(macOS)
             // The Mac's right group is wider (like, queue, volume): the
@@ -162,8 +167,11 @@ struct NowPlayingBar: View {
             .barContent(self)
 
             HStack(spacing: 8) {
+                #if !os(macOS)
+                // Not on the Mac: it came and went with each track and moved
+                // the controls. À l'écoute shows the source.
                 streamBadge
-                #if os(macOS)
+                #else
                 // As in Music: like, the queue and the volume on the right.
                 likeButton(track)
                 Button {
@@ -177,7 +185,7 @@ struct NowPlayingBar: View {
                 // bar would overflow its glass.
                 if barWidth >= 560 {
                     VolumeSlider()
-                        .frame(width: 84)
+                        .frame(width: barWidth >= 1050 ? 140 : 84)
                 }
                 #endif
                 Button(action: onExpand) { Image(systemName: "arrow.up.left.and.arrow.down.right").font(.system(size: 13, weight: .semibold)) }
@@ -200,6 +208,14 @@ struct NowPlayingBar: View {
         #endif
     }
 
+    /// The artists and the times. Brighter on the Mac, where covers pass
+    /// behind the bar.
+    #if os(macOS)
+    private static let quietText = Mono.foreground.opacity(0.75)
+    #else
+    private static let quietText = Mono.mutedForeground
+    #endif
+
     private func titles(_ track: Track) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(track.title)
@@ -208,7 +224,7 @@ struct NowPlayingBar: View {
                 .lineLimit(1)
             Text(player.canSeek ? track.artistLine : player.phase.label)
                 .font(.caption)
-                .foregroundStyle(player.isFailed ? Mono.warning : Mono.mutedForeground)
+                .foregroundStyle(player.isFailed ? Mono.warning : Self.quietText)
                 .lineLimit(1)
                 .contentTransition(.opacity)
         }
@@ -274,7 +290,7 @@ struct NowPlayingBar: View {
                 Label("\(s.peers)", systemImage: "antenna.radiowaves.left.and.right")
                     .font(.caption.monospacedDigit())
                     .foregroundStyle(Mono.mutedForeground)
-                    .help("\(s.seeds) seeds · \(s.peers) pairs · \(Format.speed(s.downloadSpeed))")
+                    .help("\(s.peers) pairs · \(Format.speed(s.downloadSpeed))")
             }
         }
     }
@@ -456,7 +472,7 @@ struct NowPlayingView: View {
                 }
             } else {
                 MonoMessage(symbol: "music.note", title: "Rien en lecture",
-                            message: "Lancez un album depuis la recherche.")
+                            message: "Lancez un titre, un album ou un mix.")
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -470,6 +486,14 @@ struct NowPlayingView: View {
 
     /// The column's width at most: an iPad upright, a tall window.
     private static let columnMaxWidth: CGFloat = 620
+
+    /// Between the close button and the lyrics' or queue's thumbnail, which
+    /// touched. The Mac has no close button (see `narrow`).
+    #if os(iOS)
+    private static let headerGap: CGFloat = 10
+    #else
+    private static let headerGap: CGFloat = 0
+    #endif
 
     /// iPhone, iPad upright: one column that fits the screen, the cover
     /// shrinking to leave room for the controls; the lyrics or the queue
@@ -486,7 +510,7 @@ struct NowPlayingView: View {
                         .expansionDismissDrag()
                 case .lyrics:
                     VStack(spacing: 14) {
-                        compactHeader(track)
+                        compactHeader(track).padding(.top, Self.headerGap)
                         LyricsPanel(track: track)
                             .padding(.horizontal, 20)
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -494,7 +518,7 @@ struct NowPlayingView: View {
                     }
                 case .queue:
                     VStack(spacing: 14) {
-                        compactHeader(track)
+                        compactHeader(track).padding(.top, Self.headerGap)
                         QueuePanel()
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                     }
@@ -505,7 +529,7 @@ struct NowPlayingView: View {
                 titleRow(track).padding(.top, 14)
             }
             progress.padding(.top, 16)
-            transport.padding(.top, 8)
+            transport.padding(.top, 14)
             #if os(iOS)
             VolumeRow().padding(.top, 12)
             #elseif os(macOS)
@@ -515,6 +539,10 @@ struct NowPlayingView: View {
         }
         .padding(.horizontal, 24)
         .padding(.bottom, 6)
+        #if os(macOS)
+        // Nothing above the column: it began right under the toolbar.
+        .padding(.top, 12)
+        #endif
     }
 
     /// iPhone on its side: the cover (or the lyrics, or the queue, in its
@@ -599,11 +627,13 @@ struct NowPlayingView: View {
                 titleRow(track)
                 progress
                 transport
-                bottomBar()
+                bottomBar(wide: true)
             }
             .frame(width: column)
             widePanel(track)
                 .frame(maxWidth: 620 * Metrics.scale, maxHeight: size.height * 0.8)
+                // Right from the buttons under the bar reaches the queue.
+                .focusSection()
                 // Else right from the progress bar would seek and leave for the panel.
                 .disabled(scrubFocused)
         }
@@ -776,19 +806,20 @@ struct NowPlayingView: View {
                     .font(compact ? MonoFont.body.weight(.semibold) : MonoFont.sectionTitle)
                     .tracking(compact ? 0 : -0.4)
                     .foregroundStyle(Mono.foreground)
-                    .lineLimit(compact ? 1 : Self.titleLines)
+                    // A phone on its side: its rows fill the height exactly.
+                    .lineLimit(compact || isLandscapePhone ? 1 : Self.titleLines)
                 if track.explicit { ExplicitBadge() }
             }
             artistLink(track, compact: compact)
         }
     }
 
-    /// The title's lines beside like and "…". Two on a TV, where one cut
-    /// most titles after a few words.
-    #if os(tvOS)
-    private static let titleLines = 2
-    #else
+    /// The title's lines beside like and "…". Two on a phone, an iPad and a
+    /// TV, where one cut many titles after a few words.
+    #if os(macOS)
     private static let titleLines = 1
+    #else
+    private static let titleLines = 2
     #endif
 
     /// Catalog ids only: direct sources (Bandcamp, Audiomack, SoundCloud, hearthis) have
@@ -841,6 +872,7 @@ struct NowPlayingView: View {
                 .frame(width: 36 * Metrics.scale, height: 36 * Metrics.scale)
                 .glassSurface(Circle())
                 .contentShape(Circle())
+                .touchMargin(horizontal: 4, vertical: 4)
                 #endif
         }
         #if os(tvOS)
@@ -853,13 +885,18 @@ struct NowPlayingView: View {
         .sensoryFeedback(.impact(weight: .light), trigger: liked)
         #endif
         .disabled(player.current == nil)
-        .accessibilityLabel(liked ? "Retirer des titres aimés" : "Ajouter aux titres aimés")
+        .monoIconLabel(liked ? "Retirer des titres aimés" : "Ajouter aux titres aimés")
     }
 
     /// Everything else about the track: playlist, radio, sleep timer, its
     /// pages, sharing, where it plays from.
     private func moreMenu(_ track: Track) -> some View {
         Menu {
+            #if os(tvOS)
+            // First: a text cannot take the focus, and the menu only scrolls
+            // to what does. At the end, it stayed cut.
+            PlayerSourceSection()
+            #endif
             Button { library.addToPlaylist([track]) } label: {
                 Label("Ajouter à une playlist", systemImage: "text.badge.plus")
             }
@@ -891,9 +928,9 @@ struct NowPlayingView: View {
                 }
             }
             ShareTrackItem(track: track)
-            if let source = sourceDetail {
-                Section("Source") { Text(source) }
-            }
+            #if !os(tvOS)
+            PlayerSourceSection()
+            #endif
         } label: {
             Image(systemName: "ellipsis")
                 .font(.system(size: 17 * Metrics.scale, weight: .semibold))
@@ -902,15 +939,18 @@ struct NowPlayingView: View {
                 .frame(width: 36 * Metrics.scale, height: 36 * Metrics.scale)
                 .glassSurface(Circle())
                 .contentShape(Circle())
+                .touchMargin(horizontal: 4, vertical: 4)
                 #endif
         }
         .menuStyle(.button)
+        // Opened upwards, it was read from the bottom: 90 min first, 5 last.
+        .menuOrder(.fixed)
         #if os(tvOS)
         .buttonStyle(MonoIconButtonStyle(diameter: 36 * Metrics.scale))
         #else
         .buttonStyle(.plain)
         #endif
-        .accessibilityLabel("Plus")
+        .monoIconLabel("Plus")
     }
 
     @ViewBuilder
@@ -927,16 +967,21 @@ struct NowPlayingView: View {
 
     // MARK: Progress
 
+    #if os(iOS)
+    /// The thin bar taken from around it too: 44 pt high under a thumb.
+    private static let scrubTouchSlop: CGFloat = 13
+    #elseif os(macOS)
+    private static let scrubTouchSlop: CGFloat = 0
+    #endif
+
     private var progress: some View {
         VStack(spacing: 6) {
             #if os(tvOS)
             // Across the column, alone in its section: left / right seek.
-            ScrubBar(elapsed: player.elapsed, duration: player.duration, enabled: player.canSeek,
-                     scrubbing: $scrubbing, onFocusChange: { scrubFocused = $0 }) { player.seek(to: $0) }
+            PlayerScrubBar(scrubbing: $scrubbing, onFocusChange: { scrubFocused = $0 })
                 .focusSection()
             #else
-            ScrubBar(elapsed: player.elapsed, duration: player.duration, enabled: player.canSeek,
-                     scrubbing: $scrubbing) { player.seek(to: $0) }
+            PlayerScrubBar(scrubbing: $scrubbing, touchSlop: Self.scrubTouchSlop)
             #endif
             Group {
                 #if !os(tvOS)
@@ -947,8 +992,8 @@ struct NowPlayingView: View {
                     // The times alone fill the row at these sizes: the badge
                     // goes under them instead of over them.
                     VStack(spacing: 4) {
-                        times
-                        statusBadge
+                        PlayerTimes(scrubbing: scrubbing)
+                        PlayerSourceBadge()
                     }
                 } else {
                     timesAndBadge
@@ -959,80 +1004,24 @@ struct NowPlayingView: View {
             }
             .font(MonoFont.caption)
             .monospacedDigit()
-            .foregroundStyle(Mono.mutedForeground)
+            .foregroundStyle(Self.quietText)
         }
     }
 
-    private var times: some View {
-        HStack {
-            Text(Format.position(scrubbing ?? player.elapsed))
-            Spacer()
-            Text(Format.duration(player.duration))
-        }
-    }
+    /// The times and the source, over the blurred cover: brighter than the
+    /// pages' muted grey, which a pale cover swallowed. A TV keeps the grey.
+    #if os(tvOS)
+    fileprivate static let quietText = Mono.mutedForeground
+    #else
+    fileprivate static let quietText = Color.white.opacity(0.7)
+    #endif
 
     private var timesAndBadge: some View {
         ZStack {
-            times
-            statusBadge
+            PlayerTimes(scrubbing: scrubbing)
+            PlayerSourceBadge()
                 .frame(maxWidth: 200 * Metrics.scale)
         }
-    }
-
-    /// Between the times, as Music shows "Lossless": loading, else where the
-    /// track plays from.
-    @ViewBuilder
-    private var statusBadge: some View {
-        Group {
-            if player.phase.isLoading || player.isFailed {
-                Text(player.phase.label)
-                    .foregroundStyle(player.isFailed ? Mono.warning : Mono.mutedForeground)
-            } else if player.isOffline {
-                Label("Sur l'appareil", systemImage: "arrow.down.circle.fill")
-            } else if player.isYouTube {
-                Label(player.youtubeLabel, systemImage: "play.rectangle.fill")
-            } else if player.isTorrent, let source = player.sourceName, playsFromReceived {
-                Label(source, systemImage: "antenna.radiowaves.left.and.right")
-            } else if player.isTorrent {
-                let s = player.streamStatus
-                Label("\(s.peers) pairs · \(Format.speed(s.downloadSpeed))", systemImage: "antenna.radiowaves.left.and.right")
-            } else if let source = player.sourceName {
-                Label(source, systemImage: "globe")
-            }
-        }
-        .labelStyle(.titleAndIcon)
-        .lineLimit(1)
-        .truncationMode(.middle)
-        .accessibilityLabel(sourceDetail ?? player.phase.label)
-    }
-
-    /// No peer and nothing coming in while the track plays (or is paused):
-    /// it plays from what was already received. Connecting looks the same
-    /// at first, and nothing has been received then.
-    private var playsFromReceived: Bool {
-        player.streamStatus.isIdle && (player.phase == .playing || player.phase == .paused)
-    }
-
-    /// The source, in full: the torrent's name and health, the site, or the YouTube video.
-    private var sourceDetail: String? {
-        if player.isOffline { return "Téléchargé, lu depuis l'appareil" }
-        if player.isYouTube {
-            var line = YouTubeSource.sourceName
-            if let video = player.youtubeDetail { line += " · \(video.title) · \(video.codec)" }
-            // Its file could not be built: streamed, without equalizer nor normalization.
-            if player.youtubeStreamed { line += ", flux direct sans égaliseur" }
-            // Its torrent downloads behind it (cached for next time, or switched to).
-            if let progress = player.torrentBehindProgress { line += " · torrent en arrière-plan \(Int(progress * 100)) %" }
-            return line
-        }
-        guard let source = player.sourceName else { return nil }
-        if player.isSoundCloudStandIn, let progress = player.torrentBehindProgress {
-            return "\(source) · torrent en arrière-plan \(Int(progress * 100)) %"
-        }
-        guard player.isTorrent else { return "\(source) · source directe, sans pairs" }
-        let s = player.streamStatus
-        if playsFromReceived { return "\(source) · torrent, lu depuis les données déjà reçues" }
-        return "\(source) · \(s.seeds) seeds · \(s.peers) pairs · \(Format.speed(s.downloadSpeed)) · \(Int(s.totalProgress * 100)) %"
     }
 
     // MARK: Transport
@@ -1068,7 +1057,7 @@ struct NowPlayingView: View {
         #else
         .buttonStyle(MonoIconButtonStyle(diameter: 40 * Metrics.scale))
         #endif
-        .accessibilityLabel("Aléatoire")
+        .monoIconLabel("Aléatoire")
         .accessibilityValue(player.isShuffled ? "Activé" : "Désactivé")
     }
 
@@ -1085,7 +1074,7 @@ struct NowPlayingView: View {
         #else
         .buttonStyle(MonoIconButtonStyle(diameter: 40 * Metrics.scale))
         #endif
-        .accessibilityLabel("Répéter")
+        .monoIconLabel("Répéter")
         .accessibilityValue(player.repeatMode == .off ? "Désactivé" : player.repeatMode == .all ? "Toute la file" : "Ce titre")
     }
 
@@ -1157,6 +1146,140 @@ struct NowPlayingView: View {
     }
 }
 
+// MARK: - What moves while a track plays
+
+// Views of their own, not parts of the player: the position moves twice a
+// second and a torrent's figures every second. Redrawn as often, the player's
+// open menu lost one tap in two.
+
+private struct PlayerScrubBar: View {
+    @Environment(PlayerController.self) private var player
+    @Binding var scrubbing: TimeInterval?
+    #if os(tvOS)
+    let onFocusChange: (Bool) -> Void
+    #else
+    let touchSlop: CGFloat
+    #endif
+
+    var body: some View {
+        #if os(tvOS)
+        ScrubBar(elapsed: player.elapsed, duration: player.duration, enabled: player.canSeek,
+                 scrubbing: $scrubbing, onFocusChange: onFocusChange) { player.seek(to: $0) }
+        #else
+        ScrubBar(elapsed: player.elapsed, duration: player.duration, enabled: player.canSeek,
+                 touchSlop: touchSlop, scrubbing: $scrubbing) { player.seek(to: $0) }
+        #endif
+    }
+}
+
+private struct PlayerTimes: View {
+    @Environment(PlayerController.self) private var player
+    let scrubbing: TimeInterval?
+
+    var body: some View {
+        HStack {
+            Text(Format.position(scrubbing ?? player.elapsed))
+            Spacer()
+            Text(Format.duration(player.duration))
+        }
+    }
+}
+
+/// Between the times, as Music shows "Lossless": loading, else where the
+/// track plays from.
+private struct PlayerSourceBadge: View {
+    @Environment(PlayerController.self) private var player
+
+    var body: some View {
+        Group {
+            if player.phase.isLoading || player.isFailed {
+                Text(player.phase.label)
+                    .foregroundStyle(player.isFailed ? Mono.warning : NowPlayingView.quietText)
+            } else if player.isOffline {
+                Label("Sur l'appareil", systemImage: "arrow.down.circle.fill")
+            } else if player.isYouTube {
+                Label(player.youtubeLabel, systemImage: "play.rectangle.fill")
+            } else if player.isTorrent, let source = player.sourceName, playsFromReceived {
+                Label(source, systemImage: "antenna.radiowaves.left.and.right")
+            } else if player.isTorrent {
+                let s = player.streamStatus
+                Label("\(s.peers) pairs · \(Format.speed(s.downloadSpeed))", systemImage: "antenna.radiowaves.left.and.right")
+            } else if let source = player.sourceName {
+                Label(source, systemImage: "globe")
+            }
+        }
+        .labelStyle(.titleAndIcon)
+        .lineLimit(1)
+        // Smaller before it is cut: large text sizes lost the bitrate.
+        .minimumScaleFactor(0.75)
+        .truncationMode(.middle)
+        .accessibilityLabel(sourceDetail ?? player.phase.label)
+    }
+
+    /// No peer and nothing coming in while the track plays (or is paused):
+    /// it plays from what was already received. Connecting looks the same
+    /// at first, and nothing has been received then.
+    private var playsFromReceived: Bool {
+        player.streamStatus.isIdle && (player.phase == .playing || player.phase == .paused)
+    }
+
+    /// The source, in full: the torrent's name and health, the site, or the YouTube video.
+    private var sourceDetail: String? {
+        if player.isOffline { return "Téléchargé, lu depuis l'appareil" }
+        if player.isYouTube {
+            var line = YouTubeSource.sourceName
+            if let video = player.youtubeDetail { line += " · \(video.codec) · \(video.title)" }
+            // Its file could not be built: streamed, without equalizer nor normalization.
+            if player.youtubeStreamed { line += ", flux direct sans égaliseur" }
+            // Its torrent downloads behind it (cached for next time, or switched to).
+            if let progress = player.torrentBehindProgress { line += " · autre version en préparation, \(Int(progress * 100)) %" }
+            return line
+        }
+        guard let source = player.sourceName else { return nil }
+        if player.isSoundCloudStandIn, let progress = player.torrentBehindProgress {
+            return "\(source) · autre version en préparation, \(Int(progress * 100)) %"
+        }
+        guard player.isTorrent else { return source }
+        let s = player.streamStatus
+        if playsFromReceived { return "\(source) · torrent, lu depuis les données déjà reçues" }
+        return "\(source) · \(s.peers) pairs · \(Format.speed(s.downloadSpeed)) · \(Int(s.totalProgress * 100)) %"
+    }
+}
+
+/// Where the track plays from, in the player's menu. Without the figures of a
+/// torrent (the badge has them), which would redraw the menu under the finger.
+private struct PlayerSourceSection: View {
+    @Environment(PlayerController.self) private var player
+
+    private var detail: String? {
+        if player.isOffline { return "Téléchargé, lu depuis l'appareil" }
+        if player.isYouTube {
+            var line = YouTubeSource.sourceName
+            if let video = player.youtubeDetail { line += " · \(video.codec)" }
+            if player.youtubeStreamed { line += " · flux direct sans égaliseur" }
+            // The title last and short: a third line pushed the other rows.
+            if let title = player.youtubeDetail?.title {
+                line += " · " + (title.count > 40 ? title.prefix(39).trimmingCharacters(in: .whitespaces) + "…" : title)
+            }
+            return line
+        }
+        guard let source = player.sourceName else {
+            // Its place kept: the rows moved under the finger once it was found.
+            return player.phase.isLoading ? "Recherche en cours…" : nil
+        }
+        return player.isTorrent ? "\(source) · torrent" : source
+    }
+
+    var body: some View {
+        if let detail { Section("Source") { Text(Self.unbroken(detail)) } }
+    }
+
+    /// The menu broke the line inside « kbit/s »: word joiners keep it whole.
+    private static func unbroken(_ source: String) -> String {
+        source.replacingOccurrences(of: " kbit/s", with: "\u{A0}kbit\u{2060}/\u{2060}s")
+    }
+}
+
 /// The player's backdrop: the cover blurred and darkened, over the page
 /// colour. Apart from the player so the iPhone's expanding card can fade it
 /// in before the controls.
@@ -1174,6 +1297,14 @@ struct NowPlayingBackground: View {
         }
     }
 
+    /// Dark enough for the grey text and buttons over a pale cover (a TV,
+    /// seen from afar, keeps the lighter one).
+    #if os(tvOS)
+    private static let shade = [Color.black.opacity(0.1), Color.black.opacity(0.45)]
+    #else
+    private static let shade = [Color.black.opacity(0.4), Color.black.opacity(0.6)]
+    #endif
+
     private var backdrop: some View {
         Color(red: 11 / 255, green: 13 / 255, blue: 17 / 255)
             .overlay {
@@ -1186,7 +1317,7 @@ struct NowPlayingBackground: View {
                 }
             }
             .overlay {
-                LinearGradient(colors: [Color.black.opacity(0.1), Color.black.opacity(0.45)], startPoint: .top, endPoint: .bottom)
+                LinearGradient(colors: Self.shade, startPoint: .top, endPoint: .bottom)
             }
             .clipped()
             .accessibilityHidden(true)
@@ -1242,7 +1373,8 @@ struct MiniAccessoryRow: View {
                             if !inline {
                                 Text(player.canSeek ? track.artistLine : player.phase.label)
                                     .font(.caption)
-                                    .foregroundStyle(player.isFailed ? Mono.warning : Mono.mutedForeground)
+                                    // Brighter than the pages' grey: covers pass behind.
+                                    .foregroundStyle(player.isFailed ? Mono.warning : Mono.foreground.opacity(0.75))
                                     .contentTransition(.opacity)
                             }
                         }
@@ -1292,6 +1424,11 @@ struct MiniAccessoryRow: View {
             .padding(.trailing, 8)
             // The whole capsule the system draws: where the full player grows from.
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            // The system's glass is almost clear: what scrolls under it mixed
+            // with the titles. Not on the copy, which rides the card's own backdrop.
+            .background {
+                if !isCopy { Capsule().fill(.black.opacity(0.3)).allowsHitTesting(false) }
+            }
             .expansionMiniSurface(expansion)
             .expansionSwipeUp(expansion)
         }

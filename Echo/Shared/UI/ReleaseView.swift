@@ -21,6 +21,16 @@ struct ReleaseView: View {
     #else
     private let compact = false
     #endif
+    #if os(macOS)
+    /// The page's width: a small window gets a smaller cover, so that the
+    /// buttons beside it still fit.
+    @State private var pageWidth: CGFloat = 0
+    #endif
+
+    #if os(iOS)
+    /// The album on screen: the full player does not open it over itself.
+    @MainActor static private(set) var visibleId: String?
+    #endif
 
     private var shown: Release? { release ?? preview }
     private var tracks: [Track] { release?.tracks ?? [] }
@@ -42,15 +52,20 @@ struct ReleaseView: View {
                     }
                 }
                 if let error {
-                    MonoMessage(symbol: "exclamationmark.triangle", title: "Album indisponible", message: error)
+                    MonoMessage(symbol: "wifi.exclamationmark", title: "Album indisponible", message: error,
+                                retry: { Task { await load() } })
                 }
             }
             .padding(.top, 16 * Metrics.scale)
             .padding(.bottom, 32 * Metrics.scale)
+            .scrollingBackdrop(url: shown?.artworkURL)
         }
-        .scrollIndicators(.hidden)
-        .background { PageBackdrop(url: shown?.artworkURL) }
-        .modifier(ScrollRevealedTitle(title: shown?.title ?? "", after: 380))
+        .detailPageBackground(url: shown?.artworkURL)
+        #if os(macOS)
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { pageWidth = $0 }
+        #endif
+        // Beside its text, the cover is all the header's height.
+        .modifier(ScrollRevealedTitle(title: shown?.title ?? "", after: compact ? 380 : coverSide))
         #if !os(tvOS)
         .toolbar {
             if let shown, let url = DeepLink.album(releaseId).webURL {
@@ -60,7 +75,7 @@ struct ReleaseView: View {
                               preview: .titled(line, artwork: shown.artworkURL)) {
                         Image(systemName: "square.and.arrow.up")
                     }
-                    .accessibilityLabel("Partager")
+                    .monoIconLabel("Partager")
                 }
             }
         }
@@ -69,6 +84,16 @@ struct ReleaseView: View {
         .navigationBarTitleDisplayMode(.inline)
         #endif
         .task { await load() }
+        #if os(iOS)
+        .onAppear { Self.visibleId = releaseId }
+        .onDisappear { if Self.visibleId == releaseId { Self.visibleId = nil } }
+        #elseif os(macOS)
+        .onAppear { MacNavigation.shared.shownAlbum = (MacNavigation.shared.section, releaseId) }
+        .onDisappear {
+            let nav = MacNavigation.shared
+            if nav.section != .nowPlaying, nav.shownAlbum?.id == releaseId { nav.shownAlbum = nil }
+        }
+        #endif
     }
 
     // MARK: Header (.detail-header)
@@ -86,12 +111,24 @@ struct ReleaseView: View {
         } else {
             HStack(alignment: .bottom, spacing: 32 * Metrics.scale) {
                 ArtworkView(url: r.artworkURL)
-                    .frame(width: Metrics.headerArtwork, height: Metrics.headerArtwork)
+                    .frame(width: coverSide, height: coverSide)
                     .shadow(color: .black.opacity(0.5), radius: 24, y: 12)
-                info(r)
-                Spacer(minLength: 0)
+                // No spacer after it: its gap took room from the title and
+                // the buttons.
+                info(r).frame(maxWidth: .infinity, alignment: .leading)
             }
         }
+    }
+
+    /// The cover beside the title.
+    private var coverSide: CGFloat {
+        #if os(macOS)
+        // At the smallest window size the full cover pushed the page wider
+        // than its pane, and the sidebar off the window.
+        pageWidth > 0 && pageWidth < 660 ? 160 : Metrics.headerArtwork
+        #else
+        Metrics.headerArtwork
+        #endif
     }
 
     private func info(_ r: Release) -> some View {
@@ -113,7 +150,7 @@ struct ReleaseView: View {
         }
     }
 
-    /// Artists (links), then year • n titres • length.
+    /// Artists (links), then year · n titres · length.
     private func meta(_ r: Release) -> some View {
         VStack(alignment: .leading, spacing: 4 * Metrics.scale) {
             ArtistLinks(artists: r.artists)
@@ -123,7 +160,7 @@ struct ReleaseView: View {
                         release.flatMap(Self.length)]
                 .compactMap { $0 }
             if !rest.isEmpty {
-                Text(rest.joined(separator: " • "))
+                Text(rest.joined(separator: " · "))
                     .font(MonoFont.secondary)
                     .foregroundStyle(Mono.mutedForeground)
             }
@@ -139,7 +176,7 @@ struct ReleaseView: View {
     }
 
     private var actions: some View {
-        HStack(spacing: 10 * Metrics.scale) {
+        FittedActionRow(titled: !compact, spacing: 10 * Metrics.scale) {
             Button {
                 if !tracks.isEmpty { player.play(tracks) }
             } label: { Label("Lire", systemImage: "play.fill").lineLimit(1).fixedSize() }
@@ -151,34 +188,45 @@ struct ReleaseView: View {
                 #else
                 .disabled(tracks.isEmpty)
                 #endif
+        } others: { iconOnly in
             Button {
                 player.playShuffled(tracks)
             } label: {
                 Label("Aléatoire", systemImage: "shuffle")
-                    .labelStyle(CompactLabelStyle(iconOnly: compact))
+                    .labelStyle(CompactLabelStyle(iconOnly: iconOnly))
             }
                 .monoSecondaryButtonStyle()
-                .accessibilityLabel("Aléatoire")
+                .monoIconLabel("Aléatoire")
                 .disabled(tracks.count < 2)
             if let r = shown {
                 let saved = library.library.isSaved(release: r.id)
                 Button { library.update { $0.toggleSave(r) } } label: {
                     Label(saved ? "Dans la bibliothèque" : "Ajouter", systemImage: saved ? "heart.fill" : "heart")
-                        .labelStyle(.iconOnly)
+                        .labelStyle(CompactLabelStyle(iconOnly: true))
                 }
                 .monoSecondaryButtonStyle()
-                .accessibilityLabel(saved ? "Retirer de la bibliothèque" : "Ajouter à la bibliothèque")
+                .monoIconLabel(saved ? "Retirer de la bibliothèque" : "Ajouter à la bibliothèque")
             }
-            if let release {
-                DownloadButton(release: release, iconOnly: compact)
+            // From the start, out of reach until the album is loaded: coming
+            // later, they took the titles off the buttons already there.
+            // Apple TV waits for the album.
+            #if os(tvOS)
+            let album = release
+            #else
+            let album = shown
+            #endif
+            if let album {
+                DownloadButton(release: album, iconOnly: iconOnly)
+                    .disabled(release == nil)
                 Menu {
-                    QueueMenuItems(tracks: release.tracks)
-                    Button { library.addToPlaylist(release.tracks, name: release.title) } label: {
+                    QueueMenuItems(tracks: tracks)
+                    Button { library.addToPlaylist(tracks, name: album.title) } label: {
                         Label("Ajouter à une playlist", systemImage: "text.badge.plus")
                     }
-                } label: { Image(systemName: "ellipsis").frame(minWidth: 20 * Metrics.scale, minHeight: 22 * Metrics.scale) }
-                .monoSecondaryButtonStyle()
-                .accessibilityLabel("Plus")
+                } label: { MonoMoreLabel() }
+                .monoMoreMenuStyle()
+                .monoIconLabel("Plus")
+                .disabled(release == nil)
             }
         }
     }
@@ -189,7 +237,7 @@ struct ReleaseView: View {
             if let sources {
                 if let best = sources.first {
                     let p = best.candidate.parsed
-                    Label("\(sources.count) source\(sources.count > 1 ? "s" : "") · \(p.format.rawValue.uppercased())\(p.bitDepth.map { " \($0) bits" } ?? "") · \(best.candidate.seeders) seeders",
+                    Label("\(sources.count) source\(sources.count > 1 ? "s" : "")\(p.format == .unknown ? "" : " · " + p.format.rawValue.uppercased())\(p.bitDepth.map { " \($0) bits" } ?? "")",
                           systemImage: "antenna.radiowaves.left.and.right")
                         .foregroundStyle(Mono.mutedForeground)
                 } else if let direct, direct.count > 0, let release {
@@ -212,7 +260,9 @@ struct ReleaseView: View {
                     Label("Aucune source", systemImage: "antenna.radiowaves.left.and.right.slash")
                         .foregroundStyle(Mono.warning)
                 }
-            } else if release != nil {
+            } else if error == nil {
+                // From the start, its line reserved: the header slid down
+                // when the album arrived.
                 HStack(spacing: 6) {
                     ProgressView().controlSize(.small)
                     Text("Recherche de sources…")
@@ -239,6 +289,7 @@ struct ReleaseView: View {
     }
 
     private func load() async {
+        error = nil
         do {
             let r = try await Catalog.shared.release(id: releaseId)
             release = r
@@ -312,24 +363,108 @@ struct ArtistLinks: View {
     #endif
 }
 
+/// A detail page's buttons, on one row: « Lire », then the others, with their
+/// titles where they fit (`titled`), else as icons. When even the icons are
+/// too wide (large text), « Lire » goes above them: the row widened the
+/// page past the screen's edges. Apple TV always has room for the titles.
+struct FittedActionRow<Play: View, Others: View>: View {
+    var titled = true
+    var spacing: CGFloat = 10
+    @ViewBuilder let play: Play
+    /// The other buttons; true: icons only.
+    @ViewBuilder let others: (Bool) -> Others
+
+    var body: some View {
+        #if os(tvOS)
+        HStack(spacing: spacing) {
+            play
+            others(false)
+        }
+        #else
+        ViewThatFits(in: .horizontal) {
+            if titled { row(iconOnly: false, spacing: spacing) }
+            row(iconOnly: true, spacing: spacing)
+            // A download's percentage takes a little more room: closer
+            // together rather than on two lines.
+            row(iconOnly: true, spacing: spacing * 0.6)
+            VStack(alignment: .leading, spacing: spacing) {
+                play
+                HStack(spacing: spacing) { others(true) }
+                    .monoActionRow()
+            }
+        }
+        #endif
+    }
+
+    #if !os(tvOS)
+    /// At its full width, or it would be offered less and cut its titles
+    /// instead of leaving the place to the next one.
+    private func row(iconOnly: Bool, spacing: CGFloat) -> some View {
+        HStack(spacing: spacing) {
+            play
+            others(iconOnly)
+        }
+        .monoActionRow()
+        .fixedSize(horizontal: true, vertical: false)
+    }
+    #endif
+}
+
+extension View {
+    /// The cover's wash behind the top of a page's content (inside the
+    /// ScrollView): it scrolls away with the header. Fixed, it stayed under
+    /// the tracks, unreadable over a light cover. Apple TV keeps it fixed
+    /// (`detailPageBackground`).
+    @ViewBuilder
+    func scrollingBackdrop(url: URL?) -> some View {
+        #if os(tvOS)
+        self
+        #else
+        background(alignment: .top) {
+            // Reaches up under the navigation bar, and further when the
+            // page is pulled down.
+            PageBackdrop(url: url, height: 920 * Metrics.scale, inContent: true)
+                .frame(height: 920 * Metrics.scale)
+                .offset(y: -400 * Metrics.scale)
+                .allowsHitTesting(false)
+        }
+        #endif
+    }
+
+    /// The background of a page whose content has a `scrollingBackdrop`, and
+    /// no scroll bar.
+    @ViewBuilder
+    func detailPageBackground(url: URL?) -> some View {
+        #if os(tvOS)
+        scrollIndicators(.hidden).background { PageBackdrop(url: url) }
+        #elseif os(macOS)
+        // `.hidden` still keeps the bar's gutter with a mouse, where the
+        // backdrop, in the content, stopped short of the window's edge.
+        scrollIndicators(.never, axes: .vertical).background(Mono.background.ignoresSafeArea())
+        #else
+        scrollIndicators(.hidden).background(Mono.background.ignoresSafeArea())
+        #endif
+    }
+}
+
 /// Icon only on a phone's narrow header, icon and title elsewhere.
 struct CompactLabelStyle: LabelStyle {
     let iconOnly: Bool
     func makeBody(configuration: Configuration) -> some View {
         if iconOnly {
             Label(configuration).labelStyle(.iconOnly)
+                #if !os(tvOS)
+                // Symbols are not all as wide: buttons of one width.
+                .frame(minWidth: 22)
+                #endif
         } else {
-            #if os(tvOS)
-            // Spaced as a button's label, in a List too (whose rows draw the
-            // icon against the title).
-            HStack(spacing: 12) {
+            // By hand: in a List, a Label is drawn as a row's, its icon far
+            // from the title, which a button of its own width then loses.
+            HStack(spacing: 6 * Metrics.scale) {
                 configuration.icon
                 configuration.title
             }
             .lineLimit(1)
-            #else
-            Label(configuration).lineLimit(1)
-            #endif
         }
     }
 }

@@ -48,16 +48,20 @@ enum Metrics {
     static let scale: CGFloat = 1
     static let pagePadding: CGFloat = 32
     static let cardWidth: CGFloat = 180
-    static let artistCardWidth: CGFloat = 170
+    static let artistCardWidth: CGFloat = 180
     static let headerArtwork: CGFloat = 220
     static let rowArtwork: CGFloat = 40
     static let numberColumn: CGFloat = 32
     static let sectionSpacing: CGFloat = 36
     #else
     static let scale: CGFloat = 1
-    static let pagePadding: CGFloat = 20
+    /// The system's own margin, where the large titles start: 16 on the
+    /// narrower iPhones, 20 on the Max ones and the iPad.
+    static let pagePadding: CGFloat = MainActor.assumeIsolated {
+        min(UIScreen.main.bounds.width, UIScreen.main.bounds.height) < 414 ? 16 : 20
+    }
     static let cardWidth: CGFloat = 150
-    static let artistCardWidth: CGFloat = 140
+    static let artistCardWidth: CGFloat = 150
     static let headerArtwork: CGFloat = 240
     static let rowArtwork: CGFloat = 44
     static let numberColumn: CGFloat = 28
