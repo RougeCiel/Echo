@@ -323,6 +323,82 @@ final class ImportFallbackTests: XCTestCase {
         XCTAssertTrue(result.playlistsToRefresh(in: library).isEmpty, "a run that missed the catalog changes nothing")
     }
 
+    // MARK: Importing again
+
+    private func again(_ old: [Track], source: [Track], foundSince: [String: Track] = [:], had: [String]? = nil) -> [String] {
+        var p = Playlist(name: "Mix", tracks: old)
+        p.importedTrackIds = had
+        return ImportedSongs(updating: p, from: source, foundSince: foundSince).tracks.map(\.id)
+    }
+
+    func testASongFoundSinceTakesItsPlace() {
+        let stale = Track(id: "import:snake|reloaded mixed|64", title: "RELOADED (Mixed)", artists: [ArtistRef(id: "", name: "DJ Snake")], duration: 64)
+        let full = Track(id: "5", title: "RELOADED", artists: [ArtistRef(id: "1", name: "DJ Snake")], releaseId: "r", duration: 228)
+        let other = Track(id: "9", title: "Other", artists: [daft], duration: 200)
+        XCTAssertEqual(again([stale, other], source: [full, other], foundSince: [stale.id: full]), ["5", "9"])
+        XCTAssertEqual(again([stale, other, full], source: [full, other], foundSince: [stale.id: full]), ["5", "9"], "added next to it earlier: once")
+        XCTAssertEqual(again([other], source: [full, other], foundSince: [stale.id: full], had: [stale.id, "9"]), ["9"], "removed in Echo: not put back")
+    }
+
+    func testASongFoundOnYouTubeSinceIsUpdatedInPlace() {
+        let stale = Track(id: "import:x", title: "BOOYA (Mixed)", artists: [ArtistRef(id: "", name: "LS41")], duration: 63)
+        let found = Track(id: "import:x", title: "BOOYA", artists: [ArtistRef(id: "", name: "LS41")], artworkURL: URL(string: "https://i.ytimg.com/vi/a/hqdefault.jpg"), duration: 0)
+        var library = UserLibrary()
+        let p = Playlist(name: "Mix", tracks: [stale])
+        library.merge(playlists: [p])
+        var result = WebLibraryImport()
+        result.playlists = [Playlist(id: p.id, name: "Mix", tracks: [found])]
+        for r in result.playlistsToRefresh(in: library) { library.refreshImported(r.id, with: r.tracks, addingOnly: r.addingOnly) }
+        XCTAssertEqual(library.playlists.first?.tracks, [found])
+        // YouTube did not answer the next time: nothing is lost.
+        result.playlists[0].tracks = [stale]
+        XCTAssertTrue(result.playlistsToRefresh(in: library).isEmpty)
+    }
+
+    func testAnotherEditionIsNotAddedNextToTheSong() {
+        let single = Track(id: "1", title: "Reboot", artists: [daft], releaseId: "a", duration: 163)
+        let album = Track(id: "2", title: "Reboot", artists: [daft], releaseId: "b", duration: 163)
+        let live = Track(id: "3", title: "Reboot (Live)", artists: [daft], releaseId: "c", duration: 163)
+        XCTAssertEqual(again([single], source: [album]), ["1"], "the same song: not added")
+        XCTAssertEqual(again([single, live, album], source: [album, live]), ["2", "3"], "doubled earlier: once, at its first place")
+        XCTAssertEqual(again([single, album], source: [album, single]), ["1", "2"], "the source has both: both stay")
+        XCTAssertEqual(again([single], source: [single, live]), ["1", "3"], "another recording is added")
+        let french = Track(id: "4", title: "Reboot (French Version)", artists: [daft], releaseId: "d", duration: 163)
+        XCTAssertEqual(again([single, french], source: [french]), ["1", "4"], "another language is another song")
+
+        var library = UserLibrary()
+        library.mergeImported(likedTracks: [Saved(single)])
+        library.mergeImported(likedTracks: [Saved(album)])
+        XCTAssertEqual(library.likedTracks.map(\.item.id), ["1"])
+    }
+
+    func testAPlaylistItsServiceRewritesIsNotKeptTwice() {
+        let a = Track(id: "1", title: "A", artists: [daft]), b = Track(id: "2", title: "B", artists: [daft])
+        let day = Date(timeIntervalSince1970: 1_000)
+        var library = UserLibrary()
+        let weekly = Playlist(name: "Énergie", notes: "Mis à jour chaque lundi.", tracks: [a], createdAt: day)
+        let mine = Playlist(name: "Énergie", notes: "Pour courir", tracks: [a], createdAt: day)
+        let byHand = Playlist(name: "Énergie", notes: "Mis à jour chaque lundi.", tracks: [a], createdAt: Date(timeIntervalSince1970: 5_000))
+        library.merge(playlists: [weekly, mine, byHand])
+        var result = WebLibraryImport()
+        result.playlists = [Playlist(name: "Énergie", notes: "Mis à jour chaque lundi.", tracks: [b])]
+        XCTAssertEqual(result.supersededPlaylists(in: library), [weekly.id])
+        result.playlists[0].notes = "Importée depuis Apple Music"
+        XCTAssertTrue(result.supersededPlaylists(in: library).isEmpty)
+    }
+
+    func testAnExcerptsRemixIsNotTheOriginal() async {
+        XCTAssertFalse(WebLibraryImport.namesRemix(of: "365 (Forbid Remix) [Mixed]", "365"))
+        XCTAssertFalse(WebLibraryImport.namesRemix(of: "Levels (Circo Remix) [Mixed]", "Levels (Radio Edit)"))
+        XCTAssertTrue(WebLibraryImport.namesRemix(of: "Itty Bitty (Alex Chapman Remix) [Mixed]", "Itty Bitty (Alex Chapman Remix)"))
+        XCTAssertTrue(WebLibraryImport.namesRemix(of: "High on Life (feat. Bonn) [Mixed]", "High On Life (feat. Bonn)"))
+        let original = Track(id: "5", title: "365", artists: [ArtistRef(id: "1", name: "Charli xcx")], releaseId: "r", duration: 203)
+        var export = WebLibraryExport()
+        export.tracks = [song("365 (Forbid Remix) [Mixed]", "Charli xcx", 103)]
+        let result = await WebLibraryImport.run(export, catalog: FlakyCatalog(tracks: ["365": original]), fallback: fallback)
+        XCTAssertNotEqual(result.likedTracks.first?.item.id, "5")
+    }
+
     func testTwoCatalogSongsStayTwoLikes() {
         var library = UserLibrary()
         let studio = Track(id: "1", title: "Song", artists: [daft], releaseId: "r", duration: 200)

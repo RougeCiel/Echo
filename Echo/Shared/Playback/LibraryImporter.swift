@@ -133,7 +133,8 @@ final class LibraryImporter {
     /// Adds what an import found. A playlist an earlier import added is
     /// brought up to date (only added to when changed in Echo since); an
     /// album kept as a playlist that the catalog has now gives way to it,
-    /// unless it was changed in Echo. Returns the library before and after,
+    /// unless it was changed in Echo, as does an earlier copy of a playlist
+    /// its service rewrites. Returns the library before and after,
     /// and how many playlists were updated.
     @discardableResult
     private func apply(_ found: WebLibraryImport) async -> (before: UserLibrary, after: UserLibrary, refreshed: Int) {
@@ -141,10 +142,10 @@ final class LibraryImporter {
         let before = store.library
         phase = .working("Ajout à la bibliothèque", done: 0, total: 0)
         // Compared with a library of thousands of songs: away from the screen.
-        let (result, refreshes) = await Task.detached(priority: .userInitiated) {
+        let (result, refreshes, superseded) = await Task.detached(priority: .userInitiated) {
             var result = found
             result.adoptEarlierCopies(in: before)
-            return (result, result.playlistsToRefresh(in: before))
+            return (result, result.playlistsToRefresh(in: before), result.supersededPlaylists(in: before))
         }.value
         var refreshed = 0
         let offCatalog = Set(before.folders.first { $0.id == WebLibraryImport.offCatalogFolderId }?.playlistIds ?? [])
@@ -155,8 +156,8 @@ final class LibraryImporter {
             $0.mergeImported(likedTracks: result.likedTracks)
             $0.merge(savedReleases: result.savedReleases, followedArtists: result.followedArtists,
                      playlists: result.playlists, folders: result.folders)
-            for r in refreshes where $0.refreshImported(r.id, with: r.tracks, addingOnly: r.addingOnly) { refreshed += 1 }
-            for id in outdated { $0.deletePlaylist(id) }
+            for r in refreshes where $0.refreshImported(r.id, with: r.tracks, addingOnly: r.addingOnly, foundSince: result.foundSince) { refreshed += 1 }
+            for id in outdated + superseded { $0.deletePlaylist(id) }
             $0.adoptAddedDates(from: result.playlists)
         }
         store.flush()

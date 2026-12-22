@@ -354,24 +354,23 @@ public struct UserLibrary: Codable, Equatable, Sendable {
     }
 
     /// An import brings a playlist up to date: its songs replaced, or, when
-    /// the listener changed it since, only the new ones added.
+    /// the listener changed it since, only the new ones added; the songs it
+    /// holds are brought up to date either way (`ImportedSongs`).
     /// Returns whether it changed.
     @discardableResult
-    public mutating func refreshImported(_ id: UUID, with tracks: [Track], addingOnly: Bool, at date: Date = Date()) -> Bool {
+    public mutating func refreshImported(_ id: UUID, with tracks: [Track], addingOnly: Bool,
+                                         foundSince: [String: Track] = [:], at date: Date = Date()) -> Bool {
         guard let old = playlists.first(where: { $0.id == id }) else { return false }
         if addingOnly {
-            // New in the source since the last import, and not in it already.
-            let skip = Set(old.tracks.map(\.id)).union(old.importedTrackIds ?? [])
-            var seen = Set<String>()
-            let added = tracks.filter { !skip.contains($0.id) && seen.insert($0.id).inserted }
-            guard !added.isEmpty else { return false }
+            let songs = ImportedSongs(updating: old, from: tracks, foundSince: foundSince)
+            guard songs.tracks != old.tracks else { return false }
             // Still the listener's: its import date is left as it was.
             edit(id, at: date) { p in
-                p.tracks += added
+                p.tracks = songs.tracks
                 p.importedTrackIds = tracks.map(\.id)
             }
         } else {
-            guard tracks.map(\.id) != old.tracks.map(\.id) else { return false }
+            guard tracks != old.tracks else { return false }
             edit(id, at: date) { p in
                 p.tracks = tracks
                 p.importedAt = date
@@ -639,6 +638,7 @@ public struct UserLibrary: Codable, Equatable, Sendable {
         func elsewhere(_ t: Track) -> Bool { t.id.contains(":") }
         func titleKey(_ t: Track) -> String { TextNormalizer.songKey(title: t.title, artist: nil) }
         let same = Track.isSameSong
+        let found = Set(newLiked.map(\.item.id))
         var liked = likedTracks
         var byTitle: [String: [Int]] = [:]
         var byISRC: [String: [Int]] = [:]
@@ -673,6 +673,9 @@ public struct UserLibrary: Codable, Equatable, Sendable {
                 }
                 continue
             }
+            // Another edition of a song liked from the catalog, that this
+            // import did not find under its own id: the same like.
+            if twin(of: t, where: { !elsewhere($0) && !found.contains($0.id) && ImportedSongs.isOneSong($0, t) }) != nil { continue }
             liked.append(new)
             ids.insert(t.id)
             index(liked.count - 1)

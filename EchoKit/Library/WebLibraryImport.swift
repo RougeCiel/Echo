@@ -299,6 +299,9 @@ public struct WebLibraryImport: Sendable {
     public var albumsAsPlaylists = 0
     /// The playlists an earlier import kept for albums the catalog has now.
     public var outdatedAlbumPlaylists: [UUID] = []
+    /// What the songs earlier imports found nowhere are now, by the id they
+    /// were kept under (`plainTrack`).
+    public var foundSince: [String: Track] = [:]
     /// The catalog stopped answering: nothing should be added (its songs
     /// would be taken for songs it lacks).
     public var catalogFailed = false
@@ -351,7 +354,26 @@ public struct WebLibraryImport: Sendable {
         out.playlists = result.playlists
         out.folders = result.folders
         out.outdatedAlbumPlaylists = result.outdatedAlbumPlaylists
+        out.foundSince = result.foundSince
         return out
+    }
+
+    /// Earlier copies of a playlist its service rewrites (« Énergie », new
+    /// songs each Monday): the same name and the service's own description,
+    /// imported under another id, and not changed in Echo. This import's
+    /// copy takes their place.
+    public func supersededPlaylists(in library: UserLibrary) -> [UUID] {
+        func key(_ p: Playlist) -> String? {
+            guard let notes = p.notes, !notes.isEmpty, !notes.hasPrefix("Importée depuis"), !notes.hasPrefix("Album") else { return nil }
+            return TextNormalizer.normalize(p.name) + "|" + notes
+        }
+        let ids = Set(playlists.map(\.id))
+        let keys = Set(playlists.filter { !$0.tracks.isEmpty }.compactMap(key))
+        let imported = library.importedPlaylists
+        return library.playlists.filter { p in
+            imported.contains(p.id) && !ids.contains(p.id) && (p.importedAt == nil || !p.isEditedSinceImport)
+                && key(p).map(keys.contains) == true
+        }.map(\.id)
     }
 
     /// How an import brings a playlist already there up to date.
@@ -384,7 +406,8 @@ public struct WebLibraryImport: Sendable {
                 else { return t }
                 return kept
             }
-            guard tracks.map(\.id) != old.tracks.map(\.id) else { return nil }
+            guard tracks.map(\.id) != old.tracks.map(\.id)
+                    || zip(tracks, old.tracks).contains(where: { ImportedSongs.isBetter($0, than: $1) }) else { return nil }
             // Songs gathered from several imports: only ever added to.
             let gathered = p.id == Self.otherSongsPlaylistId
             return Refresh(id: p.id, tracks: tracks, addingOnly: gathered || old.importedAt == nil || old.isEditedSinceImport)
@@ -532,6 +555,11 @@ public struct WebLibraryImport: Sendable {
         if await health.tripped {
             result.catalogFailed = true
             return result
+        }
+        for t in uniqueTracks.values {
+            guard let hit = byWebId[t.id] ?? nil else { continue }
+            let kept = plainTrack(t).id
+            if hit.track.id != kept { result.foundSince[kept] = hit.track }
         }
         var counted = Set<String>()
         var missingTracks = Set<String>()
@@ -694,14 +722,19 @@ public struct WebLibraryImport: Sendable {
         var failed = false
         // A mix's excerpt: the whole song, whatever its length.
         var t = song
+        let isExcerpt: Bool
         if let plain = mixExcerpt(song.title) {
             t.title = plain
             t.duration = nil
+            isExcerpt = true
+        } else {
+            isExcerpt = false
         }
         func ask(_ body: @escaping @Sendable () async throws -> Track?) async -> Track? {
             let answer = await health.answer(body)
             if case .failed = answer { failed = true }
-            if case .value(let v) = answer { return v }
+            // An excerpt's length says nothing: its remix must be named.
+            if case .value(let v) = answer { return v.flatMap { isExcerpt && !namesRemix(of: song.title, $0.title) ? nil : $0 } }
             return nil
         }
         if await health.tripped { return .failed }
@@ -860,6 +893,20 @@ public struct WebLibraryImport: Sendable {
             .replacingOccurrences(of: #"(?i)\s*\(from [^)]*\)?"#, with: "", options: .regularExpression)
             .trimmingCharacters(in: .whitespaces)
         return plain.isEmpty ? nil : plain
+    }
+
+    /// `title` names the remix `wanted` is, if it is one ("365 (Forbid
+    /// Remix) [Mixed]" is not "365").
+    static func namesRemix(of wanted: String, _ title: String) -> Bool {
+        let brackets = #"(?i)[\(\[][^\(\)\[\]]*\b(?:remix|mashup|bootleg|rework|flip|vip|edit)\b[^\(\)\[\]]*[\)\]]"#
+        let found = Set(TextNormalizer.normalize(title).split(separator: " "))
+        var rest = Substring(wanted)
+        while let r = rest.range(of: brackets, options: .regularExpression) {
+            let words = TextNormalizer.normalize(String(rest[r])).split(separator: " ")
+            guard words.allSatisfy(found.contains) else { return false }
+            rest = rest[r.upperBound...]
+        }
+        return true
     }
 
     static func simplifiedTitle(_ title: String) -> String {
