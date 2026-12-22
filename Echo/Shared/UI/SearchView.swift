@@ -27,7 +27,7 @@ struct SearchView: View {
         nonmutating set { model.filter = newValue }
     }
 
-    private var hasResults: Bool { !(results.tracks.isEmpty && results.releases.isEmpty && results.artists.isEmpty && model.sets.isEmpty && model.audiomack.isEmpty && model.soundcloud.isEmpty) }
+    private var hasResults: Bool { !(results.tracks.isEmpty && results.releases.isEmpty && results.artists.isEmpty && model.sets.isEmpty && model.soundcloud.isEmpty) }
 
     var body: some View {
         ScrollView {
@@ -109,7 +109,6 @@ struct SearchView: View {
             guard let id, let q = model.searchedQuery, q == query else { return }
             if results.tracks.contains(where: { $0.id == id })
                 || model.sets.contains(where: { $0.track.id == id })
-                || model.audiomack.contains(where: { $0.track.id == id })
                 || model.soundcloud.contains(where: { $0.track.id == id }) {
                 model.remember(q)
             }
@@ -247,9 +246,6 @@ struct SearchView: View {
             }
             Shelf(title: "SoundCloud", items: model.soundcloud) { item in
                 SoundCloudCard(item: item, shelf: model.soundcloud)
-            }
-            Shelf(title: "Audiomack", items: model.audiomack) { song in
-                AudiomackCard(song: song, shelf: model.audiomack)
             }
             Shelf(title: "Sets et lives · hearthis.at", items: model.sets) { set in
                 SetCard(set: set, shelf: model.sets)
@@ -397,8 +393,6 @@ final class SearchModel {
     var results = SearchResults.empty
     /// hearthis.at sets for the query, loaded after the catalog's results.
     var sets: [DJSet] = []
-    /// Audiomack songs for the query (with a key), loaded after the catalog's results.
-    var audiomack: [AudiomackSong] = []
     /// SoundCloud tracks for the query (setting on), loaded after the catalog's results.
     var soundcloud: [SoundCloudTrack] = []
     var error: String?
@@ -461,7 +455,6 @@ final class SearchModel {
         guard q.trimmingCharacters(in: .whitespaces).count >= 2 else {
             results = .empty
             sets = []
-            audiomack = []
             soundcloud = []
             error = nil
             searchedQuery = nil
@@ -491,12 +484,7 @@ final class SearchModel {
             guard !Task.isCancelled, q == query else { return }
             results = r
             sets = []
-            audiomack = []
             soundcloud = []
-            Task {
-                let songs = await AudiomackSource.shared.search(songs: q)
-                if searchedQuery == q { audiomack = songs }
-            }
             Task {
                 let tracks = await SoundCloudSource.shared.search(tracks: q)
                 if searchedQuery == q { soundcloud = tracks }
@@ -519,7 +507,6 @@ final class SearchModel {
             // Not the last query's results under this one, and « Réessayer » retries.
             results = .empty
             sets = []
-            audiomack = []
             soundcloud = []
             searchedQuery = nil
             self.error = error.localizedDescription

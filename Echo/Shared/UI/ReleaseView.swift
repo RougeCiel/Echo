@@ -249,7 +249,7 @@ struct ReleaseView: View {
                 } else if direct == nil {
                     HStack(spacing: 6) {
                         ProgressView().controlSize(.small)
-                        Text("Recherche sur Bandcamp et Audiomack…")
+                        Text("Recherche de sources directes…")
                     }
                     .foregroundStyle(Mono.mutedForeground)
                 } else if SourceSettings.shared.youtubeFallback {

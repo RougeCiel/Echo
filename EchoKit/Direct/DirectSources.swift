@@ -1,9 +1,8 @@
 import Foundation
 
 /// Direct HTTP sources tried when no torrent plays a track: Bandcamp, then
-/// Audiomack (when configured), SoundCloud (when on), then hearthis.at.
-/// Audiomack and SoundCloud answer a placeholder URL (`AudiomackSource.placeholder`,
-/// `SoundCloudSource.placeholder`), and only for playback, never for a download.
+/// SoundCloud (when on), then hearthis.at. SoundCloud answers a placeholder
+/// URL (`SoundCloudSource.placeholder`), and only for playback, never for a download.
 public enum DirectSources {
     /// Where SoundCloud (AAC 160 kbit/s) is asked: after Bandcamp (MP3 128, one
     /// lookup for a whole album: the checks whether a track has a source), first
@@ -16,9 +15,6 @@ public enum DirectSources {
             return (SoundCloudSource.placeholder(id: id), SoundCloudSource.sourceName)
         }
         if let url = await BandcampSource.shared.stream(for: listed, in: release) { return (url, BandcampSource.sourceName) }
-        if !forDownload, let id = await AudiomackSource.shared.match(for: listed, in: release) {
-            return (AudiomackSource.placeholder(id: id), AudiomackSource.sourceName)
-        }
         if !forDownload, soundCloud == .afterBandcamp, let id = await SoundCloudSource.shared.match(for: listed, in: release) {
             return (SoundCloudSource.placeholder(id: id), SoundCloudSource.sourceName)
         }
@@ -40,10 +36,10 @@ public enum DirectSources {
 }
 
 extension Track {
-    /// A track found on a site rather than in the catalog (a hearthis set, an
-    /// Audiomack or SoundCloud song): played from that site only, without a
-    /// release, a torrent, YouTube nor a radio.
+    /// A track found on a site rather than in the catalog (a hearthis set, a
+    /// SoundCloud song): played from that site only, without a release,
+    /// a torrent, YouTube nor a radio.
     public var isFromSite: Bool {
-        DJSet.path(of: self) != nil || AudiomackSong.id(of: self) != nil || SoundCloudTrack.id(of: self) != nil
+        DJSet.path(of: self) != nil || SoundCloudTrack.id(of: self) != nil
     }
 }

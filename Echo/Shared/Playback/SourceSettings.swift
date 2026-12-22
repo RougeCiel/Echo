@@ -2,16 +2,10 @@ import Foundation
 import EchoKit
 import Observation
 
-/// The user's Audiomack key, in the Keychain, SoundCloud on or off, and YouTube: on or off, and how it races the torrents.
+/// SoundCloud on or off, and YouTube: on or off, and how it races the torrents.
 @MainActor @Observable
 final class SourceSettings {
     static let shared = SourceSettings()
-
-    enum TestResult: Equatable {
-        case running
-        case ok(Int)
-        case failed(String)
-    }
 
     /// YouTube races a track's torrents (the first ready plays) and plays the
     /// tracks no torrent nor direct source has. On by default.
@@ -34,40 +28,18 @@ final class SourceSettings {
         }
     }
 
-    /// The user's Audiomack API key (requested from Audiomack), both in the Keychain.
-    var audiomackKey: String = SecretStore.get("sources.audiomackKey") ?? ""
-    var audiomackSecret: String = SecretStore.get("sources.audiomackSecret") ?? ""
-    private(set) var audiomackTest: TestResult?
-
-    /// Saves the keys and hands them to the sources.
+    /// Hands the settings to the sources, at launch.
     func apply() {
-        // What the removed Torznab and SoundCloud sources left behind.
-        for key in ["sources.torznabKey", "sources.soundCloudClientId", "sources.soundCloudSecret"] { SecretStore.set(nil, for: key) }
-        for key in ["sources.torznabURL", "sources.torznabEnabled"] { UserDefaults.standard.removeObject(forKey: key) }
-        SecretStore.set(audiomackKey, for: "sources.audiomackKey")
-        SecretStore.set(audiomackSecret, for: "sources.audiomackSecret")
-        let consumer = OAuth1.Consumer(key: audiomackKey, secret: audiomackSecret)
+        // What the removed Torznab, SoundCloud (with a key) and Audiomack sources left behind.
+        for key in ["sources.torznabKey", "sources.soundCloudClientId", "sources.soundCloudSecret",
+                    "sources.audiomackKey", "sources.audiomackSecret"] { SecretStore.set(nil, for: key) }
+        for key in ["sources.torznabURL", "sources.torznabEnabled", "audiomack.session"] { UserDefaults.standard.removeObject(forKey: key) }
+        if let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first {
+            try? FileManager.default.removeItem(at: caches.appendingPathComponent("Monochrome/Audiomack", isDirectory: true))
+        }
         let soundCloud = soundCloud
         Task {
-            await AudiomackSource.shared.configure(consumer)
             await SoundCloudSource.shared.setEnabled(soundCloud)
-        }
-    }
-
-    /// One signed search, to check the Audiomack key.
-    func runAudiomackTest() {
-        apply()
-        audiomackTest = .running
-        Task {
-            switch await AudiomackSource.shared.test() {
-            case .success(let n): audiomackTest = .ok(n)
-            case .failure(let error):
-                if case CatalogError.http(let code) = error, code == 401 || code == 403 {
-                    audiomackTest = .failed("Clé refusée par Audiomack (\(code)).")
-                } else {
-                    audiomackTest = .failed(error.localizedDescription)
-                }
-            }
         }
     }
 }

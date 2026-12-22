@@ -839,27 +839,6 @@ final class PlayerController {
             prefetchNext(after: i, release: nil)
             return
         }
-        // An Audiomack song from a search: its MP3, no catalog and no torrent.
-        if let id = AudiomackSong.id(of: track) {
-            session.cancel(deleteData: false)
-            phase = .buffering(0)
-            guard let url = await AudiomackSource.shared.localFile(id: id) else {
-                guard !Task.isCancelled, index == i else { return }
-                markFailed(track.id)
-                phase = .failed("Ce titre n'est pas lisible sur Audiomack (clé API absente ou titre retiré).")
-                if !hasNext { endLoadingTask() }
-                try? await Task.sleep(nanoseconds: 1_500_000_000)
-                if !Task.isCancelled, index == i, hasNext { next() }
-                return
-            }
-            guard !Task.isCancelled, index == i else { return }
-            sourceName = AudiomackSource.sourceName
-            currentSource = nil
-            streamStatus = .init()
-            startPlayback(url, track: track)
-            prefetchNext(after: i, release: nil)
-            return
-        }
         // A SoundCloud track from a search: its AAC (as a file) or MP3, no catalog and no torrent.
         if let id = SoundCloudTrack.id(of: track) {
             session.cancel(deleteData: false)
@@ -1002,7 +981,7 @@ final class PlayerController {
                 if playing != nil { prefetchNext(after: i, release: nil) }
                 return
             }
-            // No torrent plays it: a direct source (Bandcamp, Audiomack, hearthis) or YouTube,
+            // No torrent plays it: a direct source (Bandcamp, SoundCloud, hearthis) or YouTube,
             // the first ready.
             if await playFromDirectSource(track, at: i) { return }
             if await youtubeOutcome(track, at: i, remember: noTorrent) { return }
@@ -1220,7 +1199,7 @@ final class PlayerController {
     static let soundCloudFileLimit: TimeInterval = 20 * 60
 
     /// Plays `track` from a direct source: SoundCloud first (AAC 160), else Bandcamp
-    /// (MP3 128), Audiomack, hearthis; false when none has it, or YouTube was ready first.
+    /// (MP3 128), hearthis; false when none has it, or YouTube was ready first.
     private func playFromDirectSource(_ track: Track, at i: Int) async -> Bool {
         let g = generation
         guard let release = try? await resolver.release(for: track), !Task.isCancelled, generation == g, index == i else { return false }
@@ -1239,10 +1218,7 @@ final class PlayerController {
         while found == nil {
             guard let hit = await DirectSources.stream(for: listed, in: release, soundCloud: order),
                   !Task.isCancelled, generation == g, index == i else { return false }
-            if let id = AudiomackSource.id(ofPlaceholder: hit.url) {
-                guard let file = await AudiomackSource.shared.localFile(id: id), !Task.isCancelled, generation == g, index == i else { return false }
-                found = (file, hit.source)
-            } else if let id = SoundCloudSource.id(ofPlaceholder: hit.url) {
+            if let id = SoundCloudSource.id(ofPlaceholder: hit.url) {
                 let media = await soundCloudMedia(id: id, track: track)
                 guard !Task.isCancelled, generation == g, index == i else { return false }
                 if let (url, codec) = media {

@@ -822,7 +822,7 @@ struct NowPlayingView: View {
     private static let titleLines = 2
     #endif
 
-    /// Catalog ids only: direct sources (Bandcamp, Audiomack, SoundCloud, hearthis) have
+    /// Catalog ids only: direct sources (Bandcamp, SoundCloud, hearthis) have
     /// no artist or album page.
     private static func catalogId(_ id: String?) -> String? {
         guard let id, !id.isEmpty, !id.contains(":") else { return nil }

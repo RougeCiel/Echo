@@ -195,44 +195,20 @@ struct SetCard: View {
     }
 }
 
-
-/// An Audiomack song from a search: plays the shelf from it, from Audiomack.
-struct AudiomackCard: View {
-    let song: AudiomackSong
-    let shelf: [AudiomackSong]
-
-    var body: some View {
-        SiteSongCard(track: song.track, artworkURL: song.artworkURL, pageURL: song.pageURL, site: "Audiomack",
-                     shelf: shelf.map(\.track))
-    }
-}
-
 /// A SoundCloud track from a search: plays the shelf from it, from SoundCloud.
 struct SoundCloudCard: View {
+    @Environment(PlayerController.self) private var player
     let item: SoundCloudTrack
     let shelf: [SoundCloudTrack]
 
-    var body: some View {
-        SiteSongCard(track: item.track, artworkURL: item.artworkURL, pageURL: item.pageURL, site: "SoundCloud",
-                     shelf: shelf.map(\.track))
-    }
-}
-
-/// A song found on a site (Audiomack, SoundCloud): tapping plays the shelf from it.
-private struct SiteSongCard: View {
-    @Environment(PlayerController.self) private var player
-    let track: Track
-    let artworkURL: URL?
-    let pageURL: URL?
-    let site: String
-    let shelf: [Track]
+    private var track: Track { item.track }
 
     var body: some View {
         Button {
-            player.play(shelf, startAt: shelf.firstIndex { $0.id == track.id } ?? 0)
+            player.play(shelf.map(\.track), startAt: shelf.firstIndex { $0.track.id == track.id } ?? 0)
         } label: {
             VStack(alignment: .leading, spacing: 4 * Metrics.scale) {
-                ArtworkView(url: artworkURL, cornerRadius: HomeMetrics.posterRadius)
+                ArtworkView(url: item.artworkURL, cornerRadius: HomeMetrics.posterRadius)
                     .frame(width: Metrics.cardWidth, height: Metrics.cardWidth)
                     .modifier(FocusRing())
                     .shadow(color: .black.opacity(0.35), radius: 6, y: 3)
@@ -246,8 +222,8 @@ private struct SiteSongCard: View {
         .contextMenu {
             TrackMenu(track: track)
             #if !os(tvOS)
-            if let pageURL {
-                Link(destination: pageURL) { Label("Ouvrir sur \(site)", systemImage: "safari") }
+            if let pageURL = item.pageURL {
+                Link(destination: pageURL) { Label("Ouvrir sur SoundCloud", systemImage: "safari") }
             }
             #endif
         }
