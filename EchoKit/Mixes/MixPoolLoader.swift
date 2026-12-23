@@ -111,6 +111,21 @@ public struct MixPoolLoader: Sendable {
         return out
     }
 
+    /// The tempo and gain of each Deezer track (other sources' ids are left
+    /// out), at the same pace. A failed lookup is left out, to be asked
+    /// again; nil if cancelled.
+    public func audioFacts(ofTracks ids: [String]) async -> [String: TrackAudioFacts]? {
+        var seen = Set<String>()
+        let unique = ids.filter { TempoCache.isDeezerId($0) && seen.insert($0).inserted }
+        let catalog = self.catalog
+        guard let results = await paced(unique, { try await catalog.audioFacts(trackId: $0) }) else { return nil }
+        var out: [String: TrackAudioFacts] = [:]
+        for (id, result) in zip(unique, results) {
+            if case .success(let facts) = result { out[id] = facts }
+        }
+        return out
+    }
+
     private func fetch(_ source: MixFetchPlan.Source) async throws -> [MixCandidate] {
         switch source {
         case .moodRadio(let id, let energy):

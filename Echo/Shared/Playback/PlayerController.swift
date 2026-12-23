@@ -184,6 +184,8 @@ final class PlayerController {
     /// The plan for "current id>next id", computed from both files; nil plan: none possible.
     @ObservationIgnored private var autoMix: (key: String, plan: AutoMixPlan?)?
     @ObservationIgnored private var autoMixTask: Task<Void, Never>?
+    /// « Enchaîner » working out its order.
+    @ObservationIgnored private var flowTask: Task<Void, Never>?
     /// The next track, prerolled and set to start on the outgoing one's downbeat.
     @ObservationIgnored private var pendingMix: (player: AVQueuePlayer, work: DispatchWorkItem)?
     /// The AutoMix item playing with its tempo curve baked in: its time runs
@@ -413,6 +415,8 @@ final class PlayerController {
 
     func play(_ tracks: [Track], startAt start: Int = 0) {
         guard tracks.indices.contains(start) else { return }
+        flowTask?.cancel()
+        flowTask = nil
         radioTask?.cancel()
         isStartingRadio = false
         extendTask?.cancel()
@@ -443,6 +447,25 @@ final class PlayerController {
             updateRemoteModes()
         }
         play(tracks, startAt: start)
+    }
+
+    /// « Enchaîner »: plays `tracks` so each leads into the next, close in
+    /// tempo and energy (`FlowOrder`), shuffle off. Uses what is known now:
+    /// the page asked Deezer for the tempos when it opened (`TempoStore.warm`).
+    func playFlowing(_ tracks: [Track]) {
+        guard !tracks.isEmpty else { return }
+        flowTask?.cancel()
+        let tempos = TempoStore.shared.tempos
+        let (library, settings) = (LibraryStore.shared.library, TasteStore.shared.settings)
+        flowTask = Task { [weak self] in
+            // A thousand tracks take a moment: off the main actor.
+            let ordered = await Task.detached(priority: .userInitiated) {
+                FlowOrder.order(tracks, tempos: tempos, library: library, settings: settings)
+            }.value
+            guard let self, !Task.isCancelled else { return }
+            self.flowTask = nil
+            self.playInOrder(ordered)
+        }
     }
 
     /// Plays `tracks` in shuffled order, and leaves shuffle on.
@@ -2309,6 +2332,7 @@ final class PlayerController {
                 self.autoMix = (key, nil)
                 autoMixTask?.cancel()
                 let outgoing = current.url
+                let ids = (outgoing: current.track.id, incoming: upcoming.track.id)
                 // The plan must be ready before its exit: none before the
                 // time it takes, and a margin to prepare the incoming track.
                 let startedAt = currentFileSeconds
@@ -2324,6 +2348,12 @@ final class PlayerController {
                         // Their middles (not their outros), to check each tempo holds through the track.
                         let outMiddle = AudioAnalyzer.analyze(file: outgoing, from: out.duration / 2 - 15, seconds: 30)?.analysis
                         let incMiddle = AudioAnalyzer.analyze(file: url, from: inc.duration / 2 - 15, seconds: 30)?.analysis
+                        // Kept for « Enchaîner » and the mixes: what each track's middle sounds like.
+                        let sounds = [(ids.outgoing, outMiddle), (ids.incoming, incMiddle)]
+                            .compactMap { id, middle in middle.flatMap(TrackSound.measure).map { (id, $0) } }
+                        if !sounds.isEmpty {
+                            Task { @MainActor in for (id, sound) in sounds { TempoStore.shared.record(sound, for: id) } }
+                        }
                         // Why it is (or is not) beatmatched.
                         log.info("AutoMix analysis: \(AutoMixPlanner.explain(outgoing: out.analysis, incoming: inc.analysis, outgoingMiddle: outMiddle, incomingMiddle: incMiddle), privacy: .public)")
                         let took = Double((ContinuousClock.now - clock).components.seconds) + 1

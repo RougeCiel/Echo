@@ -294,11 +294,14 @@ public struct MixContext: Sendable {
     public var removed: Set<String>
     public var now: Date
     public var calendar: Calendar
+    /// What is known of tracks' tempos, by track id (`TempoCache`): the
+    /// energy curves of the mood mixes keep neighbours close in tempo.
+    public var tempos: [String: TrackTempo]
 
     public init(library: UserLibrary, stats: ListeningStats, settings: TasteSettings, profile: TasteProfile,
                 related: [String: [ArtistSummary]] = [:], genreNames: [String: String] = [:],
                 unavailable: Set<String> = [], removed: Set<String> = [], now: Date = Date(),
-                calendar: Calendar = .current) {
+                calendar: Calendar = .current, tempos: [String: TrackTempo] = [:]) {
         self.library = library
         self.stats = stats
         self.settings = settings
@@ -309,6 +312,7 @@ public struct MixContext: Sendable {
         self.removed = removed
         self.now = now
         self.calendar = calendar
+        self.tempos = tempos
     }
 }
 

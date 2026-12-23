@@ -1161,6 +1161,7 @@ struct PlaylistView: View {
         .monoSecondaryButtonStyle()
         .disabled(playlist.tracks.count < 2)
         .monoIconLabel("Aléatoire")
+        FlowButton(tracks: playlist.tracks, iconOnly: iconOnly)
         TracksDownloadButton(tracks: playlist.tracks, iconOnly: iconOnly)
         Menu {
             Button { addingTracks = true } label: { Label("Ajouter des titres", systemImage: "plus") }
@@ -1619,6 +1620,7 @@ private struct TrackListPage<Empty: View>: View {
             Button { player.playShuffled(tracks) } label: { Label("Aléatoire", systemImage: "shuffle") }
                 .monoSecondaryButtonStyle()
                 .disabled(tracks.count < 2)
+            FlowButton(tracks: tracks)
             // The order menu sits in the toolbar elsewhere.
             if let order {
                 LibrarySortMenu(selection: order, options: [(.recent, "Ajout récent"), (.title, "Titre"), (.artist, "Artiste")])
@@ -1658,6 +1660,7 @@ private struct TrackListPage<Empty: View>: View {
         .monoSecondaryButtonStyle()
         .disabled(tracks.count < 2)
         .monoIconLabel("Aléatoire")
+        FlowButton(tracks: tracks, iconOnly: iconOnly)
     }
     #endif
 

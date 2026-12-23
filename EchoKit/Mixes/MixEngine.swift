@@ -24,22 +24,33 @@ public enum MixEngine {
         case .onRepeat, .favorites:
             return MixFetchPlan()
         case .discover:
-            // Artists close to several of their favourites, none known yet,
-            // and the radios of three favourites, others each day.
+            // Artists close to their favourites, none known yet, and the
+            // radios of three favourites, others each day. Each favourite's
+            // list counts as much as they like the favourite: a name every
+            // list holds is no closer to them for it.
             let known = Recommender.known(c.library, stats: c.stats)
-            let related = c.profile.topArtists(8).compactMap { c.related[$0.id] }
-            return plan(MixRequest(familiarity: .discover), c, recommended: Recommender.artists(related: related, known: known), seed: seed)
+            let affinity = Affinity(c)
+            let seeds = c.profile.topArtists(8).filter { c.related[$0.id] != nil }
+            let recommended = Recommender.artists(related: seeds.compactMap { c.related[$0.id] }, known: known,
+                                                  weights: seeds.map { affinity.of($0.id) })
+            return plan(MixRequest(familiarity: .discover), c, recommended: recommended, seed: seed)
         case .energy, .chill:
-            guard let request = kind.request else { return MixFetchPlan() }
-            return plan(request, c, recommended: [], seed: seed)
+            guard let request = kind.request, let mood = request.mood else { return MixFetchPlan() }
+            return plan(request, c, recommended: [], seed: seed, ownStyles: ownStyles(mood, styled(c).profile))
         case .fresh:
             return MixFetchPlan(sources: freshReleases(c, newReleases).map { .release($0.id) })
         }
     }
 
-    public static func plan(_ r: MixRequest, _ c: MixContext, recommended: [ArtistSummary], seed: UInt64) -> MixFetchPlan {
+    /// `ownStyles`: the listener's styles a mood mix is made from instead
+    /// of the mood radios and the genre chart (`ownStyles(_:_:)`), when
+    /// nothing else is asked.
+    public static func plan(_ r: MixRequest, _ c: MixContext, recommended: [ArtistSummary], seed: UInt64,
+                            ownStyles: [SubStyle] = []) -> MixFetchPlan {
         var sources: [MixFetchPlan.Source] = []
-        let styles = r.genres.prefix(3).compactMap(SubStyle.of)
+        let asked = r.genres.prefix(3).compactMap(SubStyle.of)
+        let own = r.genres.isEmpty && r.artist == nil ? Array(ownStyles.prefix(3)) : []
+        let styles = asked + own
         if let mood = r.mood, styles.isEmpty {
             // Two radios a day, a different pair when the seed changes.
             let radios = MoodSources.radios(for: mood)
@@ -78,6 +89,16 @@ public enum MixEngine {
             if r.familiarity == .discover && genres.isEmpty && !styled {
                 artists += recommended.filter { !hidden.contains($0.id) }.prefix(wide ? 4 : 2).map { ArtistRef(id: $0.id, name: $0.name) }
             }
+            if !own.isEmpty {
+                // Their own styles: the radios of two favourites who play
+                // them (other ones from one day to the next); for a calm
+                // mood, only of favourites who play calm.
+                let upbeat = r.mood.map { MoodShape($0).upbeat } ?? true
+                let index = MixEngine.styled(c).index
+                artists += c.profile.topArtists(upbeat ? 5 : 15)
+                    .filter { a in upbeat || (index.styles(of: a).map { $0.energy <= calmStyle } ?? false) }
+                    .sorted { unitDraw(seed: seed, key: $0.id) < unitDraw(seed: seed, key: $1.id) }.prefix(2)
+            }
             // Their top artists' radios: similar artists, the closest to
             // their taste the catalog offers (with a mood, whatever the mix
             // of known and new: Énergie must sound like them too).
@@ -96,10 +117,12 @@ public enum MixEngine {
         for a in artists where !a.id.isEmpty && !a.id.contains(":") && !hidden.contains(a.id) && seen.insert(a.id).inserted {
             sources.append(.artistRadio(a))
         }
-        // The sub-styles share what is left of the seven requests: tracks of
-        // their artists, and the radio of one in three for who is around them.
-        let share = styles.isEmpty ? 0 : max(1, (maxSources - sources.count) / styles.count)
-        for style in styles {
+        // The sub-styles share what is left of the seven requests (the first
+        // ones what does not divide evenly): tracks of their artists, and the
+        // radio of one in three for who is around them.
+        let left = max(0, maxSources - sources.count)
+        for (k, style) in styles.enumerated() {
+            let share = max(1, left / styles.count + (k < left % styles.count ? 1 : 0))
             let drawn = style.artists.filter { !hidden.contains($0.id) }
                 .sorted { unitDraw(seed: seed, key: $0.id) < unitDraw(seed: seed, key: $1.id) }.prefix(share)
             for (i, artist) in drawn.enumerated() {
@@ -107,6 +130,49 @@ public enum MixEngine {
             }
         }
         return MixFetchPlan(sources: sources)
+    }
+
+    // MARK: The listener's styles
+
+    /// The part of the listener's artists their styles must account for
+    /// before mixes are made from them.
+    static let clearStyles = 0.25
+    /// A style in their profile below this share is a passing one.
+    static let ownStyleShare = 0.1
+    /// Styles this intense or more make Énergie…
+    static let intenseStyle = 0.7
+    /// …and this calm or less Détente (melodic techno, a calm favourite).
+    static let calmStyle = 0.62
+
+    /// The profile with the styles similar artists tell too (the home
+    /// page's lists), and the index that told them.
+    static func styled(_ c: MixContext) -> (profile: TasteProfile, index: StyleIndex) {
+        var names: [String: String] = [:]
+        for a in c.profile.artists where names[a.item.id] == nil { names[a.item.id] = a.item.name }
+        let index = StyleIndex(related: c.related, names: names)
+        return (c.profile.restyled(index), index)
+    }
+
+    /// The sub-styles Énergie or Détente is made from instead of the mood
+    /// radios and the Electro chart, which are the same for everyone: their
+    /// intense styles for Énergie; for Détente their calm ones, then the calm
+    /// side of their main style (hypnotic or dub techno for a hard techno
+    /// listener, never acoustic pop). Up to 3; none when their styles are
+    /// not clear, and the mix is made the usual way.
+    public static func ownStyles(_ mood: MixRequest.Mood, _ profile: TasteProfile) -> [SubStyle] {
+        guard profile.styleCoverage >= clearStyles else { return [] }
+        let mine = profile.styles.filter { $0.share >= ownStyleShare }.compactMap { SubStyle.of($0.item) }
+        switch mood {
+        case .energy, .party:
+            return Array(mine.filter { $0.energy >= intenseStyle }.prefix(3))
+        case .chill:
+            guard let main = mine.first else { return [] }
+            var out = mine.filter { $0.energy <= calmStyle }
+            for style in SubStyle.calmSide(of: main.family) where !out.contains(style) { out.append(style) }
+            return Array(out.prefix(3))
+        case .goodMood, .focus, .melancholy:
+            return []
+        }
     }
 
     /// Release ids of mood-radio and artist-radio tracks whose genre is not
@@ -142,15 +208,19 @@ public enum MixEngine {
         case .fresh: return makeFresh(c, pool: pool, seed: seed)
         case .discover:
             guard let request = kind.request else { return nil }
-            // One track each: as many new artists as the mix can hold.
-            let recipe = Recipe(maxTracks: 30, target: 100 * 60, minimum: kind.minimumTracks, perArtist: 1, perRelease: 1,
+            // One track each: as many new artists as the mix can hold, and a
+            // quarter of it at most from one radio (the favourite's would
+            // take it all).
+            var recipe = Recipe(maxTracks: 30, target: 100 * 60, minimum: kind.minimumTracks, perArtist: 1, perRelease: 1,
                                 tau: 0.15, quota: nil)
+            recipe.perRadio = 8
             return makeRequest(request, c, pool: pool, seed: seed, avoid: [], recipe: recipe, kind: kind)
         case .energy, .chill:
-            guard let request = kind.request else { return nil }
+            guard let request = kind.request, let mood = request.mood else { return nil }
             let recipe = Recipe(maxTracks: 35, target: 100 * 60, minimum: kind.minimumTracks, perArtist: 2, perRelease: 2,
                                 tau: 0.12, quota: request.familiarity.familiarQuota)
-            return makeRequest(request, c, pool: pool, seed: seed, avoid: [], recipe: recipe, kind: kind)
+            return makeRequest(request, c, pool: pool, seed: seed, avoid: [], recipe: recipe, kind: kind,
+                               own: ownStyles(mood, styled(c).profile))
         }
     }
 
@@ -177,7 +247,7 @@ public enum MixEngine {
         let previous = c.calendar.date(byAdding: .month, value: -1, to: c.now) ?? c.now
         let previousLength = Double(c.calendar.range(of: .day, in: .month, for: previous)?.count ?? 30)
         var picks: [Pick] = []
-        for s in songs where s.personal && filters.allows(s, s.track, allowLong: false, noExplicit: false) {
+        for s in songs where s.personal && filters.allows(s, s.track, allowLong: true, noExplicit: false) {
             let ages = s.heard.map { max(0, c.now.timeIntervalSince($0)) / day }
             guard s.playsThisMonth > 0 || s.playsLastMonth > 0 || ages.contains(where: { $0 <= 30 }) else { continue }
             let recentPlays = Double(s.playsThisMonth) + Double(s.playsLastMonth) * max(0, 30 - dayOfMonth) / previousLength
@@ -189,7 +259,7 @@ public enum MixEngine {
         }
         normalize(&picks)
         let recipe = Recipe(maxTracks: 30, target: 110 * 60, minimum: PersonalMix.Kind.onRepeat.minimumTracks,
-                            perArtist: 4, perRelease: 3, tau: 0.08, quota: nil)
+                            perArtist: 4, perRelease: 3, tau: 0.08, quota: nil, maxLong: maxSets)
         let chosen = select(picks, recipe, seed: seed).chosen
         guard chosen.count >= recipe.minimum else { return nil }
         return mix(byScore(chosen), kind: .onRepeat, request: nil, title: PersonalMix.Kind.onRepeat.title, notes: [],
@@ -200,12 +270,16 @@ public enum MixEngine {
 
     /// The listener's favourites, those of these months first: liked, played
     /// a lot, kept in their playlists, in the playlist of the year. Heard this week counts against, to stay apart from En boucle.
+    /// What only an import says they loved needs its artist played in Echo
+    /// (`Song.trust`): a song of another service's « Replay » by an artist
+    /// never played here is no favourite of these months.
     static func makeFavorites(_ c: MixContext, seed: UInt64) -> GeneratedMix? {
         let (songs, keyOf) = gather(c, pool: [])
         let filters = Filters(c, keyOf: keyOf)
         let eligible = songs.filter { s in
-            s.personal && (s.liked || s.plays >= 3 || (s.playlists > 0 && s.plays >= 1) || s.recency(of: s.loved, c.now) >= 0.5)
-                && filters.allows(s, s.track, allowLong: false, noExplicit: false)
+            s.personal && s.trust >= 0.5
+                && (s.liked || s.plays >= 3 || (s.playlists > 0 && s.plays >= 1) || s.recency(of: s.loved, c.now) >= 0.5)
+                && filters.allows(s, s.track, allowLong: true, noExplicit: false)
         }
         let mostPlays = eligible.map(\.plays).max() ?? 0
         let picks = eligible.map { s -> Pick in
@@ -213,11 +287,11 @@ public enum MixEngine {
             let plays = mostPlays > 0 ? log1p(Double(s.plays)) / log1p(Double(mostPlays)) : 0
             let score = (s.liked ? 0.20 : 0) + 0.20 * plays + 0.10 * min(1, Double(s.months) / 6)
                 + 0.10 * min(1, Double(s.playlists) / 2) + 0.45 * s.recency(c.now) - (heardThisWeek ? 0.15 : 0)
-            return Pick(song: s, track: s.track, score: score)
+            return Pick(song: s, track: s.track, score: score * s.trust)
         }
         let artists = Set(eligible.map { mainArtist($0.track) }).count
         let recipe = Recipe(maxTracks: 50, target: 180 * 60, minimum: PersonalMix.Kind.favorites.minimumTracks,
-                            perArtist: artists < 10 ? 4 : 3, perRelease: 2, tau: 0.12, quota: nil)
+                            perArtist: artists < 10 ? 4 : 3, perRelease: 2, tau: 0.12, quota: nil, maxLong: maxSets)
         let chosen = select(picks, recipe, seed: seed).chosen
         guard chosen.count >= recipe.minimum else { return nil }
         return mix(spaced(chosen, first: nil), kind: .favorites, request: nil, title: PersonalMix.Kind.favorites.title,
@@ -354,12 +428,24 @@ public enum MixEngine {
         let focusBonus: Bool
         /// What an own track loses for not being of these months.
         let staleness: Double
+        /// The fit a track of the listener's own styles gets at least: the
+        /// mix was made from them.
+        let styleFit: Double
+        /// What a sped-up or slowed copy loses.
+        let editPenalty: Double
     }
 
+    /// `own`: the listener's styles the mix was made from (`ownStyles`).
     static func makeRequest(_ r: MixRequest, _ c: MixContext, pool: [MixCandidate], seed: UInt64, avoid: Set<String>,
-                            recipe: Recipe, kind: PersonalMix.Kind?) -> GeneratedMix? {
-        let styles = r.genres.prefix(3).compactMap(SubStyle.of)
-        let allowLong = r.mood == .focus || r.genres.contains("98") || r.genres.contains("106") || !styles.isEmpty
+                            recipe: Recipe, kind: PersonalMix.Kind?, own: [SubStyle] = []) -> GeneratedMix? {
+        let asked = r.genres.prefix(3).compactMap(SubStyle.of)
+        let allowLong = r.mood == .focus || r.genres.contains("98") || r.genres.contains("106") || !asked.isEmpty
+        let ownIds = Set(own.map(\.id))
+        let styles = asked + own.filter { s in !asked.contains(s) }
+        let (styledProfile, styleIndex) = styled(c)
+        let styleMax = styledProfile.styles.map(\.share).max() ?? 0
+        let clearStyles = styledProfile.styleCoverage >= Self.clearStyles
+        let playsEdits = TrackMood.playsEdits(c.library)
         let (songs, keyOf) = gather(c, pool: pool)
         let filters = Filters(c, keyOf: keyOf)
         let index = GenreIndex(c.library, c.settings, now: c.now)
@@ -386,19 +472,38 @@ public enum MixEngine {
             let isNewArtist = !knownArtists.contains(t.artists.first?.id ?? "")
             // Découvertes holds only songs and artists new to the listener.
             if kind == .discover && (s.familiar || !isNewArtist) { continue }
+            // The made-for-you mixes leave out what only an import says they
+            // love, by an artist never played here: it is not theirs now,
+            // and it would fill the known half (pop in a techno Détente).
+            if kind != nil && s.familiar && s.trust < 0.5 { continue }
             let known = index.genre(of: t)
             let genre = known ?? s.genres.first.map { SubStyle.of($0) == nil ? $0 : SubStyle.parentId }
+            // Découvertes stays within the listener's genres: a Pop or Rap
+            // track a techno artist's radio drifted to is no discovery for them.
+            if kind == .discover, let genre, SubStyle.of(genre) == nil, !c.profile.genres.isEmpty,
+               c.profile.share(ofGenre: genre) < discoverGenreShare { continue }
             var genres = Set(s.genres)
+            let artistStyles = t.artists.first.flatMap(styleIndex.styles)
+            // The styles of the artists whose radio brought it, less surely.
+            let radioStyles = s.radioOf.sorted().compactMap { styleIndex.styles(of: ArtistRef(id: $0, name: "")) }
             // Their own tracks by an artist of the style count as the style.
-            for style in styles where style.artists.contains(where: { $0.id == t.artists.first?.id }) { genres.insert(style.id) }
+            for style in styles where (artistStyles?.parts[style.id] ?? 0) > 0 { genres.insert(style.id) }
             if let known { genres.insert(known) }
             let hint = s.ids.compactMap { hints[$0] }.max { $0.c < $1.c }
             var evidence = TrackMood.evidence(for: t, genre: genre, mood: s.mood, playlistHint: hint)
             if s.mood == nil, let energies = radioEnergy[t.artists.first?.id ?? ""] {
                 evidence.append(TrackMood.Evidence(e: energies.reduce(0, +) / Double(energies.count), c: 0.3))
             }
-            if s.mood == nil, let energy = SubStyle.energy(ofArtist: t.artists.first?.id ?? "") {
-                evidence.append(TrackMood.Evidence(e: energy, c: 0.4))
+            if s.mood == nil, let found = artistStyles {
+                evidence.append(TrackMood.Evidence(e: found.energy, c: 0.4 * found.trust))
+            } else if s.mood == nil, let radio = radioStyles.max(by: { $0.trust < $1.trust }) {
+                // An artist the lists do not name, met on the radio of one
+                // they do: Deezer's radio stays close to its artist's style.
+                evidence.append(TrackMood.Evidence(e: radio.energy, c: 0.3 * radio.trust))
+            } else if s.familiar && genre == nil && evidence.isEmpty && clearStyles, let energy = styledProfile.styleEnergy {
+                // Their own track with nothing known of it (another source's)
+                // sounds like the rest of what they play.
+                evidence.append(TrackMood.Evidence(e: energy, c: 0.2))
             }
             let estimate = TrackMood.estimate(evidence)
             var likeness = 0.0
@@ -410,26 +515,55 @@ public enum MixEngine {
                 guard likeness > 0 else { continue }
             }
             let genreShare = genre.map { shareMax > 0 ? 0.5 * c.profile.share(ofGenre: $0) / shareMax : 0 } ?? 0
+            // The styles they play: the catalog files them all as Electro.
+            var styleShare = 0.0
+            for id in s.genres where SubStyle.of(id) != nil { styleShare = max(styleShare, styledProfile.share(ofStyle: id)) }
+            if let found = artistStyles {
+                let share = found.parts.reduce(0) { $0 + $1.value * styledProfile.share(ofStyle: $1.key) }
+                styleShare = max(styleShare, share * found.trust)
+            }
+            for radio in radioStyles {
+                let share = radio.parts.reduce(0) { $0 + $1.value * styledProfile.share(ofStyle: $1.key) }
+                styleShare = max(styleShare, 0.5 * share * radio.trust)
+            }
+            let styleTaste = styleMax > 0 ? 0.6 * min(1, styleShare / styleMax) : 0
             var taste = 1 - (1 - affinity.of(t.artists.first?.id ?? "")) * (1 - genreShare)
-                * (1 - radioTaste(s.radioOf, affinity))
+                * (1 - radioTaste(s.radioOf, affinity)) * (1 - styleTaste)
             // A song loved years ago says little of today's taste; « Valeurs
             // sûres » asks for the classics too.
             let staleness = s.familiar ? (r.familiarity == .known ? 0.12 : 0.3) * (1 - s.recency(c.now)) : 0
             if s.familiar {
-                taste *= 0.35 + 0.65 * s.recency(c.now)
+                // What only an import says they loved counts less.
+                taste *= (0.35 + 0.65 * s.recency(c.now)) * s.trust
             } else if !isNewArtist && r.artist == nil && r.familiarity != .known {
                 // A new song by an artist they know is half a discovery.
                 taste *= r.familiarity == .discover ? 0.4 : 0.7
             }
             let words = " " + TextNormalizer.normalize(t.title) + " "
             let focusBonus = genre == "98" || genre == "129" || words.contains(" instrumental ") || words.contains(" piano ")
+            // Of the styles the mix was made from: their own, or its
+            // artist's; less surely met on the radio of an artist of them,
+            // and only if nothing says it is of another genre.
+            var styleFit = 0.0
+            if !ownIds.isEmpty {
+                if !genres.isDisjoint(with: ownIds) {
+                    styleFit = nearFit
+                } else if genre == nil || genre == SubStyle.parentId || genre == "113",
+                          radioStyles.contains(where: { r in r.parts.keys.contains(where: ownIds.contains) }) {
+                    styleFit = radioStyleFit
+                }
+            }
+            let editPenalty = !s.familiar && !playsEdits && TrackMood.isEdit(t) ? Self.editPenalty : 0
             prepared.append(Prepared(song: s, estimate: estimate, genres: genres, likeness: likeness, taste: taste,
-                                     focusBonus: focusBonus, staleness: staleness))
+                                     focusBonus: focusBonus, staleness: staleness, styleFit: styleFit,
+                                     editPenalty: editPenalty))
         }
 
         // Relaxed one step at a time until the minimum is reached: a looser
         // artist cap, a wider mood, then unknown-genre mood-radio tracks.
         var attempts: [(artistBonus: Int, widen: Double, styles: Bool)] = [(0, 0, false), (1, 0, false)]
+        // A radio's cap goes first: one radio alone still makes the mix.
+        if recipe.perRadio < .max { attempts.insert((0, 0, false), at: 1) }
         if r.mood != nil { attempts.append((1, 0.05, false)) }
         if r.mood != nil && !wanted.isEmpty { attempts.append((1, 0.05, true)) }
 
@@ -449,7 +583,7 @@ public enum MixEngine {
         let ranks = shape.map { r.familiarity != .discover ? familiarRanks(prepared, $0) : [:] } ?? [:]
 
         var short: (mix: GeneratedMix, length: TimeInterval)?
-        for attempt in attempts {
+        for (step, attempt) in attempts.enumerated() {
             var picks: [Pick] = []
             for p in prepared {
                 // Only a mood chosen: their taste is what makes it theirs.
@@ -476,6 +610,7 @@ public enum MixEngine {
                     // style's own energy: the mood ranks them, it does not
                     // turn the whole style away.
                     if !styles.isEmpty, styles.contains(where: { p.genres.contains($0.id) }) { fit = max(fit, 0.1) }
+                    fit = max(fit, p.styleFit)
                     guard fit > 0 else { continue }
                     weighted += 0.35 * (fit + (r.mood == .focus && p.focusBonus ? 0.2 : 0))
                     weights += 0.35
@@ -497,15 +632,17 @@ public enum MixEngine {
                     weighted += 0.25 * p.likeness
                     weights += 0.25
                 }
-                let score = weighted / weights - p.staleness - (avoid.contains(p.song.key) ? 0.3 : 0)
+                let score = weighted / weights - p.staleness - p.editPenalty - (avoid.contains(p.song.key) ? 0.3 : 0)
                 var pick = Pick(song: p.song, track: p.song.track, score: score)
                 pick.energy = p.estimate.energy
+                pick.setTempo(c.tempos, ids: p.song.ids)
                 pick.widened = widened
                 picks.append(pick)
             }
             var relaxed = recipe
             relaxed.perArtist += attempt.artistBonus
             relaxed.artistCaps = artistCaps.mapValues { $0 + attempt.artistBonus }
+            if step > 0 { relaxed.perRadio = .max }
             let selection = select(picks, relaxed, seed: seed)
             let chosen = selection.chosen
             guard chosen.count >= recipe.minimum else { continue }
@@ -543,6 +680,15 @@ public enum MixEngine {
     /// never Pop or R&B, which say nothing either way.
     static let nearFit = 0.5
     static let clearLean = 0.015
+    /// The fit of a track met on the radio of an artist of the mix's styles.
+    static let radioStyleFit = 0.25
+
+    /// Below this share of the listener's genres, a genre has no place in
+    /// Découvertes (when the track's genre is known).
+    static let discoverGenreShare = 0.05
+    /// What a sped-up, nightcore or slowed copy loses, for a listener who
+    /// does not play them: they come up on radios, rarely by choice.
+    static let editPenalty = 0.4
 
     /// A track from the radio of an artist the listener likes: most of what
     /// such a radio plays is near their taste, less surely than the artist.
@@ -589,7 +735,18 @@ public enum MixEngine {
         var quota: Double?
         /// Caps for given artists instead of `perArtist`.
         var artistCaps: [String: Int] = [:]
+        /// Long pieces (DJ sets, past 15 minutes) at most.
+        var maxLong = Int.max
+        /// Tracks brought by one artist's radio at most.
+        var perRadio = Int.max
     }
+
+    /// The sets En boucle and Favoris may hold: a favourite set is a
+    /// favourite, but three would fill the mix.
+    static let maxSets = 2
+    /// A set counts this long toward a mix's length: two sets of an hour
+    /// still leave room for tracks.
+    static let setLength: TimeInterval = 10 * 60
 
     /// A song as one mix sees it.
     struct Pick {
@@ -601,6 +758,9 @@ public enum MixEngine {
         /// Let in by the widened styles.
         var widened = false
         var releaseDate: Date?
+        /// The tempo, if known, and how far it is trusted (`TrackTempo.bpm`).
+        var bpm: Double?
+        var tempoTrust = 0.0
 
         init(song: Song, track: Track, score: Double) {
             self.song = song
@@ -610,6 +770,13 @@ public enum MixEngine {
 
         var key: String { song.key }
         var artist: String { mainArtist(track) }
+
+        /// The best-trusted tempo of any of the song's copies.
+        mutating func setTempo(_ tempos: [String: TrackTempo], ids: [String]) {
+            guard !tempos.isEmpty else { return }
+            let best = ids.compactMap { tempos[$0]?.bpm }.max { $0.trust < $1.trust }
+            (bpm, tempoTrust) = (best?.value, best?.trust ?? 0)
+        }
     }
 
     struct Selection {
@@ -630,17 +797,26 @@ public enum MixEngine {
         var out = Selection()
         var perArtist: [String: Int] = [:], perRelease: [String: Int] = [:]
         var total: TimeInterval = 0
+        var long = 0
+        var perRadio: [String: Int] = [:]
+        func isLong(_ p: Pick) -> Bool { p.track.duration > TrackMood.longPiece }
         func fits(_ p: Pick) -> Bool {
             if (perArtist[p.artist] ?? 0) >= (recipe.artistCaps[p.track.artists.first?.id ?? ""] ?? recipe.perArtist) { return false }
             if let r = p.track.releaseId, !r.isEmpty, (perRelease[r] ?? 0) >= recipe.perRelease { return false }
+            if isLong(p) && long >= recipe.maxLong { return false }
+            if let radio = p.song.radioOf.min(), (perRadio[radio] ?? 0) >= recipe.perRadio { return false }
             return true
         }
         func take(_ p: Pick) {
             out.chosen.append(p)
             perArtist[p.artist, default: 0] += 1
             if let r = p.track.releaseId, !r.isEmpty { perRelease[r, default: 0] += 1 }
-            // A length of 0 is unknown: count a usual track.
-            total += p.track.duration > 0 ? p.track.duration : 210
+            // A length of 0 is unknown: count a usual track. A set counts
+            // little where sets are capped.
+            if isLong(p) { long += 1 }
+            if let radio = p.song.radioOf.min() { perRadio[radio, default: 0] += 1 }
+            let length = p.track.duration > 0 ? p.track.duration : 210
+            total += isLong(p) && recipe.maxLong < .max ? min(length, setLength) : length
         }
         // Caps only tighten: a track that does not fit now never will.
         func next(_ list: [Pick], _ i: inout Int) -> Pick? {
@@ -712,7 +888,8 @@ public enum MixEngine {
     /// are evenly spread, so the curve's values are too (a curve that stays
     /// at 0.9 for two thirds of the mix would otherwise spend the most
     /// intense tracks early and end on the calmest). The hook opens the mix
-    /// outside the curve.
+    /// outside the curve. A track far in tempo from the one before costs
+    /// more (`tempoCost`); with no tempo known, every step costs the same.
     static func arcOrder(_ picks: [Pick], curve: (Double) -> Double, hook: Pick?) -> [Pick] {
         let n = picks.count
         var remaining = byScore(picks).filter { $0.key != hook?.key }
@@ -730,7 +907,10 @@ public enum MixEngine {
         var out = hook.map { [$0] } ?? []
         for k in 0..<m {
             let recent = Set(out.suffix(2).map(\.artist))
-            func cost(_ p: Pick) -> Double { abs((percentile[p.key] ?? 0.5) - target[k]) + (recent.contains(p.artist) ? 1 : 0) }
+            let previous = out.last
+            func cost(_ p: Pick) -> Double {
+                abs((percentile[p.key] ?? 0.5) - target[k]) + (recent.contains(p.artist) ? 1 : 0) + tempoCost(previous, p)
+            }
             // `remaining` is best first: the first of equal cost wins.
             var best = 0
             for i in remaining.indices.dropFirst() where cost(remaining[i]) < cost(remaining[best]) { best = i }
@@ -738,6 +918,16 @@ public enum MixEngine {
         }
         return out
     }
+
+    /// A step from `a` to `b` far apart in tempo costs half a curve's width
+    /// at most (`FlowOrder.tempoCost`): in a mood mix the curve comes first,
+    /// the tempo only picks among tracks of about the right energy.
+    static func tempoCost(_ a: Pick?, _ b: Pick) -> Double {
+        guard let a else { return 0 }
+        return arcTempoWeight * FlowOrder.tempoCost((a.bpm, a.tempoTrust), (b.bpm, b.tempoTrust))
+    }
+
+    static let arcTempoWeight = 0.3
 
     static func mix(_ picks: [Pick], kind: PersonalMix.Kind?, request: MixRequest?, title: String,
                     notes: [GeneratedMix.Note], inputKey: String, _ c: MixContext) -> GeneratedMix {
@@ -772,6 +962,8 @@ public enum MixEngine {
             q.energy = p.energy
             q.widened = p.widened
             q.releaseDate = p.releaseDate
+            q.bpm = p.bpm
+            q.tempoTrust = p.tempoTrust
             return q
         }
     }
@@ -814,6 +1006,9 @@ extension MixEngine {
         var heard: [Date] = []
         /// When the library last showed a liking for it (`TasteEngine.lastLoved`).
         var loved: Date?
+        /// 1 when the listener played it or showed a liking for it in Echo;
+        /// else what an import's word counts for its artist (`ImportTrust`).
+        var trust = 1.0
         /// What the pool said about it.
         var genres: [String] = []
         var mood: MoodHint?
@@ -922,6 +1117,23 @@ extension MixEngine {
             guard let key = keyOf[id] else { continue }
             let before = songs[key]?.loved ?? .distantPast
             songs[key]?.loved = max(before, date)
+        }
+        // Liked or put in a playlist in Echo itself, or played here: theirs
+        // now. What only an import says counts as much as its artist is
+        // played here.
+        let trust = ImportTrust(c.library, stats: c.stats)
+        var own = Set<String>()
+        for s in c.library.likedTracks where !trust.isImported(s.addedAt) {
+            if let key = keyOf[s.item.id] { own.insert(key) }
+        }
+        let imported = c.library.importedPlaylists
+        for p in handMade {
+            for t in p.tracks where !trust.isImported(added: p.addedDates?[t.id], playlistImported: imported.contains(p.id)) {
+                if let key = keyOf[t.id] { own.insert(key) }
+            }
+        }
+        for (key, song) in songs where song.personal && song.plays == 0 && song.heard.isEmpty && !own.contains(key) {
+            songs[key]?.trust = song.track.artists.first.map(trust.scale) ?? trust.base
         }
 
         // What the pool said, merged so that its order does not matter.

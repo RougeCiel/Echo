@@ -70,6 +70,7 @@ struct EchoApp: App {
         TasteStore.shared.flush()
         StatsStore.shared.flush(synchronously: synchronously)
         MixStore.shared.flush()
+        TempoStore.shared.flush()
         PlayerController.shared.persistNow(synchronously: synchronously)
     }
 }

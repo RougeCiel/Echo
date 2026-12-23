@@ -52,7 +52,8 @@ final class TasteStore {
                       dated: library.playlists.reduce(0) { $0 + ($1.addedDates?.count ?? 0) },
                       day: Int(now.timeIntervalSince1970 / 21_600), settings: settings)
         if let cached, cached.key == key { return cached.profile }
-        let profile = TasteEngine.profile(library, settings, now: now)
+        // What was played in Echo says how far to trust what an import brought.
+        let profile = TasteEngine.profile(library, settings, stats: StatsStore.shared.stats, now: now)
         cached = (key, profile)
         return profile
     }

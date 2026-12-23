@@ -1,0 +1,152 @@
+import Foundation
+
+/// What one analysis of a track's middle measured (AutoMix's 30 s window).
+/// The raw values are kept, not the energy: its formula can change without
+/// measuring anything again.
+public struct TrackSound: Codable, Equatable, Sendable {
+    /// The window's tempo, nil when no steady pulse was found.
+    public var bpm: Double?
+    /// 0…1: how clearly the pulse stands out (`AudioAnalysis.confidence`).
+    public var pulse: Double
+    /// Mean RMS level by power, dB full scale.
+    public var loudnessDB: Double
+    /// Mean level below 130 Hz by power, dB (`AudioAnalysis.bass`'s scale).
+    public var bassDB: Double
+    /// Onset peaks a second: a dense beat has many, a slow ballad few.
+    public var onsetRate: Double
+
+    public init(bpm: Double?, pulse: Double, loudnessDB: Double, bassDB: Double, onsetRate: Double) {
+        self.bpm = bpm
+        self.pulse = pulse
+        self.loudnessDB = loudnessDB
+        self.bassDB = bassDB
+        self.onsetRate = onsetRate
+    }
+
+    /// The measures of a window; nil when it holds less than 10 s (a file
+    /// that could not be read whole says nothing of the track).
+    public static func measure(_ a: AudioAnalysis) -> TrackSound? {
+        guard a.end - a.start >= 10, a.onset.count > 2 else { return nil }
+        let loudness = Double(a.powerMean(a.loudness, from: a.start, to: a.end))
+        let bass = a.bass.isEmpty ? -120 : Double(a.powerMean(a.bass, from: a.start, to: a.end))
+        // Peaks above the mean by half a deviation, 3 frames (70 ms) apart at least.
+        let o = a.onset
+        let mean = o.reduce(0, +) / Float(o.count)
+        let deviation = (o.reduce(0) { $0 + ($1 - mean) * ($1 - mean) } / Float(o.count)).squareRoot()
+        var peaks = 0, last = -3
+        for i in 1..<(o.count - 1) where o[i] > o[i - 1] && o[i] >= o[i + 1] && o[i] > mean + 0.5 * deviation && i - last >= 3 {
+            peaks += 1
+            last = i
+        }
+        return TrackSound(bpm: a.bpm, pulse: a.confidence, loudnessDB: loudness, bassDB: bass,
+                          onsetRate: Double(peaks) / (a.end - a.start))
+    }
+
+    /// 0 (calm) … 1 (intense): 35 % loudness, 30 % onset density, 15 %
+    /// bass against the whole, 20 % tempo (80 to 160 BPM, a steady pulse
+    /// only). Not calibrated on real tracks yet: a synthetic kick loop at
+    /// 128 BPM reads about 0.6, a soft hum near 0.1.
+    public var energy: Double {
+        func unit(_ x: Double, _ low: Double, _ high: Double) -> Double { min(1, max(0, (x - low) / (high - low))) }
+        let tempo = bpm.flatMap { pulse >= TrackTempo.minPulse ? unit($0, 80, 160) : nil } ?? 0.4
+        return 0.35 * unit(loudnessDB, -28, -10) + 0.30 * unit(onsetRate, 0.5, 6)
+            + 0.15 * unit(bassDB - loudnessDB, -20, 5) + 0.20 * tempo
+    }
+}
+
+/// What is known of one track's tempo and energy: Deezer's figures and
+/// what a local analysis measured.
+public struct TrackTempo: Codable, Equatable, Sendable {
+    /// Deezer's tempo; its 0 (« unknown », frequent) is stored as nil.
+    public var deezerBPM: Double?
+    /// Deezer's `gain`, kept as given. Not used: whether it is a loudness or
+    /// the correction to apply (which read opposite ways) is not documented.
+    public var deezerGain: Double?
+    /// When Deezer was asked: never asked again.
+    public var deezerCheckedAt: Date?
+    public var sound: TrackSound?
+
+    public init(deezerBPM: Double? = nil, deezerGain: Double? = nil, deezerCheckedAt: Date? = nil, sound: TrackSound? = nil) {
+        self.deezerBPM = deezerBPM.flatMap { $0 > 0 && $0.isFinite ? $0 : nil }
+        self.deezerGain = deezerGain
+        self.deezerCheckedAt = deezerCheckedAt
+        self.sound = sound
+    }
+
+    /// AutoMix's own floor for a pulse worth beatmatching.
+    static let minPulse = 0.3
+
+    /// The tempo and how far to trust it (0…1). Analysis and Deezer within
+    /// 4 % (double or half time too): the analysis, 0.9. The analysis
+    /// alone: 0.4 + its pulse, if the pulse is steady enough. Deezer alone:
+    /// 0.6. They disagree: the analysis with a clear pulse, else Deezer, 0.4.
+    public var bpm: (value: Double, trust: Double)? {
+        let measured = sound.flatMap { s in s.bpm.flatMap { $0 > 0 && s.pulse >= Self.minPulse ? ($0, s.pulse) : nil } }
+        switch (measured, deezerBPM) {
+        case let ((value, pulse)?, deezer?):
+            if FlowOrder.tempoGap(value, deezer) <= FlowOrder.closeGap { return (value, 0.9) }
+            return pulse >= 0.4 ? (value, 0.4) : (deezer, 0.4)
+        case let ((value, pulse)?, nil):
+            return (value, min(1, 0.4 + pulse))
+        case let (nil, deezer?):
+            return (deezer, 0.6)
+        case (nil, nil):
+            return nil
+        }
+    }
+
+    /// The measured energy, if a file was analysed.
+    public var energy: Double? { sound?.energy }
+}
+
+/// Every track's `TrackTempo`, by track id (Application
+/// Support/Monochrome/track-tempo.json). A track's figures never change:
+/// kept for good.
+public struct TempoCache: Codable, Equatable, Sendable {
+    public var version = 1
+    public var tracks: [String: TrackTempo] = [:]
+
+    public init(tracks: [String: TrackTempo] = [:]) { self.tracks = tracks }
+
+    public subscript(id: String) -> TrackTempo? { tracks[id] }
+
+    /// A Deezer track id (digits only) not asked about yet.
+    public func needsDeezer(_ id: String) -> Bool {
+        Self.isDeezerId(id) && tracks[id]?.deezerCheckedAt == nil
+    }
+
+    /// Other sources' ids hold a « : » (« yt:… »).
+    public static func isDeezerId(_ id: String) -> Bool { !id.isEmpty && id.allSatisfy(\.isASCII) && id.allSatisfy(\.isNumber) }
+
+    public mutating func record(_ sound: TrackSound, for id: String) {
+        guard !id.isEmpty else { return }
+        tracks[id, default: TrackTempo()].sound = sound
+    }
+
+    /// Deezer's answer (a nil bpm and gain: it gave none).
+    public mutating func record(deezerBPM bpm: Double?, gain: Double?, for id: String, at date: Date) {
+        guard !id.isEmpty else { return }
+        var t = tracks[id] ?? TrackTempo()
+        t.deezerBPM = bpm.flatMap { $0 > 0 && $0.isFinite ? $0 : nil }
+        t.deezerGain = gain
+        t.deezerCheckedAt = date
+        tracks[id] = t
+    }
+
+    /// Any error (no file, a damaged one, a later version) gives an empty
+    /// cache: the figures are gathered again.
+    public static func load(from url: URL) -> TempoCache {
+        guard let data = try? Data(contentsOf: url) else { return TempoCache() }
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .secondsSince1970
+        guard let cache = try? decoder.decode(TempoCache.self, from: data), cache.version == 1 else { return TempoCache() }
+        return cache
+    }
+
+    public func save(to url: URL) throws {
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .secondsSince1970
+        try encoder.encode(self).write(to: url, options: .atomic)
+    }
+}

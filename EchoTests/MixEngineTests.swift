@@ -137,7 +137,8 @@ final class MixEngineTests: XCTestCase {
                 XCTAssertEqual(mix.kind, kind)
                 XCTAssertGreaterThanOrEqual(mix.tracks.count, kind.minimumTracks)
                 checkInvariants(mix, world, target: limits.target, perArtist: limits.artist, perRelease: limits.release,
-                                noExplicit: false, allowLong: false, seed: seed)
+                                noExplicit: false, maxLong: [.onRepeat, .favorites].contains(kind) ? MixEngine.maxSets : 0,
+                                seed: seed)
             }
             for r in requests {
                 guard let mix = MixEngine.make(r, c, pool: pool, seed: r.seed(reroll: 0)) else { continue }
@@ -149,7 +150,7 @@ final class MixEngineTests: XCTestCase {
                 let cap = (r.minutes >= 120 ? 3 : 2) + 1
                 let xCap = r.artist.map { _ in max(2, Int(0.15 * Double(r.minutes / 2))) + 1 }
                 checkInvariants(mix, world, target: Double(r.minutes) * 60, perArtist: cap, perRelease: 2,
-                                noExplicit: r.noExplicit, allowLong: r.mood == .focus, seed: seed,
+                                noExplicit: r.noExplicit, maxLong: r.mood == .focus ? .max : 0, seed: seed,
                                 artistCap: r.artist.map { ($0.id, xCap ?? cap) })
                 if let x = r.artist {
                     let related = Set((world.related[x.id] ?? []).map(\.id))
@@ -167,7 +168,7 @@ final class MixEngineTests: XCTestCase {
     }
 
     private func checkInvariants(_ mix: GeneratedMix, _ w: MixWorld, target: TimeInterval, perArtist: Int, perRelease: Int,
-                                 noExplicit: Bool, allowLong: Bool, seed: UInt64, artistCap: (String, Int)? = nil,
+                                 noExplicit: Bool, maxLong: Int, seed: UInt64, artistCap: (String, Int)? = nil,
                                  file: StaticString = #filePath, line: UInt = #line) {
         let where_ = "\(mix.title) seed \(seed)"
         let tracks = mix.tracks
@@ -180,7 +181,7 @@ final class MixEngineTests: XCTestCase {
             XCTAssertFalse(w.removed.contains(songKey(t)), "removed, \(where_)", file: file, line: line)
             XCTAssertFalse(t.duration > 0 && t.duration < 90, "filler, \(where_)", file: file, line: line)
             XCTAssertFalse(t.title.hasPrefix("Intro"), "filler, \(where_)", file: file, line: line)
-            if !allowLong { XCTAssertLessThanOrEqual(t.duration, 900, "too long, \(where_)", file: file, line: line) }
+            if maxLong == 0 { XCTAssertLessThanOrEqual(t.duration, 900, "too long, \(where_)", file: file, line: line) }
             if noExplicit { XCTAssertFalse(t.explicit, "explicit, \(where_)", file: file, line: line) }
         }
         // The last thing done with a song was a skip: not in any mix.
@@ -201,7 +202,12 @@ final class MixEngineTests: XCTestCase {
             XCTAssertLessThanOrEqual(n, cap, "artist \(artist), \(where_)", file: file, line: line)
         }
         XCTAssertLessThanOrEqual(byRelease.values.max() ?? 0, perRelease, "release cap, \(where_)", file: file, line: line)
-        let lengths = tracks.map { $0.duration > 0 ? $0.duration : 210 }
+        XCTAssertLessThanOrEqual(tracks.filter { $0.duration > 900 }.count, maxLong, "sets, \(where_)", file: file, line: line)
+        // Where sets are capped, one counts 10 minutes toward the length.
+        let lengths = tracks.map { t -> TimeInterval in
+            let d = t.duration > 0 ? t.duration : 210
+            return maxLong < .max && d > 900 ? min(d, MixEngine.setLength) : d
+        }
         XCTAssertLessThan(lengths.reduce(0, +) - (lengths.max() ?? 0), target - 120, "too long, \(where_)", file: file, line: line)
         XCTAssertLessThanOrEqual(mix.leadArtists.count, 3)
     }
@@ -696,6 +702,44 @@ final class MixEngineTests: XCTestCase {
             XCTAssertLessThanOrEqual(f.last - f.first, 0.2, "chill winds down")
             XCTAssertLessThan(f.last, f.first)
         }
+    }
+
+    /// Known tempos keep neighbours close in tempo along the curve, with
+    /// the same tracks: tempos order a mix, they do not choose it.
+    func testTemposSmoothAnArc() throws {
+        let w = MixWorld(now: now)
+        let pool = (0..<40).map { i in
+            MixCandidate(track: mixTrack("u\(i)", artist: "a\(i)"), mood: MoodHint(energy: 0.70 + 0.3 * Double(i) / 39, confidence: 0.5))
+        }
+        let r = MixRequest(mood: .energy, familiarity: .discover)
+        let plain = try XCTUnwrap(MixEngine.make(r, w.context, pool: pool, seed: 4))
+        var c = w.context
+        // Two tempo families, alternating along the energy ranks.
+        for i in 0..<40 { c.tempos["u\(i)"] = TrackTempo(deezerBPM: i % 2 == 0 ? 90 : 128) }
+        let smooth = try XCTUnwrap(MixEngine.make(r, c, pool: pool, seed: 4))
+        XCTAssertEqual(Set(smooth.tracks.map(\.id)), Set(plain.tracks.map(\.id)))
+        func jumps(_ mix: GeneratedMix) -> Int {
+            let bpm = mix.tracks.map { c.tempos[$0.id]!.deezerBPM! }
+            return zip(bpm, bpm.dropFirst()).filter { FlowOrder.tempoGap($0, $1) > log2(1.08) }.count
+        }
+        XCTAssertLessThan(jumps(smooth), jumps(plain) / 2, "\(jumps(smooth)) against \(jumps(plain))")
+        // The energy still rises.
+        let energy = smooth.tracks.map { Int($0.id.dropFirst())! }
+        let q = energy.count / 4
+        XCTAssertLessThan(energy.prefix(q).reduce(0, +), energy.suffix(q).reduce(0, +))
+    }
+
+    func testNormalizeKeepsTheTempo() {
+        let t = mixTrack("1")
+        var pick = MixEngine.Pick(song: MixEngine.Song(key: "k", track: t, ids: ["1", "2"]), track: t, score: 2)
+        pick.setTempo(["2": TrackTempo(deezerBPM: 124), "1": TrackTempo(sound: TrackSound(bpm: 126, pulse: 0.8, loudnessDB: -10,
+                                                                                         bassDB: -10, onsetRate: 4))],
+                      ids: ["1", "2"])
+        var picks = [pick]
+        MixEngine.normalize(&picks)
+        XCTAssertEqual(picks[0].score, 1)
+        XCTAssertEqual(picks[0].bpm, 126, "the best trusted copy")
+        XCTAssertEqual(picks[0].tempoTrust, 1)
     }
 
     func testHookIsFamiliar() throws {

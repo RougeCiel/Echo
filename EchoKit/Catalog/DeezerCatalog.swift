@@ -50,6 +50,21 @@ public protocol MusicCatalog: Sendable {
     func genreId(ofArtist id: String) async throws -> String?
     /// An artist's name and picture, without the rest of their page.
     func artistSummary(id: String) async throws -> ArtistSummary?
+    /// A track's tempo and gain, which only its own page gives (no list does).
+    func audioFacts(trackId: String) async throws -> TrackAudioFacts
+}
+
+/// What the catalog says of how a track sounds; nil: it does not say.
+public struct TrackAudioFacts: Equatable, Sendable {
+    /// Beats a minute; Deezer's 0 (unknown) is nil.
+    public var bpm: Double?
+    /// Deezer's `gain`, in dB, as given.
+    public var gain: Double?
+
+    public init(bpm: Double?, gain: Double?) {
+        self.bpm = bpm.flatMap { $0 > 0 && $0.isFinite ? $0 : nil }
+        self.gain = gain.flatMap { $0.isFinite ? $0 : nil }
+    }
 }
 
 public extension MusicCatalog {
@@ -75,6 +90,7 @@ public extension MusicCatalog {
     func genreId(ofRelease id: String) async throws -> String? { nil }
     func genreId(ofArtist id: String) async throws -> String? { nil }
     func artistSummary(id: String) async throws -> ArtistSummary? { nil }
+    func audioFacts(trackId: String) async throws -> TrackAudioFacts { TrackAudioFacts(bpm: nil, gain: nil) }
 }
 
 /// The home page's catalog shelves.
@@ -343,6 +359,12 @@ public actor DeezerCatalog: MusicCatalog {
     public func track(id: String) async throws -> Track? {
         let t: DTrack = try await get("track/\(id)")
         return t.title == nil ? nil : t.track()
+    }
+
+    /// The same page as `track(id:)` (and its cache).
+    public func audioFacts(trackId: String) async throws -> TrackAudioFacts {
+        let t: DTrack = try await get("track/\(trackId)")
+        return TrackAudioFacts(bpm: t.bpm, gain: t.gain)
     }
 
     public func matchTrack(title: String, artist: String, isrc: String?, duration: TimeInterval?) async throws -> Track? {
@@ -643,6 +665,9 @@ struct DTrack: Decodable {
     let disk_number: Int?
     let artist: DArtist?
     let album: DAlbum?
+    /// Only on a track's own page (`track/{id}`); 0 when Deezer does not know.
+    let bpm: Double?
+    let gain: Double?
 
     /// A track as search results and top tracks list it, with its album.
     func track(in release: DAlbum? = nil) -> Track {

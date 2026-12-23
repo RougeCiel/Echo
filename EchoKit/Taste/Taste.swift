@@ -144,6 +144,15 @@ public struct TasteProfile: Equatable, Sendable {
     public var artists: [Scored<ArtistRef>]
     /// Catalog genre ids.
     public var genres: [Scored<String>]
+    /// Sub-style ids (`SubStyle`): what the catalog files as « Electro »,
+    /// told apart by the artists who play it.
+    public var styles: [Scored<String>] = []
+    /// The part of the artists' scores the styles account for, 0…1: below
+    /// a quarter, they say too little to make mixes from.
+    public var styleCoverage = 0.0
+    /// Scores of artists known by name only (SoundCloud, YouTube): they have
+    /// no catalog page, but their name may tell their style.
+    var namedScores: [String: Double] = [:]
 
     public static let empty = TasteProfile(artists: [], genres: [])
 
@@ -158,6 +167,122 @@ public struct TasteProfile: Equatable, Sendable {
     public func topArtists(_ limit: Int) -> [ArtistRef] { artists.prefix(limit).map(\.item) }
     public func topGenres(_ limit: Int) -> [String] { genres.prefix(limit).map(\.item) }
     public func share(ofGenre id: String) -> Double { genres.first { $0.item == id }?.share ?? 0 }
+    public func share(ofStyle id: String) -> Double { styles.first { $0.item == id }?.share ?? 0 }
+
+    /// The styles worked out again with `index` (one that also knows the
+    /// artists similar ones play).
+    public func restyled(_ index: StyleIndex) -> TasteProfile {
+        var copy = self
+        var score: [String: Double] = [:]
+        var covered = 0.0, total = 0.0
+        func count(_ artist: ArtistRef, _ weight: Double) {
+            guard weight > 0 else { return }
+            total += weight
+            guard let found = index.styles(of: artist) else { return }
+            covered += weight * found.trust
+            for (style, part) in found.parts { score[style, default: 0] += weight * part * found.trust }
+        }
+        for a in artists { count(a.item, a.score) }
+        for (name, weight) in namedScores.sorted(by: { $0.key < $1.key }) { count(ArtistRef(id: "", name: name), weight) }
+        copy.styles = TasteEngine.ranked(score).map { Scored(item: $0.key, score: $0.score, share: $0.share) }
+        copy.styleCoverage = total > 0 ? covered / total : 0
+        return copy
+    }
+
+    /// How intense their styles are on average (by share); nil without styles.
+    public var styleEnergy: Double? {
+        let known = styles.compactMap { s in SubStyle.of(s.item).map { ($0.energy, s.share) } }
+        let weight = known.reduce(0) { $0 + $1.1 }
+        return weight > 0 ? known.reduce(0) { $0 + $1.0 * $1.1 } / weight : nil
+    }
+}
+
+/// How far to trust what an import brought. The likes, follows, saved
+/// albums and playlists of another service say what the listener loved
+/// there, often years ago; what they play in Echo says what they love now.
+/// As they play here, imported signs fade to a quarter of their weight,
+/// except for the artists they play here too (fully again at 3 plays).
+public struct ImportTrust: Sendable {
+    /// An imported sign of an artist never played here counts this much at
+    /// least…
+    public static let floor = 0.25
+    /// …once this many plays were made in Echo (fully before any).
+    public static let settledPlays = 100.0
+    /// Plays of an artist that make their imported signs count fully.
+    public static let trustedPlays = 3.0
+
+    /// The first play in Echo, an hour early; nil before any.
+    let since: Date?
+    /// What an imported sign of an artist never played here counts.
+    let base: Double
+    /// Plays in Echo by artist key (`key(of:)`).
+    private let plays: [String: Int]
+    /// Instants an import gave to many items at once, for want of their own.
+    private let importInstants: Set<Date>
+
+    /// Nothing to weigh down: what an import brought counts in full.
+    public static let none = ImportTrust(since: nil, base: 1, plays: [:], importInstants: [])
+
+    private init(since: Date?, base: Double, plays: [String: Int], importInstants: Set<Date>) {
+        self.since = since
+        self.base = base
+        self.plays = plays
+        self.importInstants = importInstants
+    }
+
+    /// From the history and, when given, the stats (which keep the plays
+    /// the history, 500 entries long, has forgotten).
+    public init(_ library: UserLibrary, stats: ListeningStats?) {
+        var plays: [String: Int] = [:]
+        var total = 0
+        func count(_ t: Track, _ n: Int) {
+            total += n
+            for a in t.artists.prefix(3) { plays[Self.key(of: a), default: 0] += n }
+        }
+        if let stats, !stats.months.isEmpty {
+            for (_, month) in stats.months {
+                for (id, n) in month.plays where n > 0 { if let t = stats.tracks[id] { count(t, n) } }
+            }
+        } else {
+            for h in library.history { count(h.track, 1) }
+        }
+        let first = [stats?.since, library.history.last?.playedAt].compactMap { $0 }.min()
+        var shared: [Date: Int] = [:]
+        for d in library.likedTracks.map(\.addedAt) + library.followedArtists.map(\.addedAt) + library.savedReleases.map(\.addedAt) {
+            shared[d, default: 0] += 1
+        }
+        self.init(since: first?.addingTimeInterval(-3600),
+                  base: total == 0 ? 1 : max(Self.floor, 1 - Double(total) / Self.settledPlays),
+                  plays: plays, importInstants: Set(shared.filter { $0.value > 5 }.keys))
+    }
+
+    static func key(of a: ArtistRef) -> String {
+        a.id.isEmpty ? "name:" + TextNormalizer.normalize(a.name) : a.id
+    }
+
+    /// Plays in Echo of an artist.
+    func plays(of a: ArtistRef) -> Int { plays[Self.key(of: a)] ?? 0 }
+
+    /// A like, follow or save of that date came from an import: before the
+    /// first play in Echo, or at an instant many items share.
+    func isImported(_ date: Date) -> Bool {
+        guard let since else { return false }
+        return date < since || importInstants.contains(date)
+    }
+
+    /// A playlist's song: its date (nil: unknown) tells, else whether an
+    /// import wrote the playlist.
+    func isImported(added date: Date?, playlistImported: Bool) -> Bool {
+        guard since != nil else { return false }
+        if let date { return isImported(date) }
+        return playlistImported
+    }
+
+    /// What an imported sign of this artist counts, 0…1.
+    public func scale(_ artist: ArtistRef) -> Double {
+        guard base < 1 else { return 1 }
+        return min(1, base + (1 - base) * min(1, Double(plays(of: artist)) / Self.trustedPlays))
+    }
 }
 
 /// The genre of a track or an artist as far as the listener's own signs
@@ -330,13 +455,14 @@ public enum TasteEngine {
         let weight: Double
     }
 
-    static func signs(_ library: UserLibrary, _ settings: TasteSettings, now: Date) -> [Sign] {
+    static func signs(_ library: UserLibrary, _ settings: TasteSettings, trust: ImportTrust = .none, now: Date) -> [Sign] {
         typealias W = Weight
         var out: [Sign] = []
-        func add(_ artists: [ArtistRef], _ releaseId: String?, _ weight: Double) {
+        func add(_ artists: [ArtistRef], _ releaseId: String?, _ weight: Double, imported: Bool = false) {
             // The main artist counts fully, guests a little.
             for (i, a) in artists.prefix(3).enumerated() where !a.id.isEmpty {
-                out.append(Sign(artist: a, releaseId: releaseId, weight: i == 0 ? weight : weight * 0.3))
+                let w = (i == 0 ? weight : weight * 0.3) * (imported ? trust.scale(a) : 1)
+                out.append(Sign(artist: a, releaseId: releaseId, weight: w))
             }
         }
         // A DJ set is credited to its channel (« Boiler Room »), not to an artist the listener likes.
@@ -354,14 +480,15 @@ public enum TasteEngine {
             let undated = sameInstant.contains(t.addedAt)
             if !undated { likedOn[t.item.id] = t.addedAt }
             add(t.item.artists, t.item.releaseId, W.like * (undated ? undatedScale : 1)
-                * decay(t.addedAt, now: now, halfLife: W.likeHalfLife))
+                * decay(t.addedAt, now: now, halfLife: W.likeHalfLife), imported: trust.isImported(t.addedAt))
         }
         for r in library.savedReleases {
-            add(r.item.artists, r.item.id, W.savedRelease * decay(r.addedAt, now: now, halfLife: W.likeHalfLife))
+            add(r.item.artists, r.item.id, W.savedRelease * decay(r.addedAt, now: now, halfLife: W.likeHalfLife),
+                imported: trust.isImported(r.addedAt))
         }
         for f in library.followedArtists {
             add([ArtistRef(id: f.item.id, name: f.item.name)], nil,
-                W.follow * decay(f.addedAt, now: now, halfLife: W.followHalfLife))
+                W.follow * decay(f.addedAt, now: now, halfLife: W.followHalfLife), imported: trust.isImported(f.addedAt))
         }
         let imported = library.importedPlaylists
         // The last time each song was added somewhere; one liked since then
@@ -374,12 +501,17 @@ public enum TasteEngine {
         func added(_ date: Date) -> Double { W.added * decay(date, now: now, halfLife: W.addedHalfLife) }
         var dated = Set<String>()
         for p in library.playlists {
+            let wasImported = imported.contains(p.id)
             if let year = summedYear(p, imported: imported, now: now) {
                 // « Replay 2026 » is what they love now, « Replay 2015 » what
                 // they loved then, whenever both were imported.
                 let weight = W.yearPlaylist * decay(end(ofYear: year), now: now, halfLife: W.yearHalfLife)
                 // One added to it since counts on that day.
-                for t in p.tracks { add(t.artists, t.releaseId, max(weight, p.addedDates?[t.id].map(added) ?? 0)) }
+                for t in p.tracks {
+                    let date = p.addedDates?[t.id]
+                    add(t.artists, t.releaseId, max(weight, date.map(added) ?? 0),
+                        imported: wasImported && trust.isImported(added: date, playlistImported: true))
+                }
                 continue
             }
             // An imported playlist's own date is the import's: its songs
@@ -388,13 +520,16 @@ public enum TasteEngine {
             for t in p.tracks {
                 guard p.addedDates?[t.id] != nil, let date = addedOn[t.id], dated.insert(t.id).inserted,
                       likedOn[t.id].map({ $0 < date }) ?? true else { continue }
-                add(t.artists, t.releaseId, added(date))
+                add(t.artists, t.releaseId, added(date), imported: trust.isImported(date))
             }
             // Once songs have dates, the others were there before.
             let fade = decay(p.addedDates == nil ? p.updatedAt : p.createdAt, now: now, halfLife: W.playlistHalfLife)
-            let capped = !p.isHandMade || imported.contains(p.id)
+            let capped = !p.isHandMade || wasImported
             let scale = capped ? min(1, W.sourcedPlaylistTracks / Double(max(1, undated.count))) : 1
-            for t in undated { add(t.artists, t.releaseId, W.inPlaylist * fade * scale) }
+            for t in undated {
+                add(t.artists, t.releaseId, W.inPlaylist * fade * scale,
+                    imported: trust.isImported(added: nil, playlistImported: wasImported))
+            }
         }
         for a in settings.artists { add([a], nil, W.pickedArtist) }
         for s in settings.skips {
@@ -405,8 +540,12 @@ public enum TasteEngine {
         return out
     }
 
-    public static func profile(_ library: UserLibrary, _ settings: TasteSettings, now: Date = Date()) -> TasteProfile {
-        let signs = signs(library, settings, now: now)
+    /// `stats`, when given, tells how much was played in Echo, and whom:
+    /// what an import brought then counts less (`ImportTrust`).
+    public static func profile(_ library: UserLibrary, _ settings: TasteSettings, stats: ListeningStats? = nil,
+                               now: Date = Date()) -> TasteProfile {
+        let trust = stats.map { ImportTrust(library, stats: $0) } ?? .none
+        let signs = signs(library, settings, trust: trust, now: now)
         var artistScore: [String: Double] = [:]
         var names: [String: String] = [:]
         for s in signs {
@@ -428,11 +567,27 @@ public enum TasteEngine {
         let artists = ranked(artistScore.filter { !hidden.contains($0.key) && names[$0.key] != nil })
             .map { TasteProfile.Scored(item: ArtistRef(id: $0.key, name: names[$0.key] ?? ""), score: $0.score, share: $0.share) }
         let genres = ranked(genreScore).map { TasteProfile.Scored(item: $0.key, score: $0.score, share: $0.share) }
-        return TasteProfile(artists: artists, genres: genres)
+        var profile = TasteProfile(artists: artists, genres: genres)
+        // Artists with no catalog id (SoundCloud, YouTube) count for the
+        // styles only, played or liked here.
+        var named: [String: Double] = [:]
+        func name(_ artists: [ArtistRef], _ weight: Double) {
+            guard let a = artists.first, a.id.isEmpty, !a.name.isEmpty else { return }
+            named[a.name, default: 0] += weight
+        }
+        for h in library.history {
+            name(h.track.artists, Weight.play * decay(h.playedAt, now: now, halfLife: Weight.playHalfLife)
+                + Weight.playNow * decay(h.playedAt, now: now, halfLife: Weight.playNowHalfLife))
+        }
+        for t in library.likedTracks {
+            name(t.item.artists, Weight.like * decay(t.addedAt, now: now, halfLife: Weight.likeHalfLife))
+        }
+        profile.namedScores = named
+        return profile.restyled(StyleIndex())
     }
 
     /// Positive scores, highest first (ties by id), with their share.
-    private static func ranked(_ scores: [String: Double]) -> [(key: String, score: Double, share: Double)] {
+    static func ranked(_ scores: [String: Double]) -> [(key: String, score: Double, share: Double)] {
         let positive = scores.filter { $0.value > 0.01 }
         let total = positive.values.reduce(0, +)
         return positive
