@@ -300,8 +300,8 @@ final class MixStore {
             pool = loaded.candidates
             degraded = loaded.isDegraded
             if loaded.failed > 0 { partial = true }
-            // Découvertes asks for no style and no mood: nothing to look up.
-            let lookups = kind == .discover ? [] : MixEngine.genreLookups(pool, c)
+            // Découvertes too: its genre filter needs the genres.
+            let lookups = MixEngine.genreLookups(pool, c)
             if !lookups.isEmpty {
                 guard let genres = await loader.genres(ofReleases: lookups) else { return .failed }
                 TasteStore.shared.learn(releaseGenres: genres)

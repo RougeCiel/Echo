@@ -18,14 +18,36 @@ public struct SubStyle: Identifiable, Hashable, Sendable {
     public static func of(_ id: String) -> SubStyle? { byId[id] }
     private static let byId = Dictionary(uniqueKeysWithValues: all.map { ($0.id, $0) })
 
-    /// How intense an artist's tracks are, from the styles they play; nil for
-    /// one no style names.
-    static func energy(ofArtist id: String) -> Double? { energies[id] }
-    private static let energies: [String: Double] = {
-        var all: [String: [Double]] = [:]
-        for style in Self.all { for a in style.artists { all[a.id, default: []].append(style.energy) } }
-        return all.mapValues { $0.reduce(0, +) / Double($0.count) }
-    }()
+    /// Styles of a family share their listeners: the calmer side of a hard
+    /// techno listener's styles is hypnotic, dub or melodic techno, not
+    /// acoustic pop.
+    public enum Family: Sendable {
+        case techno, trance, hard, house, dnb
+    }
+
+    public var family: Family {
+        switch id.dropFirst(Self.parentId.count + 1) {
+        case "hard-trance", "psytrance": return .trance
+        case "hardstyle", "rawstyle", "hardcore": return .hard
+        case "tech-house", "deep-house": return .house
+        case "dnb": return .dnb
+        default: return .techno
+        }
+    }
+
+    /// The calm styles of a family, closest first; none for drum & bass,
+    /// which has none listed.
+    public static func calmSide(of family: Family) -> [SubStyle] {
+        let ids: [String]
+        switch family {
+        case .techno: ids = ["hypnotic", "dub", "melodic", "minimal"]
+        case .trance: ids = ["melodic", "hypnotic"]
+        case .hard: ids = ["melodic"]
+        case .house: ids = ["deep-house", "minimal"]
+        case .dnb: ids = []
+        }
+        return ids.compactMap { of(parentId + "." + $0) }
+    }
 
     private init(_ id: String, _ name: String, _ energy: Double, _ artists: [(String, String)]) {
         self.id = Self.parentId + "." + id
@@ -136,4 +158,106 @@ public struct SubStyle: Identifiable, Hashable, Sendable {
             ("1052497", "Wilkinson"), ("275668", "Camo & Krooked"), ("3618", "Roni Size"), ("5523", "Goldie"),
         ]),
     ]
+}
+
+/// The sub-styles artists play, as far as the lists tell: an artist they
+/// name, by catalog id or, for one of another source (SoundCloud, YouTube) or
+/// another page of the catalog, by name; else, with similar artists known
+/// (the home page's), the styles most of an artist's similar ones play, or
+/// those of the artist they are similar to. Less sure the further it goes.
+public struct StyleIndex: Sendable {
+    /// Styles by id, each with its part (summing to 1), and how sure they are.
+    public struct Styles: Equatable, Sendable {
+        public var parts: [String: Double]
+        public var trust: Double
+
+        /// How intense the artist's tracks are, from their styles.
+        public var energy: Double {
+            let known = parts.compactMap { id, part in SubStyle.of(id).map { ($0.energy, part) } }
+            let weight = known.reduce(0) { $0 + $1.1 }
+            return weight > 0 ? known.reduce(0) { $0 + $1.0 * $1.1 } / weight : 0.5
+        }
+    }
+
+    /// Two listed similar artists at least, to place one the lists do not.
+    static let minimumVotes = 2
+    static let nameTrust = 0.8
+    static let similarTrust = 0.6
+    static let aroundTrust = 0.5
+
+    private var byId: [String: Styles]
+    private var byName: [String: Styles]
+
+    /// `related`: similar artists by artist id; `names`: names of those ids,
+    /// so that another source's copy of a placed artist is placed too.
+    public init(related: [String: [ArtistSummary]] = [:], names: [String: String] = [:]) {
+        byId = Self.listed
+        byName = Self.listedNames
+        guard !related.isEmpty else { return }
+        func normalized(_ votes: [String: Double]) -> [String: Double] {
+            let total = votes.values.reduce(0, +)
+            return votes.mapValues { $0 / total }
+        }
+        // An artist most of whose similar artists are listed plays their styles.
+        for (id, list) in related.sorted(by: { $0.key < $1.key }) where byId[id] == nil {
+            var votes: [String: Double] = [:]
+            var count = 0
+            for a in list { if let s = Self.listed[a.id] { count += 1; for (k, v) in s.parts { votes[k, default: 0] += v } } }
+            guard count >= Self.minimumVotes else { continue }
+            byId[id] = Styles(parts: normalized(votes), trust: Self.similarTrust)
+        }
+        // Who is similar to a placed artist plays about the same.
+        var around: [String: [String: Double]] = [:]
+        var aroundNames: [String: String] = [:]
+        for (id, list) in related.sorted(by: { $0.key < $1.key }) {
+            guard let s = byId[id] else { continue }
+            for a in list where byId[a.id] == nil && !a.id.isEmpty {
+                for (k, v) in s.parts { around[a.id, default: [:]][k, default: 0] += v * s.trust }
+                aroundNames[a.id] = a.name
+            }
+        }
+        for (id, votes) in around { byId[id] = Styles(parts: normalized(votes), trust: Self.aroundTrust) }
+        for (id, name) in names.merging(aroundNames, uniquingKeysWith: { a, _ in a }).sorted(by: { $0.key < $1.key }) {
+            guard let s = byId[id], Self.listed[id] == nil else { continue }
+            let key = TextNormalizer.normalize(name)
+            if !key.isEmpty, byName[key] == nil { byName[key] = s }
+        }
+    }
+
+    /// nil: nothing tells.
+    public func styles(of artist: ArtistRef) -> Styles? {
+        if !artist.id.isEmpty, !artist.id.contains(":"), let s = byId[artist.id] { return s }
+        for name in Self.names(artist.name) {
+            if var s = byName[name] {
+                s.trust *= Self.nameTrust
+                return s
+            }
+        }
+        return nil
+    }
+
+    /// The whole name, then each artist of « A, B & C ».
+    static func names(_ name: String) -> [String] {
+        var out = [TextNormalizer.normalize(name)]
+        var parts = [name]
+        for separator in [",", " & ", " x ", " X ", " feat. ", " feat ", " ft. ", " vs ", " vs. ", " + ", " / "] {
+            parts = parts.flatMap { $0.components(separatedBy: separator) }
+        }
+        if parts.count > 1 { out += parts.map(TextNormalizer.normalize) }
+        return out.filter { !$0.isEmpty }
+    }
+
+    private static let listed: [String: Styles] = {
+        var parts: [String: [String: Double]] = [:]
+        for style in SubStyle.all { for a in style.artists { parts[a.id, default: [:]][style.id] = 1 } }
+        return parts.mapValues { p in Styles(parts: p.mapValues { $0 / Double(p.count) }, trust: 1) }
+    }()
+
+    private static let listedNames: [String: Styles] = {
+        var out: [String: Styles] = [:]
+        for style in SubStyle.all {
+            for a in style.artists { out[TextNormalizer.normalize(a.name)] = listed[a.id] }
+        }
+        return out
+    }()
 }

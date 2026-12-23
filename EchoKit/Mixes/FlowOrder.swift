@@ -152,11 +152,12 @@ public enum FlowOrder {
                              settings: TasteSettings, now: Date = Date()) -> [FlowItem] {
         let index = GenreIndex(library, settings, now: now)
         let hints = TrackMood.playlistHints(library)
+        let styles = StyleIndex()
         return tracks.map { t in
             let tempo = tempos[t.id]
             var evidence = TrackMood.evidence(for: t, genre: index.genre(of: t), mood: nil, playlistHint: hints[t.id])
-            if let energy = SubStyle.energy(ofArtist: t.artists.first?.id ?? "") {
-                evidence.append(TrackMood.Evidence(e: energy, c: 0.4))
+            if let found = t.artists.first.flatMap(styles.styles) {
+                evidence.append(TrackMood.Evidence(e: found.energy, c: 0.4 * found.trust))
             }
             if let measured = tempo?.energy { evidence.append(TrackMood.Evidence(e: measured, c: 0.7)) }
             let bpm = tempo?.bpm

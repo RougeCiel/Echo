@@ -87,9 +87,26 @@ public enum TrackMood {
     /// A duration of 0 is unknown, not short.
     public static func isFiller(_ t: Track, allowLong: Bool) -> Bool {
         if t.duration > 0 && t.duration < 90 { return true }
-        if !allowLong && t.duration > 900 { return true }
+        if !allowLong && t.duration > longPiece { return true }
         let text = " " + TextNormalizer.normalize(t.title) + " "
         return fillerWords.contains { text.contains(" \($0) ") }
+    }
+
+    /// Past this, a DJ set or a long piece (seconds).
+    public static let longPiece: TimeInterval = 900
+
+    /// A sped-up, nightcore or slowed copy of a song (title or release), as
+    /// short-video apps spread them.
+    public static func isEdit(_ t: Track) -> Bool {
+        let text = " " + TextNormalizer.normalize(t.title + " " + (t.releaseTitle ?? "")) + " "
+        return editWords.contains { text.contains(" \($0) ") }
+    }
+
+    /// The listener plays such copies themselves: 3 of their plays and a
+    /// tenth of them at least.
+    public static func playsEdits(_ library: UserLibrary) -> Bool {
+        let edits = library.history.count { isEdit($0.track) }
+        return edits >= 3 && Double(edits) >= 0.1 * Double(library.history.count)
     }
 
     /// A Christmas song (title or release).
@@ -139,6 +156,7 @@ public enum TrackMood {
                                "fete", "hype"]
     static let calmNames = ["chill", "detente", "relax", "calme", "dodo", "sleep", "zen", "lounge", "acoustique", "piano",
                             "pluie", "cafe"]
+    static let editWords = ["sped up", "speed up", "spedup", "nightcore", "slowed", "tiktok"]
     static let fillerWords = ["intro", "interlude", "skit", "outro", "karaoke", "tribute", "originally performed",
                               "in the style of"]
 }

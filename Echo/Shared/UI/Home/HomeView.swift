@@ -36,7 +36,7 @@ struct HomeView: View {
     /// What the recommendations depend on: the top artists, the hidden ones
     /// and the size of the library (what is "known").
     private var recommendationKey: [String] {
-        taste.profile.topArtists(5).map(\.id) + taste.settings.hiddenArtists.map(\.id)
+        taste.profile.topArtists(8).map(\.id) + taste.settings.hiddenArtists.map(\.id)
             + [String(store.library.history.count), String(store.library.likedTracks.count), String(store.library.followedArtists.count)]
     }
 
@@ -166,7 +166,8 @@ struct HomeView: View {
             let library = store.library
             let known = Recommender.known(library).union(taste.settings.hiddenArtists.map(\.id))
             let pictures = Dictionary(library.followedArtists.compactMap { f in f.item.avatarURL.map { (f.item.id, $0) } }) { a, _ in a }
-            await model.loadRecommendations(seeds: profile.topArtists(5), known: known, pictures: pictures)
+            // As many as Découvertes starts from (`MixEngine.plan`).
+            await model.loadRecommendations(seeds: profile.topArtists(8), known: known, pictures: pictures)
         }
         .task(id: newReleaseArtists.map(\.id)) {
             await model.loadNewReleases(of: newReleaseArtists)

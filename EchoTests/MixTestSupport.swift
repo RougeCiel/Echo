@@ -38,7 +38,7 @@ struct MixWorld {
 
     var context: MixContext {
         MixContext(library: library, stats: stats, settings: settings,
-                   profile: TasteEngine.profile(library, settings, now: now), related: related, genreNames: genreNames,
+                   profile: TasteEngine.profile(library, settings, stats: stats, now: now), related: related, genreNames: genreNames,
                    unavailable: unavailable, removed: removed, now: now, calendar: Self.calendar)
     }
 }

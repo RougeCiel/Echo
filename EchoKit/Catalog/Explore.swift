@@ -63,14 +63,19 @@ public enum Recommender {
             .prefix(limit).map { ArtistRef(id: $0.key, name: names[$0.key] ?? "") }
     }
 
-    /// Artists similar to several seeds first, then by their place in the
-    /// lists; artists the library already has are left out.
-    public static func artists(related: [[ArtistSummary]], known: Set<String>, limit: Int = 12) -> [ArtistSummary] {
+    /// Artists high in the seeds' lists of similar artists, each list
+    /// counting its weight (1 by default: how much the seed is liked), first;
+    /// artists the library already has are left out. Being in several lists
+    /// counts, but less than being high in them: a well-known name every
+    /// list holds far down (a « hub ») is no closer than the first of one.
+    public static func artists(related: [[ArtistSummary]], known: Set<String>, weights: [Double]? = nil,
+                               limit: Int = 12) -> [ArtistSummary] {
         var score: [String: Double] = [:]
         var byId: [String: ArtistSummary] = [:]
-        for list in related {
+        for (i, list) in related.enumerated() {
+            let weight = weights.map { i < $0.count ? max(0, $0[i]) : 0 } ?? 1
             for (rank, a) in list.enumerated() where !known.contains(a.id) {
-                score[a.id, default: 0] += 1 + 1 / Double(rank + 1)
+                score[a.id, default: 0] += weight / Double(rank + 1).squareRoot()
                 byId[a.id] = byId[a.id] ?? a
             }
         }
