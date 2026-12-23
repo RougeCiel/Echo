@@ -741,8 +741,9 @@ public enum MixEngine {
         var perRadio = Int.max
     }
 
-    /// The sets En boucle and Favoris may hold: a favourite set is a
-    /// favourite, but three would fill the mix.
+    /// The long pieces (over 15 min: extended mixes, SoundCloud mixes) En boucle
+    /// and Favoris may hold; three would fill the mix. DJ sets (hearthis, YouTube)
+    /// never get there: `gather` leaves them out.
     static let maxSets = 2
     /// A set counts this long toward a mix's length: two sets of an hour
     /// still leave room for tracks.

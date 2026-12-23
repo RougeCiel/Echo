@@ -83,5 +83,7 @@ final class YouTubeSetTests: XCTestCase {
         let artists = TasteEngine.signs(world.library, world.settings, now: world.now).map(\.artist.name)
         XCTAssertFalse(artists.contains("Boiler Room"))
         XCTAssertTrue(artists.contains("Artist amelie"))
+        let profile = TasteEngine.profile(world.library, world.settings, now: world.now)
+        XCTAssertNil(profile.namedScores["Boiler Room"], "a channel weighs nothing in the styles")
     }
 }

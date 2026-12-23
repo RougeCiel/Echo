@@ -249,7 +249,7 @@ final class ListenerStyleTests: XCTestCase {
 
     // MARK: Sets
 
-    func testOnRepeatAndFavoritesHoldTwoSetsAtMost() throws {
+    func testOnRepeatAndFavoritesHoldTwoLongPiecesAtMost() throws {
         var w = MixWorld(now: now)
         for i in 0..<3 { w.play(mixTrack("set\(i)", artist: "dj\(i)", duration: 3600), times: 6 - i, ago: Double(i + 1) * 3 * 3600) }
         for i in 0..<14 { w.play(mixTrack("t\(i)", artist: "a\(i)"), times: 3, ago: Double(i + 1) * 3600) }

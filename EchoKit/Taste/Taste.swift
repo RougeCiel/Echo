@@ -575,11 +575,12 @@ public enum TasteEngine {
             guard let a = artists.first, a.id.isEmpty, !a.name.isEmpty else { return }
             named[a.name, default: 0] += weight
         }
-        for h in library.history {
+        // A set's "artist" is a channel (« Boiler Room »): no taste of the listener.
+        for h in library.history where !h.track.isDJSet {
             name(h.track.artists, Weight.play * decay(h.playedAt, now: now, halfLife: Weight.playHalfLife)
                 + Weight.playNow * decay(h.playedAt, now: now, halfLife: Weight.playNowHalfLife))
         }
-        for t in library.likedTracks {
+        for t in library.likedTracks where !t.item.isDJSet {
             name(t.item.artists, Weight.like * decay(t.addedAt, now: now, halfLife: Weight.likeHalfLife))
         }
         profile.namedScores = named
