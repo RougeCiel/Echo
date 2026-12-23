@@ -850,7 +850,8 @@ extension MixEngine {
         // most played, history), then the pool's.
         var copies: [String: (rank: Int, track: Track)] = [:]
         func offer(_ t: Track, _ rank: Int) {
-            guard !t.id.isEmpty else { return }
+            // A DJ set is no song of a mix (its "artist" is a channel, « Boiler Room »).
+            guard !t.id.isEmpty, !t.isDJSet else { return }
             if let have = copies[t.id] {
                 if have.rank < rank { return }
                 // The pool may come in any order: the same copy whatever it is.
@@ -875,7 +876,7 @@ extension MixEngine {
 
         var keyOf: [String: String] = [:]
         for (id, copy) in copies { keyOf[id] = songKey(copy.track) }
-        for (id, t) in c.stats.tracks where keyOf[id] == nil { keyOf[id] = songKey(t) }
+        for (id, t) in c.stats.tracks where keyOf[id] == nil && !t.isDJSet { keyOf[id] = songKey(t) }
 
         // Plays by song, over all its ids.
         let thisMonth = ListeningStats.monthKey(c.now, calendar: c.calendar)

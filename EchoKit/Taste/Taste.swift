@@ -339,7 +339,8 @@ public enum TasteEngine {
                 out.append(Sign(artist: a, releaseId: releaseId, weight: i == 0 ? weight : weight * 0.3))
             }
         }
-        for h in library.history {
+        // A DJ set is credited to its channel (« Boiler Room »), not to an artist the listener likes.
+        for h in library.history where !h.track.isDJSet {
             add(h.track.artists, h.track.releaseId, W.play * decay(h.playedAt, now: now, halfLife: W.playHalfLife)
                 + W.playNow * decay(h.playedAt, now: now, halfLife: W.playNowHalfLife))
         }
@@ -447,7 +448,7 @@ public enum TasteEngine {
     public static func rediscover(_ library: UserLibrary, now: Date = Date(),
                                   minAge: TimeInterval = 30 * 24 * 3600, limit: Int = 12) -> [Track] {
         var plays: [String: (count: Int, last: Date, track: Track)] = [:]
-        for h in library.history {
+        for h in library.history where !h.track.isDJSet {
             let key = songKey(h.track)
             if let p = plays[key] {
                 plays[key] = (p.count + 1, max(p.last, h.playedAt), p.track)
@@ -459,7 +460,7 @@ public enum TasteEngine {
         for (key, p) in plays where p.count >= 3 && now.timeIntervalSince(p.last) >= minAge {
             score[key] = (Double(p.count), p.track)
         }
-        for liked in library.likedTracks {
+        for liked in library.likedTracks where !liked.item.isDJSet {
             let key = songKey(liked.item)
             let last = plays[key]?.last ?? liked.addedAt
             guard now.timeIntervalSince(last) >= minAge else { continue }

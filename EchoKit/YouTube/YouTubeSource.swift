@@ -80,7 +80,8 @@ public struct YouTubeMatch: Sendable, Equatable {
 public actor YouTubeSource {
     public static let shared = YouTubeSource()
     public static let sourceName = "YouTube"
-    /// A cached stream is dropped this long before its URLs expire.
+    /// A cached stream is dropped this long before its URLs expire, plus the
+    /// track's length: a set of hours does not start on URLs about to expire.
     static let expiryMargin: TimeInterval = 10 * 60
 
     private let transport: HTTPTransport
@@ -126,14 +127,21 @@ public actor YouTubeSource {
         track.id.hasPrefix(idPrefix) ? String(track.id.dropFirst(idPrefix.count)) : nil
     }
 
+    /// The video the track was taken from: a song kept from YouTube, a set.
+    private static func ownVideo(of track: Track) -> String? {
+        videoId(of: track) ?? YouTubeSet.videoId(of: track)
+    }
+
     /// The track's acceptable results, best first (cached).
     private func candidates(for track: Track) async -> [YouTubeMatch] {
         if let known = matches[track.id] { return known }
         // Its own video first; searched for only once that one does not play.
-        if let video = Self.videoId(of: track), !unplayable.contains(video) {
+        if let video = Self.ownVideo(of: track), !unplayable.contains(video) {
             return [YouTubeMatch(videoId: video, title: track.title, channel: "",
                                  duration: track.duration > 0 ? track.duration : nil, kind: .upload, score: 100)]
         }
+        // A set is its video or nothing: a search by its title would find a song.
+        if YouTubeSet.videoId(of: track) != nil { return [] }
         if let running = matching[track.id] { return await running.value }
         let task = Task { await self.search(track) }
         matching[track.id] = task
@@ -143,7 +151,7 @@ public actor YouTubeSource {
     }
 
     /// A playable audio stream for the track: match (cached), then /player and the HLS master (cached per video id
-    /// until 10 min before expiry). nil when none. Concurrent calls for the same track share one lookup.
+    /// until 10 min plus the track's length before expiry). nil when none. Concurrent calls for the same track share one lookup.
     public func stream(for track: Track) async -> YouTubeStream? {
         if let running = resolving[track.id] { return await running.value }
         let task = Task { await self.resolve(track) }
@@ -156,8 +164,9 @@ public actor YouTubeSource {
     /// The same, with fresh URLs (after a 403 or an expired URL): the cached stream for this track is dropped first.
     public func refreshedStream(for track: Track) async -> YouTubeStream? {
         // A site's track (a SoundCloud file being built): YouTube has nothing to
-        // refresh, unless it is playing from YouTube (its SoundCloud copy failed).
-        guard !track.isFromSite || matches[track.id] != nil else { return nil }
+        // refresh, unless it is playing from YouTube (its SoundCloud copy failed,
+        // or it is a YouTube set).
+        guard !track.isFromSite || matches[track.id] != nil || YouTubeSet.videoId(of: track) != nil else { return nil }
         dropStreams(of: track)
         if let running = resolving[track.id] {
             // Started before the refresh: it may answer the old URLs. Its own caller may
@@ -170,7 +179,7 @@ public actor YouTubeSource {
     }
 
     private func dropStreams(of track: Track) {
-        if let own = Self.videoId(of: track) { streams[own] = nil }
+        if let own = Self.ownVideo(of: track) { streams[own] = nil }
         for match in matches[track.id] ?? [] { streams[match.videoId] = nil }
     }
 
@@ -197,9 +206,17 @@ public actor YouTubeSource {
         return []
     }
 
-    private func searchPage(music: Bool, query: String) async -> YouTubeSearch.Page? {
+    /// DJ sets, mixes and lives for `query`: one WEB search for videos over 20 minutes,
+    /// kept between 20 min and 6 h (`YouTubeSet.sets`). Empty when it fails.
+    public func searchSets(_ query: String) async -> [YouTubeSet] {
+        guard let page = await searchPage(music: false, query: query, params: YouTubeClient.longVideosFilter) else { return [] }
+        return YouTubeSet.sets(from: page.results)
+    }
+
+    /// `params`: a WEB search filter (YouTube Music's is always "Songs").
+    private func searchPage(music: Bool, query: String, params: String? = nil) async -> YouTubeSearch.Page? {
         let client = music ? YouTubeClient.webRemix : .web
-        let request = client.searchRequest(query: query, params: music ? YouTubeClient.songsFilter : nil)
+        let request = client.searchRequest(query: query, params: music ? YouTubeClient.songsFilter : params)
         do {
             let (data, status) = try await transport.post(request.url, body: request.body, headers: request.headers)
             guard (200..<300).contains(status) else {
@@ -234,11 +251,12 @@ public actor YouTubeSource {
     /// two bot checks in a row (see `botCheckedUntil`).
     private func resolve(_ track: Track, again: Bool = true) async -> YouTubeStream? {
         let found = await candidates(for: track)
-        let own = Self.videoId(of: track)
+        let own = Self.ownVideo(of: track)
         let triedOwn = own.map { o in found.contains { $0.videoId == o } } ?? false
         var botCheckedInARow = 0
         for match in found where !unplayable.contains(match.videoId) {
-            if let cached = streams[match.videoId], cached.expires.timeIntervalSinceNow > Self.expiryMargin { return cached }
+            if let cached = streams[match.videoId],
+               cached.expires.timeIntervalSinceNow > Self.expiryMargin + max(0, track.duration) { return cached }
             if let until = botCheckedUntil, until > Date() { return nil }
             var refused = true
             var botChecked = false
@@ -268,8 +286,8 @@ public actor YouTubeSource {
             log.notice("\(match.videoId, privacy: .public) does not play: the next match for \(track.id, privacy: .public)")
             unplayable.insert(match.videoId)
         }
-        // Its own video removed or private: the song is searched for.
-        if again, triedOwn, let own, unplayable.contains(own), matches[track.id] == nil {
+        // Its own video removed or private: the song is searched for (not a set's).
+        if again, triedOwn, let own, unplayable.contains(own), matches[track.id] == nil, YouTubeSet.videoId(of: track) == nil {
             return await resolve(track, again: false)
         }
         return nil

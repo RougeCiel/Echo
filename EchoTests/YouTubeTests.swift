@@ -141,6 +141,59 @@ final class YouTubeSearchTests: XCTestCase {
                                                            album: nil, channel: "Stromae - Topic", duration: 208, kind: .artTrack)])
     }
 
+    func testWebSearchReadsThumbnailsAndViews() throws {
+        let json = """
+        {"contents":[
+          {"videoRenderer":{"videoId":"aaaaaaaaaaa","title":{"runs":[{"text":"Amelie Lens | Boiler Room"}]},
+            "ownerText":{"runs":[{"text":"Boiler Room"}]},"lengthText":{"simpleText":"1:01:00"},
+            "viewCountText":{"simpleText":"3,606,602 views"},
+            "thumbnail":{"thumbnails":[{"url":"https://i.ytimg.com/vi/aaaaaaaaaaa/hq720.jpg?sqp=small"},
+                                       {"url":"https://i.ytimg.com/vi/aaaaaaaaaaa/hq720.jpg?sqp=large"}]}}},
+          {"lockupViewModel":{"contentType":"LOCKUP_CONTENT_TYPE_VIDEO","contentId":"bbbbbbbbbbb",
+            "contentImage":{"thumbnailViewModel":{"image":{"sources":[{"url":"//i.ytimg.com/vi/bbbbbbbbbbb/hqdefault.jpg"}]},
+              "overlays":[{"thumbnailBottomOverlayViewModel":{"badges":[{"thumbnailBadgeViewModel":{"text":"2:04:51"}}]}}]}},
+            "metadata":{"lockupMetadataViewModel":{"title":{"content":"Closing set"},
+              "metadata":{"contentMetadataViewModel":{"metadataRows":[
+                {"metadataParts":[{"text":{"content":"Cercle"}}]},
+                {"metadataParts":[{"text":{"content":"1.2M views"}},{"text":{"content":"2 years ago"}}]}]}}}}}}]}
+        """
+        let page = try XCTUnwrap(YouTubeSearch.parseWeb(Data(json.utf8)))
+        XCTAssertEqual(page.results.map(\.videoId), ["aaaaaaaaaaa", "bbbbbbbbbbb"])
+        XCTAssertEqual(page.results[0].thumbnail?.absoluteString, "https://i.ytimg.com/vi/aaaaaaaaaaa/hq720.jpg?sqp=large")
+        XCTAssertEqual(page.results[0].views, 3_606_602)
+        XCTAssertEqual(page.results[0].duration, 3660)
+        XCTAssertEqual(page.results[1].thumbnail?.absoluteString, "https://i.ytimg.com/vi/bbbbbbbbbbb/hqdefault.jpg")
+        XCTAssertEqual(page.results[1].views, 1_200_000)
+        XCTAssertEqual(page.results[1].channel, "Cercle")
+        XCTAssertEqual(page.results[1].duration, 7491)
+    }
+
+    func testRecordedSetsSearchHasThumbnailsAndViews() throws {
+        let page = try XCTUnwrap(YouTubeSearch.parseWeb(try YouTubeFixture.data("web-search-sets.json")))
+        XCTAssertEqual(page.results.count, 20)
+        let first = try XCTUnwrap(page.results.first)
+        XCTAssertEqual(first.videoId, "q5Oz6Ja8iZs")
+        XCTAssertEqual(first.channel, "Amelie Lens")
+        XCTAssertEqual(first.duration, 3617)
+        XCTAssertEqual(first.views, 3_159_398)
+        XCTAssertEqual(first.thumbnail?.host, "i.ytimg.com")
+        XCTAssertTrue(first.thumbnail?.path.hasSuffix("/hq720.jpg") == true)
+        XCTAssertTrue(page.results.allSatisfy { $0.thumbnail != nil && $0.views != nil })
+        XCTAssertTrue(page.results.allSatisfy { ($0.duration ?? 0) > 20 * 60 }, "the filter asks for videos over 20 minutes")
+    }
+
+    func testViewCounts() {
+        XCTAssertEqual(YouTubeSearch.viewCount("1,234,567 views"), 1_234_567)
+        XCTAssertEqual(YouTubeSearch.viewCount("1.2M views"), 1_200_000)
+        XCTAssertEqual(YouTubeSearch.viewCount("870K views"), 870_000)
+        XCTAssertEqual(YouTubeSearch.viewCount("2B views"), 2_000_000_000)
+        XCTAssertEqual(YouTubeSearch.viewCount("1 view"), 1)
+        XCTAssertEqual(YouTubeSearch.viewCount("No views"), 0)
+        XCTAssertNil(YouTubeSearch.viewCount("1,234 watching"))
+        XCTAssertNil(YouTubeSearch.viewCount("Cercle"))
+        XCTAssertNil(YouTubeSearch.viewCount(""))
+    }
+
     func testNotJSONIsNil() {
         XCTAssertNil(YouTubeSearch.parseMusic(Data("<html>".utf8)))
         XCTAssertNil(YouTubeSearch.parseWeb(Data()))
@@ -733,6 +786,75 @@ final class YouTubeSourceTests: XCTestCase {
             _ = await (first, refreshed)
             XCTAssertEqual(transport.count("IOS_PRODUCER"), 2, "the refresh does not answer the lookup it waited for")
         }
+    }
+
+    // MARK: Sets
+
+    private static let set = YouTubeSet(id: "0m3oEecqkLU", title: "Amelie Lens | Boiler Room", channel: "Boiler Room",
+                                        duration: 3660, views: nil, artworkURL: nil).track
+
+    func testSearchSetsSendsTheLongFilterOnce() async throws {
+        let transport = InnerTubeTransport { $0.kind == "web" ? ("web-search-sets.json", 200) : nil }
+        let sets = await YouTubeSource(transport: transport).searchSets("amelie lens boiler room")
+        XCTAssertEqual(sets.count, 20)
+        XCTAssertEqual(sets.first?.id, "q5Oz6Ja8iZs")
+        XCTAssertEqual(transport.calls.map(\.kind), ["web"])
+        let call = try XCTUnwrap(transport.calls.first)
+        XCTAssertEqual(call.query, "amelie lens boiler room")
+        XCTAssertEqual(call.body?["params"] as? String, YouTubeClient.longVideosFilter)
+        XCTAssertEqual(call.body?["params"] as? String, "EgIYAg%3D%3D")
+    }
+
+    func testAFailedSetsSearchIsEmpty() async {
+        let transport = InnerTubeTransport { _ in ("web-search-sets.json", 500) }
+        let sets = await YouTubeSource(transport: transport).searchSets("amelie lens")
+        XCTAssertEqual(sets, [])
+    }
+
+    func testASetPlaysItsOwnVideoWithoutASearch() async throws {
+        let transport = InnerTubeTransport()
+        let stream = try await XCTUnwrapAsync(await YouTubeSource(transport: transport).stream(for: Self.set))
+        XCTAssertEqual(stream.videoId, "0m3oEecqkLU")
+        XCTAssertEqual(transport.calls.map(\.kind), ["IOS_PRODUCER", "get"])
+        XCTAssertEqual(transport.calls.first?.body?["videoId"] as? String, "0m3oEecqkLU")
+    }
+
+    func testARefusedSetIsNotSearchedFor() async {
+        let transport = InnerTubeTransport { call in
+            call.url.path.hasSuffix("/player") ? ("player-unavailable.json", 200) : InnerTubeTransport.labrinth(call)
+        }
+        let source = YouTubeSource(transport: transport)
+        let first = await source.stream(for: Self.set)
+        XCTAssertNil(first)
+        let again = await source.refreshedStream(for: Self.set)
+        XCTAssertNil(again)
+        XCTAssertEqual(transport.calls.map(\.kind), ["IOS_PRODUCER", "VISIONOS"], "no search by its title, not asked again")
+    }
+
+    func testASetGetsFreshURLs() async {
+        let transport = InnerTubeTransport()
+        let source = YouTubeSource(transport: transport)
+        _ = await source.stream(for: Self.set)
+        let fresh = await source.refreshedStream(for: Self.set)
+        XCTAssertEqual(fresh?.videoId, "0m3oEecqkLU")
+        XCTAssertEqual(transport.count("IOS_PRODUCER"), 2, "a site's track, but YouTube's own: refreshed")
+    }
+
+    func testACachedStreamOutlivedByTheSetIsFetchedAgain() async {
+        // The URLs expire in 2 h: enough for a 1 h set, not for a 3 h one.
+        let transport = InnerTubeTransport { call in
+            guard call.kind == "get" else { return InnerTubeTransport.labrinth(call) }
+            let later = Int(Date().timeIntervalSince1970) + 2 * 3600
+            let text = (try? YouTubeFixture.text("hls-master.m3u8")) ?? ""
+            return (text.replacingOccurrences(of: #"/expire/\d+/"#, with: "/expire/\(later)/", options: .regularExpression), 200)
+        }
+        let source = YouTubeSource(transport: transport)
+        _ = await source.stream(for: Self.set)
+        _ = await source.stream(for: Self.set)
+        XCTAssertEqual(transport.count("IOS_PRODUCER"), 1, "1 h set: the cached URLs last")
+        let long = YouTubeSet(id: "0m3oEecqkLU", title: "Long", channel: "Cercle", duration: 3 * 3600, views: nil, artworkURL: nil).track
+        _ = await source.stream(for: long)
+        XCTAssertEqual(transport.count("IOS_PRODUCER"), 2, "3 h set: fresh URLs")
     }
 
     func testNoMatchIsCached() async {

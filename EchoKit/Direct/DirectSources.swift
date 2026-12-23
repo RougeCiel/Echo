@@ -36,10 +36,17 @@ public enum DirectSources {
 }
 
 extension Track {
-    /// A track found on a site rather than in the catalog (a hearthis set, a
-    /// SoundCloud song): played from that site only, without a release,
-    /// a torrent, YouTube nor a radio.
+    /// A track found on a site rather than in the catalog (a hearthis or
+    /// YouTube set, a SoundCloud song): played from that site only, without a
+    /// release, a torrent, a search on YouTube nor a radio.
     public var isFromSite: Bool {
-        DJSet.path(of: self) != nil || SoundCloudTrack.id(of: self) != nil
+        DJSet.path(of: self) != nil || SoundCloudTrack.id(of: self) != nil || YouTubeSet.videoId(of: self) != nil
+    }
+
+    /// A DJ set (hearthis, YouTube): hours of other artists' music under a
+    /// channel's name (« Boiler Room »). Says nothing of the listener's taste:
+    /// kept out of the mixes and the scrobbles, and never crossfaded out of.
+    public var isDJSet: Bool {
+        DJSet.path(of: self) != nil || YouTubeSet.videoId(of: self) != nil
     }
 }

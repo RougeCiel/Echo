@@ -27,7 +27,7 @@ struct SearchView: View {
         nonmutating set { model.filter = newValue }
     }
 
-    private var hasResults: Bool { !(results.tracks.isEmpty && results.releases.isEmpty && results.artists.isEmpty && model.sets.isEmpty && model.soundcloud.isEmpty) }
+    private var hasResults: Bool { !(results.tracks.isEmpty && results.releases.isEmpty && results.artists.isEmpty && model.sets.isEmpty && model.youtubeSets.isEmpty && model.soundcloud.isEmpty) }
 
     var body: some View {
         ScrollView {
@@ -109,6 +109,7 @@ struct SearchView: View {
             guard let id, let q = model.searchedQuery, q == query else { return }
             if results.tracks.contains(where: { $0.id == id })
                 || model.sets.contains(where: { $0.track.id == id })
+                || model.youtubeSets.contains(where: { $0.track.id == id })
                 || model.soundcloud.contains(where: { $0.track.id == id }) {
                 model.remember(q)
             }
@@ -249,6 +250,9 @@ struct SearchView: View {
             }
             Shelf(title: "Sets et lives · hearthis.at", items: model.sets) { set in
                 SetCard(set: set, shelf: model.sets)
+            }
+            Shelf(title: "Sets · YouTube", items: model.youtubeSets) { set in
+                SetCard(set: set, shelf: model.youtubeSets)
             }
         case .tracks:
             TrackList(tracks: results.tracks, numbered: false)
@@ -393,6 +397,8 @@ final class SearchModel {
     var results = SearchResults.empty
     /// hearthis.at sets for the query, loaded after the catalog's results.
     var sets: [DJSet] = []
+    /// YouTube sets (videos of 20 min to 6 h) for the query (YouTube on), loaded after the catalog's results.
+    var youtubeSets: [YouTubeSet] = []
     /// SoundCloud tracks for the query (setting on), loaded after the catalog's results.
     var soundcloud: [SoundCloudTrack] = []
     var error: String?
@@ -455,6 +461,7 @@ final class SearchModel {
         guard q.trimmingCharacters(in: .whitespaces).count >= 2 else {
             results = .empty
             sets = []
+            youtubeSets = []
             soundcloud = []
             error = nil
             searchedQuery = nil
@@ -484,6 +491,7 @@ final class SearchModel {
             guard !Task.isCancelled, q == query else { return }
             results = r
             sets = []
+            youtubeSets = []
             soundcloud = []
             Task {
                 let tracks = await SoundCloudSource.shared.search(tracks: q)
@@ -496,6 +504,12 @@ final class SearchModel {
                            else { await HearthisSource.shared.search(sets: q) }
                 if searchedQuery == q { sets = found }
             }
+            if SourceSettings.shared.youtubeFallback {
+                Task {
+                    let found = await YouTubeSource.shared.searchSets(q)
+                    if searchedQuery == q { youtubeSets = found }
+                }
+            }
             moreFailed = []
             error = nil
             searchedQuery = q
@@ -507,6 +521,7 @@ final class SearchModel {
             // Not the last query's results under this one, and « Réessayer » retries.
             results = .empty
             sets = []
+            youtubeSets = []
             soundcloud = []
             searchedQuery = nil
             self.error = error.localizedDescription

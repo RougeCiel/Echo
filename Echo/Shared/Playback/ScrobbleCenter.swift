@@ -59,6 +59,8 @@ final class ScrobbleCenter {
     // MARK: Playback
 
     func trackStarted(_ track: Track) {
+        // A DJ set is not a song of its channel (« Boiler Room »): not reported.
+        guard !track.isDJSet else { tracker.stop(); return }
         let scrobble = Scrobble(track: track, startedAt: Date())
         tracker.start(scrobble)
         guard isActive else { return }

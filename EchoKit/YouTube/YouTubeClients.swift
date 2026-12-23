@@ -34,6 +34,9 @@ struct YouTubeClient: Sendable {
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
     /// YouTube Music's "Songs" search filter.
     static let songsFilter = "EgWKAQIIAWoKEAkQBRAKEAMQBA%3D%3D"
+    /// The WEB search's "Over 20 minutes" filter (`sp`: duration 2, i.e. long; 3 is
+    /// "4–20 minutes"). Checked live on 2026-12-23: every result over 55 min.
+    static let longVideosFilter = "EgIYAg%3D%3D"
 
     // MARK: Clients
 
