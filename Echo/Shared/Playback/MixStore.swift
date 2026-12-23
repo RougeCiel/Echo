@@ -56,7 +56,8 @@ final class MixStore {
 
     @ObservationIgnored private var removed: [String: [String: Date]]
     @ObservationIgnored private let url: URL
-    @ObservationIgnored private let loader: MixPoolLoader
+    /// The catalog's pace for the mixes, shared with `TempoStore`'s lookups.
+    @ObservationIgnored let loader: MixPoolLoader
     @ObservationIgnored private var saveTask: Task<Void, Never>?
     /// The turn of the last run queued: the next one waits for it, so mixes
     /// are made one after the other and never twice at once.
@@ -510,7 +511,7 @@ final class MixStore {
         return MixContext(library: LibraryStore.shared.library, stats: StatsStore.shared.stats,
                           settings: taste.settings, profile: taste.profile, related: home.related,
                           genreNames: names, unavailable: PlayerController.shared.unavailable,
-                          removed: removedKeys, now: now, calendar: .current)
+                          removed: removedKeys, now: now, calendar: .current, tempos: TempoStore.shared.tempos)
     }
 
     private static func songKey(_ track: Track) -> String {

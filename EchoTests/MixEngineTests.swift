@@ -698,6 +698,44 @@ final class MixEngineTests: XCTestCase {
         }
     }
 
+    /// Known tempos keep neighbours close in tempo along the curve, with
+    /// the same tracks: tempos order a mix, they do not choose it.
+    func testTemposSmoothAnArc() throws {
+        let w = MixWorld(now: now)
+        let pool = (0..<40).map { i in
+            MixCandidate(track: mixTrack("u\(i)", artist: "a\(i)"), mood: MoodHint(energy: 0.70 + 0.3 * Double(i) / 39, confidence: 0.5))
+        }
+        let r = MixRequest(mood: .energy, familiarity: .discover)
+        let plain = try XCTUnwrap(MixEngine.make(r, w.context, pool: pool, seed: 4))
+        var c = w.context
+        // Two tempo families, alternating along the energy ranks.
+        for i in 0..<40 { c.tempos["u\(i)"] = TrackTempo(deezerBPM: i % 2 == 0 ? 90 : 128) }
+        let smooth = try XCTUnwrap(MixEngine.make(r, c, pool: pool, seed: 4))
+        XCTAssertEqual(Set(smooth.tracks.map(\.id)), Set(plain.tracks.map(\.id)))
+        func jumps(_ mix: GeneratedMix) -> Int {
+            let bpm = mix.tracks.map { c.tempos[$0.id]!.deezerBPM! }
+            return zip(bpm, bpm.dropFirst()).filter { FlowOrder.tempoGap($0, $1) > log2(1.08) }.count
+        }
+        XCTAssertLessThan(jumps(smooth), jumps(plain) / 2, "\(jumps(smooth)) against \(jumps(plain))")
+        // The energy still rises.
+        let energy = smooth.tracks.map { Int($0.id.dropFirst())! }
+        let q = energy.count / 4
+        XCTAssertLessThan(energy.prefix(q).reduce(0, +), energy.suffix(q).reduce(0, +))
+    }
+
+    func testNormalizeKeepsTheTempo() {
+        let t = mixTrack("1")
+        var pick = MixEngine.Pick(song: MixEngine.Song(key: "k", track: t, ids: ["1", "2"]), track: t, score: 2)
+        pick.setTempo(["2": TrackTempo(deezerBPM: 124), "1": TrackTempo(sound: TrackSound(bpm: 126, pulse: 0.8, loudnessDB: -10,
+                                                                                         bassDB: -10, onsetRate: 4))],
+                      ids: ["1", "2"])
+        var picks = [pick]
+        MixEngine.normalize(&picks)
+        XCTAssertEqual(picks[0].score, 1)
+        XCTAssertEqual(picks[0].bpm, 126, "the best trusted copy")
+        XCTAssertEqual(picks[0].tempoTrust, 1)
+    }
+
     func testHookIsFamiliar() throws {
         var w = MixWorld(now: now)
         // Four artists the listener picked (affinity 1), never heard; ten heard once.

@@ -124,8 +124,8 @@ final class MixWish {
     // MARK: Result
 
     /// Plays the result and closes the sheet: listening is what it was for.
-    func play(_ mix: GeneratedMix, shuffled: Bool = false) {
-        MixStore.shared.play(mix, shuffled: shuffled)
+    func play(_ mix: GeneratedMix, shuffled: Bool = false, flowing: Bool = false) {
+        if flowing { PlayerController.shared.playFlowing(mix.tracks) } else { MixStore.shared.play(mix, shuffled: shuffled) }
         close()
     }
 

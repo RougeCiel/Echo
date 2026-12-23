@@ -97,6 +97,7 @@ struct CatalogPlaylistView: View {
             }
             .monoSecondaryButtonStyle()
             .monoIconLabel("Aléatoire")
+            FlowButton(tracks: tracks, iconOnly: iconOnly)
             saveButton(tracks)
             Menu {
                 QueueMenuItems(tracks: tracks)

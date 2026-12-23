@@ -4,7 +4,7 @@ import XCTest
 /// A catalog that records its calls, how many run at once, and fails or
 /// lingers on demand.
 private actor FakeCatalog: MusicCatalog {
-    enum Call: Hashable { case moodRadio(String), chart(String), artistRadio(String), release(String), genre(String) }
+    enum Call: Hashable { case moodRadio(String), chart(String), artistRadio(String), release(String), genre(String), facts(String) }
 
     private(set) var calls: [Call] = []
     private(set) var maxInFlight = 0
@@ -59,6 +59,11 @@ private actor FakeCatalog: MusicCatalog {
     func genreId(ofRelease id: String) async throws -> String? {
         try await record(.genre(id))
         return id == "none" ? nil : "g\(id)"
+    }
+
+    func audioFacts(trackId: String) async throws -> TrackAudioFacts {
+        try await record(.facts(trackId))
+        return TrackAudioFacts(bpm: Double(trackId), gain: -5)
     }
 }
 
@@ -179,5 +184,25 @@ final class MixPoolLoaderTests: XCTestCase {
         XCTAssertNil(genres["bad"], "a failed lookup is not")
         let asked = await catalog.calls.count
         XCTAssertEqual(asked, 3)
+    }
+
+    func testAudioFactsOfDeezerTracksOnly() async throws {
+        let catalog = FakeCatalog(failing: [.facts("130")])
+        let looked = await MixPoolLoader(catalog: catalog, interval: .zero)
+            .audioFacts(ofTracks: ["120", "yt:abc", "120", "130", "", "0"])
+        let facts = try XCTUnwrap(looked)
+        XCTAssertEqual(facts["120"], TrackAudioFacts(bpm: 120, gain: -5))
+        XCTAssertEqual(facts["0"], TrackAudioFacts(bpm: nil, gain: -5), "Deezer's 0 is no tempo")
+        XCTAssertNil(facts["130"], "a failed lookup is asked again later")
+        let asked = await catalog.calls
+        XCTAssertEqual(Set(asked), [.facts("120"), .facts("130"), .facts("0")], "other sources' ids and doubles are not asked")
+        XCTAssertEqual(asked.count, 3)
+
+        let slow = FakeCatalog(delay: .milliseconds(300))
+        let lookups = Task { await MixPoolLoader(catalog: slow, interval: .zero).audioFacts(ofTracks: ["1", "2", "3"]) }
+        try await Task.sleep(for: .milliseconds(40))
+        lookups.cancel()
+        let cancelled = await lookups.value
+        XCTAssertNil(cancelled)
     }
 }

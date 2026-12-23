@@ -115,6 +115,7 @@ struct DownloadsView: View {
                     #endif
                     .contextMenu {
                         Button { player.playShuffled(offline.playableTracks) } label: { Label("Aléatoire", systemImage: "shuffle") }
+                        FlowMenuItem(tracks: offline.playableTracks)
                         #if !os(tvOS)
                         Button { export(offline) } label: { Label("Exporter…", systemImage: "square.and.arrow.up") }
                             .disabled(exporting != nil)

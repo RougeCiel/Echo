@@ -178,6 +178,7 @@ private struct PersonalMixCard: View {
         .contextMenu {
             Button { MixStore.shared.play(mix) } label: { Label("Lire", systemImage: "play.fill") }
             Button { MixStore.shared.play(mix, shuffled: true) } label: { Label("Aléatoire", systemImage: "shuffle") }
+            FlowMenuItem(tracks: mix.tracks)
             Button { naming = .mix(mix) } label: {
                 Label("Enregistrer comme playlist", systemImage: "music.note.list")
             }
@@ -553,6 +554,7 @@ struct MixView: View {
     private func personalSecondary(_ mix: GeneratedMix, kind: PersonalMix.Kind, iconOnly: Bool, savesInMenu: Bool) -> some View {
         shuffleButton(iconOnly: iconOnly) { store.play(mix, shuffled: true) }
             .disabled(mix.tracks.count < 2)
+        FlowButton(tracks: mix.tracks, iconOnly: iconOnly)
         if !savesInMenu {
             Button { naming = .mix(mix) } label: {
                 Label("Enregistrer", systemImage: "music.note.list").labelStyle(CompactLabelStyle(iconOnly: iconOnly))
@@ -627,6 +629,7 @@ struct MixView: View {
         let saved = wish.isSaved(mix)
         shuffleButton(iconOnly: iconOnly) { wish.play(mix, shuffled: true) }
             .disabled(mix.tracks.count < 2)
+        FlowButton(tracks: mix.tracks, iconOnly: iconOnly) { wish.play(mix, flowing: true) }
         Button { if !wish.regenerating { wish.regenerate() } } label: {
             // As wide while it works: the button after it jumped.
             Label("Régénérer", systemImage: "arrow.triangle.2.circlepath")

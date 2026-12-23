@@ -366,4 +366,26 @@ final class DeezerCatalogTests: XCTestCase {
         let tracks = try await c.chartTracks(genreId: "129")
         XCTAssertEqual(tracks.map(\.id), ["1"])
     }
+
+    /// A track's own page (recorded from the real API) has its tempo and
+    /// gain; Deezer's 0 means it does not know the tempo, which is frequent.
+    func testTrackPageHasTempoAndGain() async throws {
+        let c = DeezerCatalog(transport: DeezerFixtures(routes: ["/track/3648679232": "deezer-track-3648679232.json"]))
+        let facts = try await c.audioFacts(trackId: "3648679232")
+        XCTAssertNil(facts.bpm, "bpm 0 is unknown")
+        XCTAssertEqual(try XCTUnwrap(facts.gain), -4.6, accuracy: 0.001)
+        let track = try await c.track(id: "3648679232")
+        XCTAssertEqual(track?.title, "Pomme De Reinette (Hard Techno)")
+
+        // The same page with a known tempo.
+        struct Known: HTTPTransport {
+            func get(_ url: URL, headers: [String: String]) async throws -> (Data, Int) {
+                let page = String(decoding: try Fixture.data("deezer-track-3648679232.json"), as: UTF8.self)
+                XCTAssertTrue(page.contains(#""bpm":0,"#))
+                return (Data(page.replacingOccurrences(of: #""bpm":0,"#, with: #""bpm":151.5,"#).utf8), 200)
+            }
+        }
+        let known = try await DeezerCatalog(transport: Known()).audioFacts(trackId: "3648679232")
+        XCTAssertEqual(known, TrackAudioFacts(bpm: 151.5, gain: -4.6))
+    }
 }
