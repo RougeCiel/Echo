@@ -839,6 +839,26 @@ final class PlayerController {
             prefetchNext(after: i, release: nil)
             return
         }
+        // A YouTube set: its HLS audio, streamed (a file of hours is never built), no catalog and no torrent.
+        if YouTubeSet.videoId(of: track) != nil {
+            session.cancel(deleteData: false)
+            phase = .buffering(0)
+            let stream = SourceSettings.shared.youtubeFallback ? await YouTubeSource.shared.stream(for: track) : nil
+            guard let stream else {
+                guard !Task.isCancelled, index == i else { return }
+                markFailed(track.id)
+                phase = .failed(SourceSettings.shared.youtubeFallback
+                    ? "Ce set ne se lit pas sur YouTube pour le moment."
+                    : "Ce set vient de YouTube, désactivé dans Réglages › Sources.")
+                if !hasNext { endLoadingTask() }
+                try? await Task.sleep(nanoseconds: 1_500_000_000)
+                if !Task.isCancelled, index == i, hasNext { next() }
+                return
+            }
+            guard !Task.isCancelled, index == i else { return }
+            playYouTubeHLS(stream, track: track, at: i)
+            return
+        }
         // A SoundCloud track from a search: its AAC (as a file) or MP3, no catalog and no torrent.
         if let id = SoundCloudTrack.id(of: track) {
             session.cancel(deleteData: false)
@@ -1336,12 +1356,16 @@ final class PlayerController {
         }
     }
 
-    /// Plays `track` from YouTube's HLS stream: its file could not be built in time.
-    /// Without equalizer nor normalization; the build goes on, for the next time.
-    /// `keepTorrents`: its torrents go on behind it (modes 1 and 2).
+    /// Plays `track` from YouTube's HLS stream: its file could not be built in time,
+    /// or it is a set (always streamed). Without equalizer nor normalization; the
+    /// build goes on, for the next time. `keepTorrents`: its torrents go on behind it (modes 1 and 2).
     private func playYouTubeHLS(_ stream: YouTubeStream, track: Track, at i: Int, keepTorrents: Bool = false) {
         guard index == i else { return }
-        log.error("YouTube file of \(stream.videoId, privacy: .public) not ready: HLS stream instead")
+        if YouTubeSet.videoId(of: track) != nil {
+            log.info("YouTube set \(stream.videoId, privacy: .public): HLS stream")
+        } else {
+            log.error("YouTube file of \(stream.videoId, privacy: .public) not ready: HLS stream instead")
+        }
         stall.reset()
         fallback.reset()
         if !keepTorrents { session.cancelCurrent() }
@@ -2090,6 +2114,10 @@ final class PlayerController {
               upcoming.index == QueueOrder.next(after: i, count: queue.count, repeat: repeatMode),
               upcoming.index != i, queue.indices.contains(upcoming.index),
               queue[upcoming.index].id == upcoming.track.id else { return }
+        // A DJ set ends on its own ending: the next track follows it gapless, without crossfade nor AutoMix.
+        let fromSet = playing?.track.isDJSet == true
+        let crossfade = fromSet ? 0 : self.crossfade
+        let automix = self.automix && !fromSet
         let alreadyHandled = queuedItem != nil
         // In seconds of real time: the fade runs on the wall clock.
         let remaining = duration > 0 ? max(0, duration - elapsed) : nil

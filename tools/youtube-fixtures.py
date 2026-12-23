@@ -5,7 +5,7 @@ playabilityStatus, streamingData.hlsManifestUrl, videoDetails, responseContext.v
 thumbnails, menus, tracking and logging data are dropped, and the caller's IP in the
 googlevideo URLs is replaced by a documentation address. Each file stays under 200 KB.
 
-Usage: python3 -I tools/youtube-fixtures.py            (everything)
+Usage: python3 -I tools/youtube-fixtures.py            (everything; web-search-sets.json keeps thumbnails and views)
        python3 -I tools/youtube-fixtures.py hls-audio  (only hls-audio.m3u8, the group-234 media playlist)
 Signed out, no cookies: the requests are those of EchoKit/YouTube (clients from GlassTube).
 """
@@ -19,6 +19,7 @@ WEB_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, l
 VIS_UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15"
 PROD_UA = "com.google.ios.youtubeproducer/0.147.945 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)"
 SONGS = "EgWKAQIIAWoKEAkQBRAKEAMQBA%3D%3D"
+LONG = "EgIYAg%3D%3D"  # WEB search: videos over 20 minutes
 ORIGIN = "https://www.youtube.com"
 
 
@@ -46,11 +47,14 @@ def music_search(q):
                  "query": q, "params": SONGS})
 
 
-def web_search(q):
+def web_search(q, params=None):
     v = "2.20260708.00.00"
+    body = {"context": {"client": {"hl": "en", "gl": "US", "clientName": "WEB", "clientVersion": v}}, "query": q}
+    if params:
+        body["params"] = params
     return post(f"{WWW}/search?key={WEB_KEY}",
                 {"X-YouTube-Client-Name": "1", "X-YouTube-Client-Version": v, "Origin": ORIGIN, "User-Agent": WEB_UA},
-                {"context": {"client": {"hl": "en", "gl": "US", "clientName": "WEB", "clientVersion": v}}, "query": q})
+                body)
 
 
 def player(client, vid, visitor=None):
@@ -81,20 +85,22 @@ DROPPED = {
     "shortBylineText", "showActionMenu", "expandableMetadata", "searchPivotEndpoint", "rendererContext", "image",
 }
 KEPT_ITEMS = {"musicResponsiveListItemRenderer", "videoRenderer", "lockupViewModel"}
+# The sets search also keeps what its cards show: thumbnails and view counts.
+SETS_DROPPED = DROPPED - {"thumbnail", "thumbnails", "viewCountText", "contentImage", "image"}
 
 
-def strip(o):
+def strip(o, dropped=DROPPED):
     if isinstance(o, dict):
-        return {k: strip(v) for k, v in o.items() if k not in DROPPED}
+        return {k: strip(v, dropped) for k, v in o.items() if k not in dropped}
     if isinstance(o, list):
-        return [strip(v) for v in o]
+        return [strip(v, dropped) for v in o]
     return o
 
 
-def keep_items(o):
+def keep_items(o, dropped=DROPPED):
     """Search responses: shelves keep only the result renderers the parser reads."""
     if isinstance(o, dict):
-        return {k: keep_items(v) for k, v in o.items()}
+        return {k: keep_items(v, dropped) for k, v in o.items()}
     if isinstance(o, list):
         out = []
         for v in o:
@@ -102,11 +108,11 @@ def keep_items(o):
                 (key, inner), = v.items()
                 if key.endswith("Renderer") or key.endswith("ViewModel"):
                     if key in KEPT_ITEMS:
-                        out.append({key: strip(inner)})
+                        out.append({key: strip(inner, dropped)})
                         continue
                     if not contains_any(inner, KEPT_ITEMS):
                         continue
-            out.append(keep_items(v))
+            out.append(keep_items(v, dropped))
         return out
     return o
 
@@ -119,9 +125,9 @@ def contains_any(o, keys):
     return False
 
 
-def prune_search(js):
+def prune_search(js, dropped=DROPPED):
     return {"responseContext": {"visitorData": js["responseContext"].get("visitorData")},
-            "contents": keep_items(js.get("contents"))}
+            "contents": keep_items(js.get("contents"), dropped)}
 
 
 def prune_player(js):
@@ -177,6 +183,7 @@ def main():
     save("music-search-isrc.json", prune_search(music_search("GBDUW0600009")))
     web = web_search("Labrinth Jealous")
     save("web-search.json", prune_search(web))
+    save("web-search-sets.json", prune_search(web_search("amelie lens boiler room", LONG), SETS_DROPPED))
     visitor = web["responseContext"]["visitorData"]
     art = "0m3oEecqkLU"  # Labrinth – Jealous, the art track
     producer = player("IOS_PRODUCER", art)

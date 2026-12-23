@@ -13,6 +13,10 @@ enum YouTubeSearch {
         let channel: String
         let duration: TimeInterval?
         let kind: YouTubeMatch.Kind
+        /// The largest thumbnail (WEB only).
+        var thumbnail: URL? = nil
+        /// "1,234,567 views" (WEB only).
+        var views: Int? = nil
     }
 
     struct Page: Equatable, Sendable {
@@ -90,9 +94,12 @@ enum YouTubeSearch {
         let badges = (v["ownerBadges"] as? [[String: Any]] ?? []).compactMap {
             ($0["metadataBadgeRenderer"] as? [String: Any])?["style"] as? String
         }
-        return result(videoId: videoId, title: InnerTubeJSON.text(v["title"]), channel: channel,
-                      duration: duration(InnerTubeJSON.text(v["lengthText"])),
-                      verifiedArtist: badges.contains("BADGE_STYLE_TYPE_VERIFIED_ARTIST"))
+        var r = result(videoId: videoId, title: InnerTubeJSON.text(v["title"]), channel: channel,
+                       duration: duration(InnerTubeJSON.text(v["lengthText"])),
+                       verifiedArtist: badges.contains("BADGE_STYLE_TYPE_VERIFIED_ARTIST"))
+        r.thumbnail = largest((v["thumbnail"] as? [String: Any])?["thumbnails"])
+        r.views = viewCount(InnerTubeJSON.text(v["viewCountText"]))
+        return r
     }
 
     /// Newer WEB results; playlists and mixes are lockups too and are skipped.
@@ -105,8 +112,21 @@ enum YouTubeSearch {
         let channel = InnerTubeJSON.text(firstPart?["text"])
         let badges = InnerTubeJSON.all("thumbnailBadgeViewModel", in: l).compactMap { ($0 as? [String: Any])?["text"] as? String }
         let verified = InnerTubeJSON.all("iconName", in: meta).contains { ($0 as? String) == "AUDIO_BADGE" }
-        return result(videoId: videoId, title: title, channel: channel,
-                      duration: badges.lazy.compactMap(duration).first, verifiedArtist: verified)
+        var r = result(videoId: videoId, title: title, channel: channel,
+                       duration: badges.lazy.compactMap(duration).first, verifiedArtist: verified)
+        let image = InnerTubeJSON.first("thumbnailViewModel", in: l["contentImage"] as Any) as? [String: Any]
+        r.thumbnail = largest((image?["image"] as? [String: Any])?["sources"])
+        // "1.2M views" in the second row, after the channel.
+        let parts = rows.flatMap { $0["metadataParts"] as? [[String: Any]] ?? [] }
+        r.views = parts.lazy.compactMap { viewCount(InnerTubeJSON.text($0["text"])) }.first
+        return r
+    }
+
+    /// The last of InnerTube's thumbnails (smallest first): the largest.
+    private static func largest(_ thumbnails: Any?) -> URL? {
+        guard var url = (thumbnails as? [[String: Any]])?.last?["url"] as? String else { return nil }
+        if url.hasPrefix("//") { url = "https:" + url }
+        return URL(string: url)
     }
 
     /// A WEB result: a "… - Topic" channel posts art tracks; official artist
@@ -139,6 +159,25 @@ enum YouTubeSearch {
         let numbers = parts.compactMap { Int($0) }
         guard numbers.count == parts.count, numbers.dropFirst().allSatisfy({ $0 < 60 }) else { return nil }
         return TimeInterval(numbers.reduce(0) { $0 * 60 + $1 })
+    }
+
+    /// "1,234,567 views", "1.2M views", "1 view", "No views" (hl=en) → views. nil: not a view count
+    /// ("1,234 watching" of a live stream).
+    static func viewCount(_ text: String) -> Int? {
+        let words = text.trimmingCharacters(in: .whitespaces).lowercased().split(separator: " ")
+        guard words.count == 2, words[1] == "views" || words[1] == "view" else { return nil }
+        if words[0] == "no" { return 0 }
+        var number = words[0].replacingOccurrences(of: ",", with: "")
+        let scale: Double
+        switch number.last {
+        case "k": scale = 1e3
+        case "m": scale = 1e6
+        case "b": scale = 1e9
+        default: scale = 1
+        }
+        if scale > 1 { number.removeLast() }
+        guard let value = Double(number), value >= 0, value.isFinite else { return nil }
+        return Int((value * scale).rounded())
     }
 
     static func visitorData(_ root: [String: Any]) -> String? {

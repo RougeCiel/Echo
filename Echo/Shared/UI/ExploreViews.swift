@@ -146,23 +146,44 @@ struct CatalogPlaylistView: View {
     }
 }
 
-/// A hearthis.at set as a card: tapping plays it, then the shelf's next sets.
+/// A DJ set as a card (hearthis.at, YouTube): tapping plays it, then the shelf's next sets.
 struct SetCard: View {
     @Environment(PlayerController.self) private var player
-    let set: DJSet
-    let shelf: [DJSet]
+    let track: Track
+    let shelf: [Track]
+    /// The channel or artist, then the genre or the views.
+    let detail: String
+    let shortDetail: String
+    /// The set's page on its site, and the menu item that opens it (not on Apple TV).
+    let page: (url: URL, label: String)?
+
+    init(set: DJSet, shelf: [DJSet]) {
+        track = set.track
+        self.shelf = shelf.map(\.track)
+        detail = [set.artist, set.genre].compactMap { $0 }.joined(separator: " · ")
+        shortDetail = set.artist
+        page = set.pageURL.map { ($0, "Ouvrir sur hearthis.at") }
+    }
+
+    init(set: YouTubeSet, shelf: [YouTubeSet]) {
+        track = set.track
+        self.shelf = shelf.map(\.track)
+        detail = [set.channel, set.views.map(Self.views)].compactMap { $0 }.joined(separator: " · ")
+        shortDetail = set.channel
+        page = (set.pageURL, "Ouvrir sur YouTube")
+    }
 
     var body: some View {
         Button {
-            let i = shelf.firstIndex(of: set) ?? 0
-            player.play(shelf.map(\.track), startAt: i)
+            let i = shelf.firstIndex { $0.id == track.id } ?? 0
+            player.play(shelf, startAt: i)
         } label: {
             VStack(alignment: .leading, spacing: 4 * Metrics.scale) {
-                ArtworkView(url: set.artworkURL, cornerRadius: HomeMetrics.posterRadius)
+                ArtworkView(url: track.artworkURL, cornerRadius: HomeMetrics.posterRadius)
                     .frame(width: Metrics.cardWidth, height: Metrics.cardWidth)
                     .modifier(FocusRing())
                     .overlay(alignment: .bottomTrailing) {
-                        Text(Self.length(set.duration))
+                        Text(Self.length(track.duration))
                             .font(MonoFont.caption)
                             .foregroundStyle(.white)
                             .padding(.horizontal, 6).padding(.vertical, 2)
@@ -171,21 +192,26 @@ struct SetCard: View {
                     }
                     .shadow(color: .black.opacity(0.35), radius: 6, y: 3)
                     .padding(.bottom, 8 * Metrics.scale)
-                CardTexts(name: set.title, detail: [set.artist, set.genre].compactMap { $0 }.joined(separator: " · "),
-                          shortDetail: set.artist, reservesLines: true)
+                CardTexts(name: track.title, detail: detail, shortDetail: shortDetail, reservesLines: true)
             }
             .frame(width: Metrics.cardWidth, alignment: .leading)
             .accessibilityElement(children: .combine)
         }
         .buttonStyle(MonoCardButtonStyle())
         .contextMenu {
-            TrackMenu(track: set.track)
+            TrackMenu(track: track)
             #if !os(tvOS)
-            if let url = set.pageURL {
-                Link(destination: url) { Label("Ouvrir sur hearthis.at", systemImage: "safari") }
+            if let page {
+                Link(destination: page.url) { Label(page.label, systemImage: "safari") }
             }
             #endif
         }
+    }
+
+    /// "1,2 M vues", "870 k vues".
+    static func views(_ count: Int) -> String {
+        let number = count.formatted(.number.notation(.compactName).locale(Locale(identifier: "fr_FR")))
+        return "\(number) \(count > 1 ? "vues" : "vue")"
     }
 
     /// "1 h 15" or "48 min".
