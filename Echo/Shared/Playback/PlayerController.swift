@@ -47,14 +47,20 @@ final class PlayerController {
         }
     }
 
-    private(set) var queue: [Track] = []
-    private(set) var index: Int?
+    private(set) var queue: [Track] = [] {
+        didSet { stateDirty = true }
+    }
+    private(set) var index: Int? {
+        didSet { stateDirty = true }
+    }
     private(set) var phase: Phase = .idle {
         didSet {
             #if os(macOS)
             // On every change to or from playing (a failure, a stall), not only with Now Playing.
             if (phase == .playing) != (oldValue == .playing) { updatePlaybackState() }
             #endif
+            // Paused or stopped: the position to come back to is saved now, not in 10 s.
+            if phase == .paused || phase == .idle { stateDirty = true }
         }
     }
     private(set) var elapsed: TimeInterval = 0 {
@@ -135,16 +141,22 @@ final class PlayerController {
         }
     }
     /// The artist a radio was started from; nil for an album or a list.
-    private(set) var radioName: String?
+    private(set) var radioName: String? {
+        didSet { stateDirty = true }
+    }
     /// Its catalog id: what the radio keeps coming back to as it grows.
     @ObservationIgnored private var radioArtistId: String?
     /// Tracks autoplay appended (by id): "add to queue" goes before them, and
     /// the queue shows them apart.
-    private(set) var autoplayIds: Set<String> = []
+    private(set) var autoplayIds: Set<String> = [] {
+        didSet { stateDirty = true }
+    }
     /// A radio is being put together (`startRadio`).
     private(set) var isStartingRadio = false
     /// The queue is in shuffled order; `originalQueue` keeps the order to go back to.
-    private(set) var isShuffled = false
+    private(set) var isShuffled = false {
+        didSet { stateDirty = true }
+    }
     /// Sleep timer: playback pauses at this time…
     private(set) var sleepDeadline: Date?
     /// …or at the end of the current track.
@@ -225,6 +237,18 @@ final class PlayerController {
     @ObservationIgnored private var bitrateCap: [String: Double] = [:]
     /// Where the track restarts once its lighter source plays.
     @ObservationIgnored private var resumeAt: (trackId: String, offset: TimeInterval)?
+    /// The queue saved at the last launch, paused, no source loaded yet: its
+    /// sound loads on the first Play (`resumeRestored`).
+    @ObservationIgnored private var isRestored = false
+    /// The restored track had played before the relaunch: in the history already.
+    @ObservationIgnored private var restoredWasCounted = false
+    /// The restored track loading after that first Play: `counted`, it is not
+    /// added to the history again (`startPlayback`).
+    @ObservationIgnored private var restoredPlay: (trackId: String, counted: Bool)?
+    /// The queue or the player's state changed since the last save (`persistIfNeeded`).
+    @ObservationIgnored private var stateDirty = false
+    /// The position last saved; -1: none.
+    @ObservationIgnored private var savedPosition: TimeInterval = -1
     /// YouTube, looked up alongside the track's torrents: it races them (the
     /// first ready plays), and plays when nothing else does.
     @ObservationIgnored private var youtubeLookup: YouTubeLookup?
@@ -375,8 +399,13 @@ final class PlayerController {
             player.volume = outputGain
         }
         #endif
+        // Here, not in a view: CarPlay, a widget or a shortcut may wake the app without a window.
+        restoreState()
         stallTimer = Self.timer(every: 1) { [weak self] in
-            MainActor.assumeIsolated { self?.watchStall() }
+            MainActor.assumeIsolated {
+                self?.watchStall()
+                self?.persistIfNeeded()
+            }
         }
     }
 
@@ -481,6 +510,7 @@ final class PlayerController {
         switch phase {
         case .playing: player.pause(); phase = .paused
         case .paused:
+            if isRestored, let i = index { resumeRestored(at: i); return }
             phase = .playing
             // YouTube's HLS paused past its URLs' expiry: fresh ones first (a file does not expire).
             if isYouTube, let i = index, let stream = youtubeHLS, stream.expires <= Date() { reopenYouTube(at: i) } else { player.play() }
@@ -492,8 +522,9 @@ final class PlayerController {
     func next() {
         guard let i = index else { return }
         // Left within its first 30 s while it played: a sign of taste. Not
-        // while it was still loading (the listener may just be impatient).
-        if let track = current, phase == .playing || phase == .paused, elapsed >= 1, elapsed < 30, duration > 60 {
+        // while it was still loading (the listener may just be impatient), nor
+        // restored and never played since the relaunch.
+        if let track = current, phase == .playing || phase == .paused, !isRestored, elapsed >= 1, elapsed < 30, duration > 60 {
             TasteStore.shared.recordSkip(track)
         }
         if let n = QueueOrder.skip(after: i, count: queue.count, repeat: repeatMode) { load(n) } else { continueAfterEnd(of: i) }
@@ -739,6 +770,8 @@ final class PlayerController {
             return
         }
         player.seek(to: CMTime(seconds: itemSeconds(clipStart + seconds), preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
+        // Still loading a track to resume (a lighter source, a restored queue): it starts there instead.
+        if playing == nil, let resume = resumeAt, resume.trackId == current?.id { resumeAt = (resume.trackId, seconds) }
         elapsed = seconds
         updateNowPlaying()
     }
@@ -757,6 +790,8 @@ final class PlayerController {
         clearTransition()
         player.removeAllItems()
         session.cancel(deleteData: false)
+        isRestored = false
+        restoredPlay = nil
         phase = .idle
         index = nil
         elapsed = 0
@@ -766,6 +801,70 @@ final class PlayerController {
         playing = nil
         updateNowPlaying()
         endLoadingTask()
+    }
+
+    // MARK: Saved state
+
+    /// The queue saved last time, paused where it was: nothing loads (no
+    /// network, no torrent) until the first Play.
+    private func restoreState() {
+        guard let saved = PlaybackStateStore.shared.load() else { return }
+        queue = saved.queue
+        index = saved.index
+        isShuffled = saved.isShuffled
+        originalQueue = saved.originalQueue
+        autoplayIds = Set(saved.autoplayIds)
+        radioName = saved.radio?.name
+        radioArtistId = saved.radio?.artistId
+        duration = saved.duration > 0 ? saved.duration : saved.queue[saved.index].duration
+        elapsed = saved.position
+        phase = .paused
+        isRestored = true
+        // Started before the relaunch (at 0 it was still loading, or the next one after a track's end).
+        restoredWasCounted = saved.position > 0
+        stateDirty = false
+        savedPosition = saved.position
+        log.info("Restored \(saved.queue.count, privacy: .public) tracks, paused at \(Int(saved.position), privacy: .public) s of \(saved.queue[saved.index].title, privacy: .public)")
+        updateRemoteModes()
+        updateNowPlaying()
+    }
+
+    /// The first Play after a restore: the track loads, from where it was.
+    private func resumeRestored(at i: Int) {
+        let track = queue[i]
+        let offset = elapsed
+        let length = duration
+        // Before `load`, which keeps it for this track.
+        if offset > 0 { resumeAt = (track.id, offset) }
+        restoredPlay = (track.id, restoredWasCounted)
+        load(i)
+        // The scrub bar stays where it was while it loads (a set's length may be unknown to the catalog).
+        elapsed = offset
+        if duration <= 0 { duration = length }
+        updateNowPlaying()
+    }
+
+    /// Saves at most once a second when the queue changes, every 10 s while playing.
+    private func persistIfNeeded() {
+        guard stateDirty || abs(elapsed - savedPosition) >= (phase == .playing ? 10 : 1) else { return }
+        persistNow()
+    }
+
+    /// Saves the queue and position now (the app leaving the foreground, quitting).
+    func persistNow(synchronously: Bool = false) {
+        guard stateDirty || elapsed != savedPosition else {
+            // Nothing new: the write under way still ends before the app does.
+            if synchronously { PlaybackStateStore.shared.finishWrites() }
+            return
+        }
+        stateDirty = false
+        savedPosition = elapsed
+        let radio: PlaybackSnapshot.Radio?
+        if let name = radioName, let id = radioArtistId { radio = .init(name: name, artistId: id) } else { radio = nil }
+        let snapshot = PlaybackSnapshot.make(queue: queue, index: index, elapsed: elapsed, duration: duration,
+                                             pendingResume: resumeAt, isShuffled: isShuffled, originalQueue: originalQueue,
+                                             autoplayIds: autoplayIds, radio: radio)
+        PlaybackStateStore.shared.save(snapshot, synchronously: synchronously)
     }
 
     // MARK: Loading
@@ -795,6 +894,11 @@ final class PlayerController {
         }
         clearTransition()
         player.removeAllItems()
+        isRestored = false
+        // A restored track loaded again while it loads (shuffle, radio) keeps its marker, like `resumeAt`.
+        if restoredPlay?.trackId != queue[i].id { restoredPlay = nil }
+        // A position to resume of another track (skipped to while it loaded): dropped.
+        if let resume = resumeAt, resume.trackId != queue[i].id { resumeAt = nil }
         index = i
         elapsed = 0
         clipStart = 0
@@ -1932,8 +2036,14 @@ final class PlayerController {
         if sourceName != YouTubeSource.sourceName { cancelYouTubeFileBuild() }
         unavailable.remove(track.id)
         failedInQueue.remove(track.id)
-        // Resumed from another source (lighter, YouTube): the same play, already counted.
-        if resumeAt?.trackId != track.id {
+        let restored = restoredPlay?.trackId == track.id ? restoredPlay : nil
+        restoredPlay = nil
+        if restored?.counted == true {
+            // Restored after a relaunch, in the history already: only the time heard from here counts.
+            ScrobbleCenter.shared.trackStarted(self.current ?? track)
+            StatsStore.shared.trackStarted(self.current ?? track)
+        } else if resumeAt?.trackId != track.id || restored != nil {
+            // Not when resumed from another source (lighter, YouTube): the same play, already counted.
             LibraryStore.shared.update { $0.recordPlay(self.current ?? track) }
             ScrobbleCenter.shared.trackStarted(self.current ?? track)
             StatsStore.shared.trackStarted(self.current ?? track)
