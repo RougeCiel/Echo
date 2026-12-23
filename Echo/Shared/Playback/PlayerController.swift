@@ -836,8 +836,8 @@ final class PlayerController {
         let length = duration
         // Before `load`, which keeps it for this track.
         if offset > 0 { resumeAt = (track.id, offset) }
-        load(i)
         restoredPlay = (track.id, restoredWasCounted)
+        load(i)
         // The scrub bar stays where it was while it loads (a set's length may be unknown to the catalog).
         elapsed = offset
         if duration <= 0 { duration = length }
@@ -895,7 +895,8 @@ final class PlayerController {
         clearTransition()
         player.removeAllItems()
         isRestored = false
-        restoredPlay = nil
+        // A restored track loaded again while it loads (shuffle, radio) keeps its marker, like `resumeAt`.
+        if restoredPlay?.trackId != queue[i].id { restoredPlay = nil }
         // A position to resume of another track (skipped to while it loaded): dropped.
         if let resume = resumeAt, resume.trackId != queue[i].id { resumeAt = nil }
         index = i
