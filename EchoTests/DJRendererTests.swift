@@ -69,7 +69,7 @@ final class DJRendererTests: XCTestCase {
         XCTAssertTrue(DJCheck.faults(weak).contains { $0.contains("LU") })
 
         var heavy = take
-        heavy.outgoing = vDSP.add(take.outgoing, take.incoming)
+        vDSP.add(take.outgoing, take.incoming, result: &heavy.outgoing)
         XCTAssertTrue(DJCheck.faults(heavy).contains { $0.contains("two basses") })
     }
 
@@ -94,7 +94,7 @@ final class DJRendererTests: XCTestCase {
 
     func testLimiterHoldsTheCeilingAndLeavesTheRestAlone() {
         let x = (0..<44_100).map { i in Float(sin(Double(i) * 0.05)) * (i > 20_000 && i < 24_000 ? 1.4 : 0.8) }
-        var channels = [x, x]
+        var channels = [DJSamples(x), DJSamples(x)]
         let gain = DJEffects.limit(&channels, rate: 44_100) { _ in 1 }
         XCTAssertLessThanOrEqual(vDSP.maximumMagnitude(channels[0]), 1.0001)
         XCTAssertEqual(Array(channels[0][..<19_000]), Array(x[..<19_000]))
@@ -102,7 +102,7 @@ final class DJRendererTests: XCTestCase {
 
         // A quarter of the rate, off the samples: they read 0.71 of its real height.
         let tone = (0..<44_100).map { Float(1.3 * sin(Double($0) * .pi / 2 + .pi / 4)) }
-        var hidden = [tone]
+        var hidden = [DJSamples(tone)]
         _ = DJEffects.limit(&hidden, rate: 44_100, top: 1) { _ in 0.95 }
         XCTAssertEqual(vDSP.maximumMagnitude(hidden[0][4410..<39_690]), 0.707, accuracy: 0.03)
     }
@@ -112,11 +112,11 @@ final class DJRendererTests: XCTestCase {
         var x = [Float](repeating: 0, count: 300_000)
         for k in 0..<17 { for i in 0..<4000 { x[k * 17_000 + 2000 + i] = Float(sin(Double(i) * 0.02) * exp(-Double(i) / 900)) } }
         let places = (0..<17).map { $0 * 17_000 + 2000 }
-        let y = DJStretch.wsola([x], count: 270_000, attacks: places) { $0 * 1.05 }[0]
+        let y = DJStretch.wsola([DJSamples(x)], count: 270_000, attacks: places) { $0 * 1.05 }[0]
         // Where a kick first gets loud.
         func rise(_ x: [Float], near at: Int) -> Int? { (at - 400..<at + 400).first { abs(x[$0]) > 0.5 }.map { $0 - at } }
         for place in places[1..<15] {
-            let own = try XCTUnwrap(rise(x, near: place)), heard = try XCTUnwrap(rise(y, near: Int(Double(place) / 1.05)))
+            let own = try XCTUnwrap(rise(x, near: place)), heard = try XCTUnwrap(rise([Float](y), near: Int(Double(place) / 1.05)))
             // 2 ms: under what makes two kicks at once sound double.
             XCTAssertLessThanOrEqual(abs(heard - own), 88)
         }
@@ -130,12 +130,12 @@ final class DJRendererTests: XCTestCase {
         return (try XCTUnwrap(plans.first), request)
     }
 
-    private func apart(_ x: [Float], _ y: [Float], gain: Float) -> Float {
+    private func apart(_ x: DJSamples, _ y: DJSamples, gain: Float) -> Float {
         vDSP.maximumMagnitude(vDSP.subtract(vDSP.multiply(gain, x), y))
     }
 
-    private func shifted(_ x: [Float], _ seconds: Double) -> [Float] {
+    private func shifted(_ x: DJSamples, _ seconds: Double) -> DJSamples {
         let n = Int(seconds * DJFixture.rate)
-        return [Float](repeating: 0, count: n) + x.dropLast(n)
+        return DJSamples([Float](repeating: 0, count: n) + x.dropLast(n))
     }
 }

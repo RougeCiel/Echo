@@ -14,7 +14,7 @@ final class DJReader {
 
     /// Two channels, silent before the start and after the end.
     func read(_ start: Int, _ count: Int) throws -> DJWindow {
-        var out = [[Float]](repeating: [Float](repeating: 0, count: max(0, count)), count: 2)
+        var out = (0..<2).map { _ in DJSamples(zeros: count) }
         try stream(from: max(0, start), to: start + count) { buffer, at, frames in
             let mono = Int(buffer.format.channelCount) == 1
             for c in 0..<2 {
@@ -66,12 +66,12 @@ struct DJTake {
     var seam: Int
     /// The incoming file's sample of its drop.
     var source: Int
-    var mix: [[Float]]
+    var mix: [DJSamples]
     /// Each side alone, one channel, before the limiter; `effects` has the echoes, `voice` the announced phrase, both empty without any.
-    var outgoing: [Float]
-    var incoming: [Float]
-    var voice: [Float]
-    var effects: [Float]
+    var outgoing: DJSamples
+    var incoming: DJSamples
+    var voice: DJSamples
+    var effects: DJSamples
     /// The limiter's gain, every `DJCurve.step` samples.
     var limiter: [Float]
     /// Gains of each side (linear), and the outgoing's once at the incoming's level.
@@ -82,6 +82,8 @@ struct DJTake {
     var groove: Double
     /// Samples of outgoing left untouched at the start.
     var untouched: Int
+    /// The beats two pieces of a deck are joined on, in samples.
+    var edits: [Int] = []
 }
 
 /// Makes a plan heard: the lanes of `DJScore`, mixed in one file.
@@ -102,7 +104,7 @@ enum DJRenderer {
     }
 
     static func mix(_ plan: DJPlan, request: DJRequest, outgoing: DJReader, incoming: DJReader) throws -> (DJTake, DJBridge) {
-        let rate = incoming.rate, tempo = DJTempo(from: plan.outgoing, to: plan.incoming)
+        let rate = incoming.rate, plan = try steady(plan), tempo = DJTempo(from: plan.outgoing, to: plan.incoming)
         var clock = DJClock(rate: rate, beat: plan.incoming.beat * rate)
         if tempo.rate == nil {
             clock.before = tempo.beat * rate
@@ -154,7 +156,7 @@ enum DJRenderer {
         warp.settle()
 
         let hand = Int(DJBridge.handover * rate), end = Int(clock.sample(last))
-        var quiet = 0, main: [[Float]] = []
+        var quiet = 0, main: [DJSamples] = []
         for attempt in 0..<2 {
             // The bridge starts in the quietest 20 ms of a beat, the outgoing untouched for 4 beats at least.
             let from = max(raw.start + 64, Int(warp.source(warp.rampStart) - (DJPlanner.lead - 0.5) * tempo.beat * rate))
@@ -164,9 +166,15 @@ enum DJRenderer {
             // The outgoing as it would run without any move.
             let ramp = Int(warp.rampStart.rounded(.up))
             let attacks = tempo.rate.map { abs($0 - 1) > 0.0001 } == true && !warp.isPitched ? kicks(heard, warp: warp, raw: raw, clock: clock, last: last) : []
-            main = raw.channels.map { Array($0[quiet - raw.start..<ramp + warp.whole - raw.start]) }
+            main = []
             let bent = warp.bend(raw, from: ramp, count: end - ramp, attacks: attacks)
-            for c in 0..<2 { main[c].append(contentsOf: bent[c]) }
+            main = zip(raw.channels, bent).map { own, bent in
+                var x = DJSamples()
+                x.reserve(ramp + warp.whole - quiet + bent.count)
+                x.append(own[quiet - raw.start..<ramp + warp.whole - raw.start])
+                x.append(bent)
+                return x
+            }
             guard attempt == 0, tempo.rate != nil, ours != nil, theirs != nil else { break }
             // Measured again once at the incoming's tempo, where the two meet: what is left is taken off.
             let left = gap(DJWindow(start: quiet - warp.whole, channels: main), plan: plan, clock: clock, coming: inWindow, source: source)
@@ -194,15 +202,16 @@ enum DJRenderer {
                         voice: voice, warp: warp, readers: (outgoing, incoming), late: (ours ?? 0, theirs ?? 0))
         main = []
 
-        var mix = [[Float]](repeating: [Float](repeating: 0, count: count), count: 2)
+        var mix = (0..<2).map { _ in DJSamples(zeros: count) }
         // Empty until something is heard in them.
-        var stems = [[Float]](repeating: [], count: 4)
-        func note(_ stem: Int, _ x: [Float], at: Int) {
-            if stems[stem].isEmpty { stems[stem] = [Float](repeating: 0, count: count) }
+        var stems = [DJSamples](repeating: [], count: 4)
+        func note(_ stem: Int, _ x: DJSamples, at: Int) {
+            if stems[stem].isEmpty { stems[stem] = DJSamples(zeros: count) }
             stems[stem].add(x, at: at, gain: 0.5)
         }
         let opening = clock.beats(at: Double(start))
-        for lane in DJScore.lanes(plan, open: opening, hook: plan.hook, phrase: voice?.phrase) {
+        let lanes = DJScore.lanes(plan, open: opening, hook: plan.hook, phrase: voice?.phrase)
+        for lane in lanes {
             if Task.isCancelled { throw CancellationError() }
             guard let first = lane.cuts.map(\.at).min(), let final = lane.cuts.map({ $0.at + $0.beats }).max() else { continue }
             let a = max(start, Int(clock.sample(first)) - 512), b = min(seam, Int(clock.sample(max(final, lane.sends.map(\.until).max() ?? final))) + 512)
@@ -226,9 +235,13 @@ enum DJRenderer {
                 mix[c].add(x, at: a - start)
                 note(lane.deck == .outgoing ? 0 : lane.deck == .voice ? 2 : 1, x, at: a - start)
                 for send in lane.sends {
-                    let wet = effect(send, on: x, start: a, channel: c, clock: clock)
-                    mix[c].add(wet, at: a - start)
-                    note(3, wet, at: a - start)
+                    // Only while something goes in or rings: the rest is silence.
+                    let from = max(0, Int(clock.sample(send.from)) - a - 1024) / DJCurve.step * DJCurve.step
+                    let to = min(x.count, Int(clock.sample(send.until)) - a + 1024)
+                    guard to > from else { continue }
+                    let wet = effect(send, on: DJSamples(x[from..<to]), start: a + from, channel: c, clock: clock)
+                    mix[c].add(wet, at: a + from - start)
+                    note(3, wet, at: a + from - start)
                 }
             }
         }
@@ -244,11 +257,30 @@ enum DJRenderer {
 
         let take = DJTake(plan: plan, clock: clock, drop: -start, seam: count, source: source, mix: mix, outgoing: stems[0], incoming: stems[1],
                           voice: stems[2], effects: stems[3], limiter: limiter, outgoingGain: base, incomingGain: trim, ride: settled, groove: ourLevel + settled,
-                          untouched: rampStart - start)
+                          untouched: rampStart - start,
+                          edits: Set(lanes.flatMap { $0.cuts.flatMap { [$0.at, $0.at + $0.beats] } }.map { Int(clock.sample($0).rounded()) - start }).sorted())
         let bridge = DJBridge(recipe: plan.recipe, file: request.incoming, exit: Double(quiet) / rate, drop: Double(-start) / rate,
                               verbatim: Double(count) / rate, shift: Double(source + start) / rate, trimDB: Float(trimDB),
                               outgoingTimes: times(plan, warp: warp, start: start, clock: clock))
         return (take, bridge)
+    }
+
+    /// The plan with, for each track, the one tempo and phase of the part
+    /// that will be heard. A track whose tempo sways is bent like the others
+    /// if it holds still enough there.
+    private static func steady(_ plan: DJPlan) throws -> DJPlan {
+        guard !plan.outgoing.anchors.isEmpty || !plan.incoming.anchors.isEmpty else { return plan }
+        let tail = Double(DJPlanner.tail(plan.recipe)), tempo = DJTempo(from: plan.outgoing, to: plan.incoming)
+        let head = Double(plan.beats + DJPlanner.steady(plan.recipe) + plan.rampBeats) + DJPlanner.lead
+        let out = plan.outgoing.straight(from: plan.target - head * tempo.beat, to: plan.target + (plan.recipe == .doubleDrop ? 30 : 1) * tempo.beat)
+        let inc = plan.incoming.straight(from: plan.drop - Double(max(16, plan.beats)) * plan.incoming.beat, to: plan.drop + tail * plan.incoming.beat)
+        guard max(out.apart, inc.apart) <= 0.004 else { throw DJRefusal(String(format: "the beat sways by %.1f ms there", max(out.apart, inc.apart) * 1000)) }
+        var plan = plan
+        // Its own beat again: the planner counted from a drop at the usual tempo.
+        if tempo.rate != nil, !plan.outgoing.anchors.isEmpty { plan.target = out.track.time(ofBeat: out.track.beat(at: plan.target).rounded()) }
+        plan.outgoing = out.track
+        plan.incoming = inc.track
+        return plan
     }
 
     /// How late the outgoing's kicks still are against the incoming's, in
@@ -302,7 +334,7 @@ enum DJRenderer {
         guard to > from else { return -10 }
         var sum = [Float](repeating: 0, count: beats.count)
         for channel in x.channels {
-            let y = DJEffects.weighted(Array(channel[from..<to]), rate: rate)
+            let y = DJEffects.weighted(channel[from..<to], rate: rate)
             for (i, beat) in beats.enumerated() { sum[i] += DJEffects.energy(y, place(beat) - from, place(beat + 1) - from) / 2 }
         }
         return DJEffects.dB(sum.reduce(0, +) / Float(sum.count))
@@ -310,7 +342,7 @@ enum DJRenderer {
 
     /// Two tracks and their effects add up: the faders come down beat by beat
     /// where the limiter alone would crush them, and back up on the drop.
-    private static func settle(_ mix: inout [[Float]], _ stems: inout [[Float]], under ceiling: Float, before drop: Int, beats: Int, clock: DJClock) {
+    private static func settle(_ mix: inout [DJSamples], _ stems: inout [DJSamples], under ceiling: Float, before drop: Int, beats: Int, clock: DJClock) {
         let start = -drop
         let need = (-beats..<0).map { beat -> Double in
             let a = max(0, Int(clock.sample(Double(beat))) + drop), b = min(mix[0].count, Int(clock.sample(Double(beat + 1))) + drop - 256)
@@ -336,10 +368,10 @@ enum DJRenderer {
         return found
     }
 
-    private static func effect(_ send: DJSend, on x: [Float], start: Int, channel: Int, clock: DJClock) -> [Float] {
+    private static func effect(_ send: DJSend, on x: DJSamples, start: Int, channel: Int, clock: DJClock) -> DJSamples {
         var input = x
         DJEffects.fade(&input, gainDB: DJCurve([(send.from, -80), (send.from, send.level), (send.to, send.level), (send.to, -80)]), start: start, clock: clock)
-        var wet: [Float]
+        var wet: DJSamples
         if let seconds = send.room {
             let thin = DJEffects.filter(input, DJEffects.section(highPass: true, cutoff: send.lowCut, q: 0.7071, rate: clock.rate))
             wet = DJEffects.room(thin, seconds: seconds, side: channel, rate: clock.rate)
@@ -410,9 +442,9 @@ enum DJRenderer {
             return t + Double(whole) + rest * (2 * u / ramp - u * u / ramp / ramp) + (rate - 1) * u * u / (2 * ramp)
         }
 
-        func bend(_ raw: DJWindow, from: Int, count: Int, attacks: [Int]) -> [[Float]] {
+        func bend(_ raw: DJWindow, from: Int, count: Int, attacks: [Int]) -> [DJSamples] {
             let shift = Double(raw.start)
-            if rate == 1, rest == 0 { return raw.channels.map { Array($0[from + whole - raw.start..<from + whole - raw.start + count]) } }
+            if rate == 1, rest == 0 { return raw.channels.map { DJSamples($0[from + whole - raw.start..<from + whole - raw.start + count]) } }
             if isPitched || attacks.isEmpty { return DJStretch.varispeed(raw.channels, count: count) { source(Double(from) + $0) - shift } }
             return DJStretch.wsola(raw.channels, count: count, attacks: attacks) { source(Double(from) + $0) - shift }
         }
@@ -442,8 +474,8 @@ enum DJRenderer {
         }
 
         /// The cuts of a lane one after the other, joined over 3 ms just before each beat.
-        func assemble(_ lane: DJLane, channel c: Int, from a: Int, to b: Int) throws -> [Float] {
-            var out = [Float](repeating: 0, count: b - a)
+        func assemble(_ lane: DJLane, channel c: Int, from a: Int, to b: Int) throws -> DJSamples {
+            var out = DJSamples(zeros: b - a)
             let lead = Int(clock.lead), fade = Int(clock.fade)
             for cut in lane.cuts {
                 let at = Int(clock.sample(cut.at).rounded()), end = Int(clock.sample(cut.at + cut.beats).rounded())
@@ -480,7 +512,7 @@ enum DJRenderer {
                     let raw = try readers.incoming.read(from - 2048, Int(8 * clock.beat) + 4096), kicks = DJAttacks(raw.mono, rate: clock.rate)
                     let own = kicks.offset((0..<8).map { 2048 + Double($0) * clock.beat }, within: 0.02 * clock.rate) ?? late.incoming
                     let off = Int(max(-1024, min(1024, own - late.incoming)))
-                    return DJWindow(start: 0, channels: raw.channels.map { Array($0[(1536 + off)...]) })
+                    return DJWindow(start: 0, channels: raw.channels.map { DJSamples($0[(1536 + off)...]) })
                 }
                 return (window, 512 - at)
             case .outgoing:
@@ -600,8 +632,8 @@ private extension DJWindow {
     func energy(_ from: Int, _ count: Int) -> Float { channels.map { DJEffects.energy($0, from, from + count) }.reduce(0, +) }
 }
 
-private extension [Float] {
-    mutating func add(_ x: [Float], at: Int, gain: Float = 1) {
+private extension DJSamples {
+    mutating func add(_ x: DJSamples, at: Int, gain: Float = 1) {
         let from = Swift.max(0, -at), n = Swift.min(x.count, count - at) - from
         guard n > 0 else { return }
         withUnsafeMutableBufferPointer { out in

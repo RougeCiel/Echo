@@ -5,7 +5,7 @@ import AVFoundation
 enum DJVoice {
     struct Take {
         /// Sample 0 is where the voice comes in, less `head`.
-        var channels: [[Float]]
+        var channels: [DJSamples]
         var head: Int
         var phrase: DJPhrase
         /// Mean energy while it speaks.
@@ -68,12 +68,12 @@ enum DJVoice {
             spoken += DJEffects.energy(mono, w.from * hop, w.to * hop) * Float(w.to - w.from)
             count += Float(w.to - w.from)
         }
-        return Take(channels: voice.map { Array($0[a..<b]) }, head: zero - a, phrase: phrase, energy: spoken / max(1, count))
+        return Take(channels: voice.map { DJSamples($0[a..<b]) }, head: zero - a, phrase: phrase, energy: spoken / max(1, count))
     }
 
     #if !os(tvOS)
     /// The system's voice isolation, offline; nil when it is missing.
-    static func isolate(_ channels: [[Float]], rate: Double) -> [[Float]]? {
+    static func isolate(_ channels: [DJSamples], rate: Double) -> [DJSamples]? {
         let n = channels[0].count
         let kind = AudioComponentDescription(componentType: kAudioUnitType_Effect, componentSubType: kAudioUnitSubType_AUSoundIsolation,
                                              componentManufacturer: kAudioUnitManufacturer_Apple, componentFlags: 0, componentFlagsMask: 0)
@@ -103,12 +103,12 @@ enum DJVoice {
         player.play()
         // Its delay is a fraction of a sample over a whole number: rounded, 11 µs at most, it only plays words.
         let delay = Int((effect.auAudioUnit.latency * rate).rounded())
-        var out = [[Float]](repeating: [], count: 2)
+        var out = [DJSamples](repeating: [], count: 2)
         while out[0].count < n + delay {
             guard !Task.isCancelled, (try? engine.renderOffline(4096, to: output)) == .success, output.frameLength > 0 else { return nil }
-            for c in 0..<2 { out[c].append(contentsOf: UnsafeBufferPointer(start: output.floatChannelData![c], count: Int(output.frameLength))) }
+            for c in 0..<2 { out[c].append(UnsafeBufferPointer(start: output.floatChannelData![c], count: Int(output.frameLength))) }
         }
-        return out.map { Array($0[delay..<delay + n]) }
+        return out.map { DJSamples($0[delay..<delay + n]) }
     }
     #endif
 }

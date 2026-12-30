@@ -70,48 +70,58 @@ enum DJEffects {
         return [edge / a0, (highPass ? -2 : 2) * edge / a0, edge / a0, -2 * c / a0, (1 - alpha) / a0]
     }
 
-    static func filter(_ x: [Float], _ sections: [Double]) -> [Float] {
-        guard !x.isEmpty, let setup = vDSP_biquad_CreateSetup(sections, vDSP_Length(sections.count / 5)) else { return x }
-        defer { vDSP_biquad_DestroySetup(setup) }
-        var state = [Float](repeating: 0, count: 2 * (sections.count / 5) + 2), y = [Float](repeating: 0, count: x.count)
-        vDSP_biquad(setup, &state, x, 1, &y, 1, vDSP_Length(x.count))
+    static func filter(_ x: some AccelerateBuffer<Float>, _ sections: [Double]) -> DJSamples {
+        var y = DJSamples(x)
+        filter(&y, sections)
         return y
+    }
+
+    private static func filter(_ x: inout DJSamples, _ sections: [Double]) {
+        guard !x.isEmpty, let setup = vDSP_biquad_CreateSetup(sections, vDSP_Length(sections.count / 5)) else { return }
+        defer { vDSP_biquad_DestroySetup(setup) }
+        var state = [Float](repeating: 0, count: 2 * (sections.count / 5) + 2)
+        x.withUnsafeMutableBufferPointer { vDSP_biquad(setup, &state, $0.baseAddress!, 1, $0.baseAddress!, 1, vDSP_Length($0.count)) }
     }
 
     /// Low-pass without any delay (forward then backward, 48 dB/octave): what is
     /// left, `x - low`, sums back to `x` exactly.
-    static func low(_ x: [Float], cutoff: Double, rate: Double) -> [Float] {
+    static func low(_ x: some AccelerateBuffer<Float>, cutoff: Double, rate: Double) -> DJSamples {
         let sections = section(highPass: false, cutoff: cutoff, q: 0.5412, rate: rate)
             + section(highPass: false, cutoff: cutoff, q: 1.3066, rate: rate)
-        var y = filter(x, sections)
-        vDSP_vrvrs(&y, 1, vDSP_Length(y.count))
-        y = filter(y, sections)
-        vDSP_vrvrs(&y, 1, vDSP_Length(y.count))
+        var y = DJSamples(x)
+        for _ in 0..<2 {
+            filter(&y, sections)
+            y.withUnsafeMutableBufferPointer { if let p = $0.baseAddress { vDSP_vrvrs(p, 1, vDSP_Length($0.count)) } }
+        }
         return y
     }
 
     /// The three knobs of a DJ mixer, in dB (-60 and below: off). Untouched where all are at 0.
-    static func equalize(_ x: inout [Float], low lowKnob: DJCurve?, mid midKnob: DJCurve?, high highKnob: DJCurve?, start: Int, clock: DJClock) {
+    static func equalize(_ x: inout DJSamples, low lowKnob: DJCurve?, mid midKnob: DJCurve?, high highKnob: DJCurve?, start: Int, clock: DJClock) {
         guard lowKnob != nil || midKnob != nil || highKnob != nil, !x.isEmpty else { return }
         let n = x.count, flat = DJCurve([(0, 0)])
         let knobs = [lowKnob ?? flat, midKnob ?? flat, highKnob ?? flat].map { curve in
             curve.values(start: start, count: n, clock: clock).map { $0 <= -60 ? 0 : gain($0) }
         }
+        if knobs.allSatisfy({ $0.allSatisfy { $0 == 1 } }) { return }
+        // Whole, not piece by piece: filtered backwards too, a piece would round otherwise than its neighbours.
         let lows = low(x, cutoff: 150, rate: clock.rate)
         let body = midKnob == nil && highKnob == nil ? nil : low(x, cutoff: 2500, rate: clock.rate)
-        for block in 0...(n - 1) / DJCurve.step {
-            let a = knobs.map { $0[block] }, b = knobs.map { $0[block + 1] }
-            if a == [1, 1, 1], b == a { continue }
-            for i in block * DJCurve.step..<min(n, (block + 1) * DJCurve.step) {
-                let t = Float(i - block * DJCurve.step) / Float(DJCurve.step)
-                let gl = a[0] + (b[0] - a[0]) * t, gm = a[1] + (b[1] - a[1]) * t, gh = a[2] + (b[2] - a[2]) * t
-                if let body { x[i] = gl * lows[i] + gm * (body[i] - lows[i]) + gh * (x[i] - body[i]) } else { x[i] += (gl - 1) * lows[i] }
+        x.withUnsafeMutableBufferPointer { x in
+            for block in 0...(n - 1) / DJCurve.step {
+                let a = knobs.map { $0[block] }, b = knobs.map { $0[block + 1] }
+                if a == [1, 1, 1], b == a { continue }
+                for i in block * DJCurve.step..<min(n, (block + 1) * DJCurve.step) {
+                    let t = Float(i - block * DJCurve.step) / Float(DJCurve.step)
+                    let gl = a[0] + (b[0] - a[0]) * t, gm = a[1] + (b[1] - a[1]) * t, gh = a[2] + (b[2] - a[2]) * t
+                    if let body { x[i] = gl * lows[i] + gm * (body[i] - lows[i]) + gh * (x[i] - body[i]) } else { x[i] += (gl - 1) * lows[i] }
+                }
             }
         }
     }
 
     /// The filter knob: 24 dB/octave with some resonance, its cutoff moving (Hz; 20 and below: off, `x` untouched).
-    static func highPass(_ x: inout [Float], cutoff: DJCurve, start: Int, clock: DJClock) {
+    static func highPass(_ x: inout DJSamples, cutoff: DJCurve, start: Int, clock: DJClock) {
         let n = x.count, hz = cutoff.values(start: start, count: n, clock: clock, log: true)
         var s = (0.0, 0.0, 0.0, 0.0), wet = 0.0
         // Turned on and off over 2 ms: its delay in the lows would click.
@@ -140,7 +150,7 @@ enum DJEffects {
         }
     }
 
-    static func fade(_ x: inout [Float], gainDB: DJCurve, start: Int, clock: DJClock) {
+    static func fade(_ x: inout DJSamples, gainDB: DJCurve, start: Int, clock: DJClock) {
         guard !x.isEmpty else { return }
         let g = gainDB.values(start: start, count: x.count, clock: clock).map { $0 <= -60 ? 0 : gain($0) }
         for block in 0...(x.count - 1) / DJCurve.step where g[block] != 1 || g[block + 1] != 1 {
@@ -153,11 +163,11 @@ enum DJEffects {
     // MARK: Echo and room
 
     /// Repeats only, not the input. Each one is duller and thinner than the last.
-    static func echo(_ x: [Float], delay: Int, feedback: Float, lowCut: Double, highCut: Double, rate: Double) -> [Float] {
+    static func echo(_ x: DJSamples, delay: Int, feedback: Float, lowCut: Double, highCut: Double, rate: Double) -> DJSamples {
         guard delay > 0 else { return x }
         let hp = section(highPass: true, cutoff: lowCut, q: 0.7071, rate: rate).map(Float.init)
         let lp = section(highPass: false, cutoff: highCut, q: 0.7071, rate: rate).map(Float.init)
-        var out = [Float](repeating: 0, count: x.count), s: (Float, Float, Float, Float) = (0, 0, 0, 0)
+        var out = DJSamples(zeros: x.count), s: (Float, Float, Float, Float) = (0, 0, 0, 0)
         guard x.count > delay else { return out }
         for i in delay..<x.count {
             let v = x[i - delay] + feedback * out[i - delay]
@@ -173,8 +183,8 @@ enum DJEffects {
     }
 
     /// A short room (four combs, two all-passes), wet only. `side` spreads the two channels.
-    static func room(_ x: [Float], seconds: Double, side: Int, rate: Double) -> [Float] {
-        var out = [Float](repeating: 0, count: x.count)
+    static func room(_ x: DJSamples, seconds: Double, side: Int, rate: Double) -> DJSamples {
+        var out = DJSamples(zeros: x.count)
         for ms in [29.7, 37.1, 41.1, 43.7] {
             let d = Int(ms / 1000 * rate) + side * 23, g = Float(pow(10, -3 * Double(d) / rate / seconds))
             guard x.count > d else { continue }
@@ -204,7 +214,7 @@ enum DJEffects {
     /// lower than it: elsewhere the files pass untouched. The gain is down 3 ms
     /// before a peak and comes back within 60 ms. Returns it every
     /// `DJCurve.step` samples (the lowest of each).
-    static func limit(_ channels: inout [[Float]], rate: Double, top: Float = .infinity, ceiling: (Int) -> Float) -> [Float] {
+    static func limit(_ channels: inout [DJSamples], rate: Double, top: Float = .infinity, ceiling: (Int) -> Float) -> [Float] {
         let n = channels[0].count, step = DJCurve.step
         var need = [Float](repeating: 1, count: n / step + 1), fine = [Float](repeating: 0, count: step)
         // What a converter draws a quarter, a half and three quarters of the way to the next sample.
@@ -261,14 +271,14 @@ enum DJEffects {
     // MARK: Loudness
 
     /// Weighted as BS.1770 does: what 0 LU means here is only its difference with another.
-    static func weighted(_ x: [Float], rate: Double) -> [Float] {
+    static func weighted(_ x: some AccelerateBuffer<Float>, rate: Double) -> DJSamples {
         let k = tan(Double.pi * 1681.97 / rate), vh = pow(10, 3.99984 / 20), vb = pow(vh, 0.49967), a0 = 1 + k / 0.70718 + k * k
         let shelf = [(vh + vb * k / 0.70718 + k * k) / a0, 2 * (k * k - vh) / a0, (vh - vb * k / 0.70718 + k * k) / a0,
                      2 * (k * k - 1) / a0, (1 - k / 0.70718 + k * k) / a0]
         return filter(x, shelf + section(highPass: true, cutoff: 38.1355, q: 0.50033, rate: rate))
     }
 
-    static func energy(_ x: [Float], _ from: Int, _ to: Int) -> Float {
+    static func energy(_ x: some AccelerateBuffer<Float>, _ from: Int, _ to: Int) -> Float {
         let a = max(0, from), b = min(x.count, to)
         guard b > a else { return 0 }
         var e: Float = 0

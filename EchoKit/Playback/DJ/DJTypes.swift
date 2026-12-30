@@ -9,7 +9,7 @@ import Foundation
 /// (sample 0 is 0 s, for AVAudioFile as for AVPlayer).
 public struct DJTrack: Codable, Equatable, Sendable {
     /// Raised when the analysis changes: older ones are worked out again.
-    public static let version = 1
+    public static let version = 2
 
     public var version = DJTrack.version
     public var sampleRate: Double
@@ -44,10 +44,16 @@ public struct DJTrack: Codable, Equatable, Sendable {
     public var hooks: [DJClip]
     /// 0…11 (C…B), minor or not; nil: unclear.
     public var key: DJKey?
+    /// Where beats strike when the tempo sways (a band, a vinyl), `bpm` and
+    /// `firstBeat` then only its average; empty: a clock, as nearly always.
+    public var anchors: [DJAnchor]
+    /// The voice detector was refused (it may be in the background): to be heard again.
+    public var voiceless: Bool
 
     public init(sampleRate: Double, duration: Double, musicStart: Double, musicEnd: Double, bpm: Double, firstBeat: Double,
                 refusal: String? = nil, drops: [DJDrop] = [], kick: [Bool] = [], bands: [[Float]] = [], level: [Float] = [],
-                vocal: [Float] = [], groove: Float = 0, peak: Float = 1, phrases: [DJClip] = [], hooks: [DJClip] = [], key: DJKey? = nil) {
+                vocal: [Float] = [], groove: Float = 0, peak: Float = 1, phrases: [DJClip] = [], hooks: [DJClip] = [], key: DJKey? = nil,
+                anchors: [DJAnchor] = [], voiceless: Bool = false) {
         self.sampleRate = sampleRate
         self.duration = duration
         self.musicStart = musicStart
@@ -65,11 +71,61 @@ public struct DJTrack: Codable, Equatable, Sendable {
         self.phrases = phrases
         self.hooks = hooks
         self.key = key
+        self.anchors = anchors
+        self.voiceless = voiceless
     }
 
+    /// Seconds per beat, on average when the tempo sways.
     public var beat: Double { 60 / bpm }
-    public func time(ofBeat n: Double) -> Double { firstBeat + n * beat }
-    public func beat(at time: Double) -> Double { (time - firstBeat) / beat }
+    /// The only two ways from beats to times and back: exact where the tempo sways too.
+    public func time(ofBeat n: Double) -> Double { anchors.time(ofBeat: n, first: firstBeat, beat: beat) }
+    public func beat(at time: Double) -> Double { anchors.beat(at: time, first: firstBeat, beat: beat) }
+
+    /// The same track with the one tempo and phase that suit best between two
+    /// times, the beats counted the same, and how far a beat strikes from
+    /// them there, in seconds. Itself when its tempo does not sway.
+    public func straight(from a: Double, to b: Double) -> (track: DJTrack, apart: Double) {
+        guard !anchors.isEmpty else { return (self, 0) }
+        let first = beat(at: min(a, b)).rounded(.down), last = max(first + 8, beat(at: max(a, b)).rounded(.up))
+        let beats = Array(stride(from: first, through: last, by: 1)), times = beats.map { time(ofBeat: $0) }
+        let n = Double(beats.count), middle = beats.reduce(0, +) / n, mean = times.reduce(0, +) / n
+        let slope = zip(beats, times).reduce(0) { $0 + ($1.0 - middle) * ($1.1 - mean) } / beats.reduce(0) { $0 + ($1 - middle) * ($1 - middle) }
+        var track = self
+        track.anchors = []
+        track.bpm = 60 / slope
+        track.firstBeat = mean - middle * slope
+        return (track, zip(beats, times).map { abs(track.time(ofBeat: $0) - $1) }.max() ?? 0)
+    }
+}
+
+/// A beat whose time is known.
+public struct DJAnchor: Codable, Equatable, Sendable {
+    public var beat: Double
+    public var time: Double
+
+    public init(beat: Double, time: Double) {
+        self.beat = beat
+        self.time = time
+    }
+}
+
+extension [DJAnchor] {
+    /// Straight lines between the anchors, the usual tempo before and after them.
+    func time(ofBeat n: Double, first: Double, beat: Double) -> Double {
+        guard let start = self.first, let end = last else { return first + n * beat }
+        if n <= start.beat { return start.time + (n - start.beat) * beat }
+        guard let next = firstIndex(where: { $0.beat > n }) else { return end.time + (n - end.beat) * beat }
+        let a = self[next - 1], b = self[next]
+        return a.time + (n - a.beat) * (b.time - a.time) / (b.beat - a.beat)
+    }
+
+    func beat(at time: Double, first: Double, beat: Double) -> Double {
+        guard let start = self.first, let end = last else { return (time - first) / beat }
+        if time <= start.time { return start.beat + (time - start.time) / beat }
+        guard let next = firstIndex(where: { $0.time > time }) else { return end.beat + (time - end.time) / beat }
+        let a = self[next - 1], b = self[next]
+        return a.beat + (time - a.time) * (b.beat - a.beat) / (b.time - a.time)
+    }
 }
 
 public struct DJDrop: Codable, Equatable, Sendable {

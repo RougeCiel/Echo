@@ -4,12 +4,13 @@ import Foundation
 /// Two channels of a file's samples, `start` the file's sample at index 0.
 struct DJWindow {
     var start: Int
-    var channels: [[Float]]
+    var channels: [DJSamples]
     var count: Int { channels[0].count }
 
-    var mono: [Float] {
+    var mono: DJSamples {
         guard channels.count > 1 else { return channels[0] }
-        var out = vDSP.add(channels[0], channels[1])
+        var out = DJSamples(zeros: count)
+        vDSP.add(channels[0], channels[1], result: &out)
         vDSP.multiply(0.5, out, result: &out)
         return out
     }
@@ -20,7 +21,7 @@ struct DJWindow {
 enum DJStretch {
     /// As a turntable does, pitch and tempo together: exact to a fraction of a
     /// sample. `cutoff` under 1 also takes a higher sample rate down.
-    static func varispeed(_ channels: [[Float]], count: Int, cutoff: Double = 1, source: (Double) -> Double) -> [[Float]] {
+    static func varispeed(_ channels: [DJSamples], count: Int, cutoff: Double = 1, source: (Double) -> Double) -> [DJSamples] {
         let half = 16, phases = 512, taps = 2 * half
         var table = [Float](repeating: 0, count: (phases + 2) * taps)
         for p in 0...(phases + 1) {
@@ -32,7 +33,7 @@ enum DJStretch {
             }
         }
         let n = channels[0].count
-        var out = [[Float]](repeating: [Float](repeating: 0, count: count), count: channels.count)
+        var out = channels.map { _ in DJSamples(zeros: count) }
         table.withUnsafeBufferPointer { table in
             for c in channels.indices {
                 channels[c].withUnsafeBufferPointer { x in
@@ -58,12 +59,13 @@ enum DJStretch {
 
     /// Keeps the pitch (WSOLA): overlapped grains, each moved a little to join
     /// the last one in phase, but never around a kick (`attacks`, source samples).
-    static func wsola(_ channels: [[Float]], count: Int, attacks: [Int], source: (Double) -> Double) -> [[Float]] {
+    static func wsola(_ channels: [DJSamples], count: Int, attacks: [Int], source: (Double) -> Double) -> [DJSamples] {
         let hop = grain / 2, n = channels[0].count
-        guard n > 2 * grain else { return channels.map { _ in [Float](repeating: 0, count: count) } }
-        var out = [[Float]](repeating: [Float](repeating: 0, count: count + grain), count: channels.count)
+        guard n > 2 * grain else { return channels.map { _ in DJSamples(zeros: count) } }
+        var out = channels.map { _ in DJSamples(zeros: count + grain) }
         let window = (0..<grain).map { Float(0.5 - 0.5 * cos(2 * .pi * Double($0) / Double(grain))) }
-        let mono = channels.count > 1 ? vDSP.add(channels[0], channels[1]) : channels[0]
+        var mono = channels[0]
+        if channels.count > 1 { vDSP.add(channels[0], channels[1], result: &mono) }
         var previous: Int?, o = 0, next = 0
         var scratch = [Float](repeating: 0, count: grain)
         while o < count {
@@ -99,11 +101,12 @@ enum DJStretch {
             previous = at
             o += hop
         }
-        return out.map { Array($0.prefix(count)) }
+        for c in out.indices { out[c].keep(count) }
+        return out
     }
 
     /// Around `wanted`, the grain that looks most like what follows the last one.
-    private static func closest(_ x: [Float], _ natural: Int, _ wanted: Int, radius r: Int) -> Int {
+    private static func closest(_ x: DJSamples, _ natural: Int, _ wanted: Int, radius r: Int) -> Int {
         let length = grain / 2, from = wanted - r
         guard natural >= 0, natural + length <= x.count, from >= 0, from + 2 * r + length <= x.count else { return wanted }
         var match = [Float](repeating: 0, count: 2 * r + 1)
@@ -130,7 +133,7 @@ struct DJAttacks {
     let rise: [Float]
 
     /// `click`: only the top of the kick, where distorted ones attack apart from their thump.
-    init(_ mono: [Float], rate: Double, click: Bool = false) {
+    init(_ mono: DJSamples, rate: Double, click: Bool = false) {
         let hop = max(1, Int(rate / 2000)), n = mono.count / hop
         self.hop = hop
         var total = [Float](repeating: 0, count: n)
@@ -141,10 +144,12 @@ struct DJAttacks {
         let block = 4096, margin = 8192
         for first in stride(from: 0, to: n, by: block) {
             let from = max(0, first * hop - margin), to = min(mono.count, (first + block) * hop + margin)
-            let x = Array(mono[from..<to])
-            var under = [Float](repeating: 0, count: x.count)
+            let x = DJSamples(mono[from..<to])
+            var under = DJSamples(zeros: x.count)
             for (b, band) in bands.enumerated() {
-                let upTo = DJEffects.low(x, cutoff: band.0, rate: rate), own = vDSP.subtract(upTo, under)
+                let upTo = DJEffects.low(x, cutoff: band.0, rate: rate)
+                var own = under
+                vDSP.subtract(upTo, under, result: &own)
                 under = upTo
                 for k in first..<min(n, first + block) { energies[b][k] = DJEffects.energy(own, k * hop - from, (k + 1) * hop - from) }
             }

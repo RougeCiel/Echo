@@ -14,14 +14,18 @@ final class DJAnalyzerTests: XCTestCase {
         var breaks = [32..<64, 160..<192]
         /// Off-beat bass, 1 as loud as the kick.
         var bass: Float = 0.4
-        /// The tempo from the middle on.
+        /// The tempo from the middle on, or from the beat `turn`.
         var then: Double?
+        var turn: Int?
+        /// How far its tempo comes and goes, in seconds, over 96 beats: a band, a vinyl.
+        var sway = 0.0
         var voice: Range<Double>?
 
         var beat: Double { 60 / bpm }
         func time(_ n: Int) -> Double {
-            guard let then, n > beats / 2 else { return first + Double(n) * beat }
-            return first + Double(beats / 2) * beat + Double(n - beats / 2) * 60 / then
+            let turn = turn ?? beats / 2
+            guard let then, n > turn else { return first + Double(n) * beat + sway * sin(2 * .pi * Double(n) / 96) }
+            return first + Double(turn) * beat + Double(n - turn) * 60 / then
         }
 
         func samples() -> [Float] {
@@ -116,6 +120,43 @@ final class DJAnalyzerTests: XCTestCase {
         for then in [150.4, 152, 154] { XCTAssertNotNil(try analyse(Song(bpm: 150, then: then)).refusal, "\(then)") }
     }
 
+    /// A tempo that comes and goes is followed beat by beat, and straight enough over a transition.
+    func testSwayingTempoIsFollowed() throws {
+        for sway in [0.006, 0.012] {
+            let song = Song(bpm: 150, first: 0.25, sway: sway), track = try analyse(song)
+            XCTAssertNil(track.refusal, "\(sway)")
+            XCTAssertFalse(track.anchors.isEmpty)
+            let kicks = (8..<(song.beats - 8)).filter { n in !song.breaks.contains { $0.contains(n) } }
+            for n in kicks {
+                XCTAssertEqual(track.time(ofBeat: Double(n)), song.time(n), accuracy: 0.0025, "\(sway), beat \(n)")
+                XCTAssertEqual(track.beat(at: track.time(ofBeat: Double(n))), Double(n), accuracy: 0.0001)
+            }
+            // One tempo for a part of it, its own beats still counted the same.
+            let part = track.straight(from: song.time(100), to: song.time(132))
+            XCTAssertTrue(part.track.anchors.isEmpty)
+            for n in stride(from: 100, through: 132, by: 4) {
+                XCTAssertEqual(part.track.time(ofBeat: Double(n)), track.time(ofBeat: Double(n)), accuracy: part.apart + 1e-9)
+            }
+            XCTAssertLessThan(part.apart, sway / 2)
+        }
+        let clock = DJTrack(sampleRate: 44_100, duration: 10, musicStart: 0, musicEnd: 10, bpm: 150, firstBeat: 0.1)
+        XCTAssertEqual(clock.straight(from: 2, to: 8).track, clock)
+    }
+
+    /// The last quarter at another tempo: the rest serves, and no cue lands after the change.
+    func testAnotherTempoAtTheEndHasNoCue() throws {
+        var song = Song(bpm: 160, beats: 416)
+        song.then = 200
+        song.turn = 320
+        let track = try analyse(song), change = song.time(320)
+        guard track.refusal == nil else { return }
+        XCTAssertEqual(track.bpm, 160)
+        XCTAssertTrue(track.drops.allSatisfy { $0.time < change }, "\(track.drops)")
+        XCTAssertTrue(track.hooks.allSatisfy { $0.start < change })
+        let after = track.kick.indices.filter { track.time(ofBeat: Double($0)) > change + 1 }
+        for n in after where n + 16 <= track.kick.count { XCTAssertLessThan(track.kick[n..<(n + 16)].count { $0 }, 13, "beat \(n)") }
+    }
+
     func testBeatsHooksAndKey() throws {
         let song = Song(bpm: 150), track = try check(song)
         XCTAssertEqual(track.duration, song.time(song.beats) + 0.5, accuracy: 0.001)
@@ -140,7 +181,7 @@ final class DJAnalyzerTests: XCTestCase {
         let url = try song.write()
         defer { try? FileManager.default.removeItem(at: url) }
         let envelopes = try XCTUnwrap(DJEnvelopes.read(url)), finder = DJGridFinder(envelopes)
-        let grid = try XCTUnwrap(finder.grid(XCTUnwrap(DJAudioSource(url))))
+        let grid = try XCTUnwrap(finder.grid())
         let windows = stride(from: 0.0, to: envelopes.duration, by: 0.5).map {
             DJVocals.Window(start: $0, duration: 0.975, score: song.voice!.contains($0 + 0.5) ? 0.9 : 0)
         }
@@ -184,6 +225,27 @@ final class DJAnalyzerTests: XCTestCase {
             _ = try await task.value
             XCTFail("went on")
         } catch { XCTAssertTrue(error is CancellationError) }
+    }
+
+    /// Heard without the voice detector, a track is heard again once it runs, not before.
+    func testVoicelessAnalysisIsDoneAgain() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("dj-cache-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = directory.appendingPathComponent("song.caf")
+        try Data(count: 10).write(to: url)
+        var done = 0
+        func ask(hears: Bool) async throws -> DJTrack {
+            try await DJAnalyzer.cached(url, in: directory, hears: { hears }) { _ in
+                done += 1
+                return DJTrack(sampleRate: 44_100, duration: 10, musicStart: 0, musicEnd: 10, bpm: 150, firstBeat: 0.1, voiceless: !hears)
+            }
+        }
+        for (hears, voiceless, times) in [(false, true, 1), (false, true, 1), (true, false, 2), (true, false, 2), (false, false, 2)] {
+            let track = try await ask(hears: hears)
+            XCTAssertEqual(track.voiceless, voiceless)
+            XCTAssertEqual(done, times)
+        }
     }
 
     func testCacheKeepsTheLastOnes() async throws {

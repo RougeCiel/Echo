@@ -11,6 +11,9 @@
   - Les sets, les titres en flux ou tirés d'une image disque, et ceux de moins de 90 s ou de plus de 10 min restent à AutoMix. AutoMix prend aussi la main si la transition n'est pas prête 125 s avant la fin (jusqu'à 60 s avant la fin pour un titre court).
   - Huit façons de passer d'un titre à l'autre : échange de basses sur le drop, boucles de plus en plus courtes, voix annoncée, boucle du titre suivant, réponses entre les deux titres, sortie en écho, double drop et faux drop. Jamais deux fois la même d'affilée.
   - Chaque transition est contrôlée avant d'être jouée (calage des kicks, une seule basse, niveau du drop). Un défaut, et une autre est essayée, puis AutoMix. Les analyses sont gardées dans `Caches/Monochrome/DJ/analysis` (100 titres).
+  - Un titre dont le tempo flotte un peu est suivi temps par temps. Une grille calée à côté du kick, ou sur le contretemps, est corrigée. Un titre sans kick net reste à AutoMix.
+  - Le contrôle entend aussi les clics, les coupes franches et un titre décalé d'un demi-temps.
+  - Les gros tampons audio sont rendus au système dès la fin de chaque étape. Une analyse faite sans détecteur de voix (refusé en arrière-plan) est refaite plus tard.
   - Ce que le DJ coupe au début ou à la fin d'un titre ne compte pas comme un abandon dans les mix.
 - **Bouton « Enchaîner ».** Il est à côté d'« Aléatoire » sur les playlists, les listes de titres, les playlists Deezer, les téléchargements, les mix du jour et « J'ai envie de… ». Les titres sont rangés par tempo (le double et la moitié comptent comme proches) et par énergie, en vague, sans saut brusque. Le tempo vient de Deezer quand il le donne, sinon des analyses de l'AutoMix. Il est gardé dans `track-tempo.json`.
 - Les mix du jour tiennent aussi compte du tempo dans leur ordre.

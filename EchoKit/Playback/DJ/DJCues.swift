@@ -17,13 +17,13 @@ struct DJCues {
     private(set) var vocal: [Float]
 
     init(_ finder: DJGridFinder, _ grid: DJGrid) {
-        let e = finder.e, period = grid.period
+        let e = finder.e
         self.e = e
         self.grid = grid
-        let count = max(0, Int((e.duration - grid.first) / period))
+        let count = max(0, Int(grid.beat(at: e.duration)))
         self.count = count
-        func each(_ x: [Float], _ share: Double = 1) -> [Float] {
-            (0..<count).map { e.mean(x, from: grid.first + Double($0) * period, to: grid.first + (Double($0) + share) * period) }
+        func each(_ x: DJSamples, _ share: Double = 1) -> [Float] {
+            (0..<count).map { e.mean(x, from: grid.time(Double($0)), to: grid.time(Double($0) + share)) }
         }
         bands = e.bands.map { each($0) }
         level = each(e.full)
@@ -31,7 +31,7 @@ struct DJCues {
         // A kick: an attack on the beat and its lows behind it.
         let lows = each(e.bands[0], 0.6), loud = lows.djPercentile(0.8) * 0.126
         let hits = (0..<count).map { n -> Float in
-            let c = Int((grid.first + Double(n) * period) * e.rate), a = max(0, c - 5), z = min(finder.attack.count, c + 14)
+            let c = Int(grid.time(Double(n)) * e.rate), a = max(0, c - 5), z = min(finder.attack.count, c + 14)
             return z > a ? vDSP.maximum(finder.attack[a..<z]) : 0
         }
         let usual = (0..<count).filter { lows[$0] > loud * 2 }.map { hits[$0] }.djPercentile(0.5)
@@ -50,14 +50,14 @@ struct DJCues {
         }
     }
 
-    func time(_ beat: Double) -> Double { grid.first + beat * grid.period }
+    func time(_ beat: Double) -> Double { grid.time(beat) }
 
     // MARK: Drops
 
     private func kicks(_ range: Range<Int>) -> Int { range.clamped(to: 0..<count).count { kick[$0] } }
 
     /// The kick back for good after a break of 8 beats or more, on the grid.
-    func drops(_ source: DJAudioSource) -> [DJDrop] {
+    func drops() -> [DJDrop] {
         // A break can have a few stray kicks, a groove a hole or two.
         var starts: [Int] = [], n = 8
         while n + 16 <= count {
@@ -76,7 +76,7 @@ struct DJCues {
             guard n + 16 <= count else { return nil }
             let against = djDecibels(vDSP.mean(level[n..<(n + 16)])) - djDecibels(groove)
             // Its attack, on four kicks: the first alone may have a crash on it.
-            guard let late = DJAttack.offset(source, (0..<4).map { time(Double(n + $0)) }, reach: 0.02), abs(late) <= 0.012, against > -3 else { return nil }
+            guard let late = DJAttack.offset(e, (0..<4).map { time(Double(n + $0)) }, reach: 0.02), abs(late) <= 0.012, against > -3 else { return nil }
             // A grid that hundreds of kicks agree on is surer than these four.
             return DJDrop(time: time(Double(n)) + (grid.spread < 0.001 ? 0 : late), breakBeats: n - before, kickBeats: after - n, level: against)
         }
@@ -132,7 +132,7 @@ struct DJCues {
                     let j = at(stop)
                     let line = Array(voice[i...j]), own = line.djPercentile(0.8), edge = vDSP.maximum(voice[max(0, j - 2)...min(voice.count - 1, j + 2)])
                     guard own - edge > 7 else { continue }
-                    let first = max(0, Int((start - grid.first) / grid.period)), last = min(count - 1, Int((stop - grid.first) / grid.period - 0.05))
+                    let first = max(0, Int(grid.beat(at: start))), last = min(count - 1, Int(grid.beat(at: stop) - 0.05))
                     guard last >= first else { continue }
                     let over = first...last, sure = vocal[over].reduce(0, +) / Float(over.count)
                     guard sure > 0.5 else { continue }
@@ -164,7 +164,7 @@ struct DJCues {
         let shapes = e.bands[1...].map { vDSP.downsample($0, decimationFactor: 10, filter: [Float](repeating: 0.1, count: 10)).map(djDecibels) }
         var found: [DJClip] = []
         for drop in drops {
-            let first = Int(((drop.time - grid.first) / grid.period).rounded())
+            let first = Int(grid.beat(at: drop.time).rounded())
             for n in stride(from: first, to: min(count - 16, first + min(96, drop.kickBeats) - 16), by: 4) {
                 for beats in [4, 8] {
                     guard kicks(n..<(n + beats)) == beats, vocal[n..<(n + beats)].allSatisfy({ $0 < 0.3 }) else { continue }
@@ -182,15 +182,15 @@ struct DJCues {
 
     /// 0…1, how alike two passages are: their very waveform and the shape of their levels.
     private func likeness(_ a: Int, _ b: Int, _ beats: Int, _ shapes: [[Float]]) -> Float {
-        func alike(_ x: ArraySlice<Float>, _ y: ArraySlice<Float>) -> Float {
+        func alike(_ x: [Float], _ y: [Float]) -> Float {
             let n = min(x.count, y.count)
             guard n > 1 else { return 0 }
             let p = vDSP.add(-vDSP.mean(x), x.prefix(n)), q = vDSP.add(-vDSP.mean(y), y.prefix(n))
             return max(0, vDSP.dot(p, q) / ((vDSP.sumOfSquares(p) * vDSP.sumOfSquares(q)).squareRoot() + 1e-9))
         }
-        func part(_ x: [Float], _ rate: Double, _ beat: Int) -> ArraySlice<Float> {
+        func part<X: RandomAccessCollection>(_ x: X, _ rate: Double, _ beat: Int) -> [Float] where X.Element == Float, X.Index == Int {
             let i = max(0, Int((time(Double(beat)) * rate).rounded())), n = Int(Double(beats) * grid.period * rate)
-            return x[min(i, x.count)..<min(i + n, x.count)]
+            return [Float](x[min(i, x.count)..<min(i + n, x.count)])
         }
         let wave = alike(part(e.wave, e.waveRate, a), part(e.wave, e.waveRate, b))
         let shape = shapes.map { alike(part($0, e.rate / 10, a), part($0, e.rate / 10, b)) }.reduce(0, +) / Float(shapes.count)

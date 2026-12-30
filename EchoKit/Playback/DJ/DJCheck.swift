@@ -6,14 +6,14 @@ import Foundation
 enum DJCheck {
     static func faults(_ take: DJTake) -> [String] {
         let sound = Sound(take)
-        return [kicks(take), drop(take), lows(take, sound), levels(take, sound), pulse(take, sound), voices(take, sound), limiter(take), tails(take)]
+        return [kicks(take), drop(take), lows(take, sound), levels(take, sound), pulse(take, sound), voices(take, sound), limiter(take), tails(take), DJClicks.faults(take)]
             .flatMap { $0 }
     }
 
     /// Levels by beat of the timeline, `first` the bridge's first whole one.
     private struct Sound {
         let first: Int
-        let mono: [Float]
+        let mono: DJSamples
         /// Below 150 Hz, of each side, then of the mix (one channel).
         let outLow: [Double], inLow: [Double], mixLow: [Double]
         /// Loudness of the mix.
@@ -27,15 +27,15 @@ enum DJCheck {
             let edges = (first...DJPlanner.tail(take.plan.recipe)).map { Int(clock.sample(Double($0)) - start) }
             // 16 beats at a time, for the memory; `margin` lets the filter settle.
             let margin = 16384
-            func beats(_ x: [Float], _ filter: ([Float]) -> [Float]) -> [Double] {
+            func beats(_ x: DJSamples, _ filter: (DJSamples) -> DJSamples) -> [Double] {
                 stride(from: 0, to: edges.count - 1, by: 16).flatMap { i -> [Double] in
                     let last = min(edges.count - 1, i + 16), from = max(0, edges[i] - margin), to = min(x.count, edges[last] + margin)
                     guard to > from else { return [Double](repeating: -120, count: last - i) }
-                    let y = filter(Array(x[from..<to]))
+                    let y = filter(DJSamples(x[from..<to]))
                     return (i..<last).map { DJEffects.dB(DJEffects.energy(y, edges[$0] - from, edges[$0 + 1] - from)) }
                 }
             }
-            func low(_ x: [Float]) -> [Double] { beats(x) { DJEffects.low($0, cutoff: 150, rate: clock.rate) } }
+            func low(_ x: DJSamples) -> [Double] { beats(x) { DJEffects.low($0, cutoff: 150, rate: clock.rate) } }
             outLow = low(take.outgoing)
             inLow = low(take.incoming)
             mono = DJWindow(start: 0, channels: take.mix).mono
@@ -152,7 +152,7 @@ enum DJCheck {
         var both = 0
         for n in -plan.beats..<(plan.recipe == .doubleDrop ? 32 : 0) {
             let a = Int(clock.sample(Double(n))) + take.drop, b = a + Int(clock.beat)
-            func heard(_ x: [Float], _ reference: Double) -> Bool { DJEffects.dB(DJEffects.energy(x, a, b)) > reference }
+            func heard(_ x: DJSamples, _ reference: Double) -> Bool { DJEffects.dB(DJEffects.energy(x, a, b)) > reference }
             let ours = heard(take.outgoing, -30) && score(plan.outgoing, plan.target + (Double(n) + 0.5) * tempo.beat) >= DJPlanner.voiced
             // Its loops and cues have no voice: only its own run counts.
             let running = plan.recipe != .loopRide || n >= -16

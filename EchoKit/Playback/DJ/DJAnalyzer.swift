@@ -17,22 +17,24 @@ public enum DJAnalyzer {
         guard source.announced <= DJSchedule.lengths.upperBound else { throw DJRefusal("too long") }
         guard let e = try DJEnvelopes.read(url), e.duration > 45 else { throw DJRefusal("too short") }
         let finder = DJGridFinder(e)
-        guard let grid = try finder.grid(source) else { throw DJRefusal("no steady beat") }
+        guard let grid = try finder.grid() else { throw DJRefusal("no steady beat") }
         try Task.checkCancellation()
         var cues = DJCues(finder, grid)
-        if voice { cues.hear(try DJVocals.windows(url)) }
+        let heard = voice ? try DJVocals.windows(url) : []
+        cues.hear(heard ?? [])
         try Task.checkCancellation()
-        let drops = cues.drops(source)
-        let floor = cues.groove * 1e-4, heard = stride(from: 0, to: e.count, by: 50).filter {
+        let drops = cues.drops()
+        let floor = cues.groove * 1e-4, audible = stride(from: 0, to: e.count, by: 50).filter {
             vDSP.mean(e.full[$0..<min(e.count, $0 + 50)]) > floor
         }
         return DJTrack(
-            sampleRate: e.sampleRate, duration: e.duration, musicStart: Double(heard.first ?? 0) / e.rate,
-            musicEnd: min(e.duration, Double((heard.last ?? e.count) + 50) / e.rate), bpm: grid.bpm, firstBeat: grid.first,
+            sampleRate: e.sampleRate, duration: e.duration, musicStart: Double(audible.first ?? 0) / e.rate,
+            musicEnd: min(e.duration, Double((audible.last ?? e.count) + 50) / e.rate), bpm: grid.bpm, firstBeat: grid.first,
             refusal: grid.refusal ?? (cues.kick.contains(true) ? nil : "no kick"), drops: drops, kick: cues.kick,
             bands: (0..<cues.count).map { n in cues.bands.map { rounded(djDecibels($0[n])) } },
             level: cues.level.map { rounded(djDecibels($0)) }, vocal: cues.vocal.map(rounded), groove: rounded(djDecibels(cues.groove)),
-            peak: e.peak, phrases: cues.phrases(), hooks: cues.hooks(drops), key: cues.key())
+            peak: e.peak, phrases: cues.phrases(), hooks: cues.hooks(drops), key: cues.key(),
+            anchors: grid.anchors, voiceless: heard == nil)
     }
 
     private static func rounded(_ x: Float) -> Float { (x * 100).rounded() / 100 }
@@ -44,8 +46,15 @@ public enum DJAnalyzer {
 
     /// The analysis kept in `directory`, or a new one, then kept.
     public static func cached(_ url: URL, in directory: URL) async throws -> DJTrack {
+        try await cached(url, in: directory, hears: DJVocals.works, analyse: analyse)
+    }
+
+    /// `hears`: whether the voice detector runs right now. One analysis made
+    /// while it was refused serves until it does.
+    static func cached(_ url: URL, in directory: URL, hears: () -> Bool, analyse: (URL) async throws -> DJTrack) async throws -> DJTrack {
         let file = directory.appendingPathComponent(name(of: url))
-        if let data = try? Data(contentsOf: file), let track = try? JSONDecoder().decode(DJTrack.self, from: data), track.version == DJTrack.version {
+        if let data = try? Data(contentsOf: file), let track = try? JSONDecoder().decode(DJTrack.self, from: data), track.version == DJTrack.version,
+           !track.voiceless || !hears() {
             // The last used stay.
             try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: file.path)
             return track
