@@ -22,6 +22,8 @@ struct MixWorld {
     var genreNames: [String: String] = [:]
     var unavailable: Set<String> = []
     var removed: Set<String> = []
+    var tempos: [String: TrackTempo] = [:]
+    var shown: [String: [Int]] = [:]
 
     init(now: Date = MixWorld.date(2026, 12, 13)) { self.now = now }
 
@@ -39,7 +41,8 @@ struct MixWorld {
     var context: MixContext {
         MixContext(library: library, stats: stats, settings: settings,
                    profile: TasteEngine.profile(library, settings, stats: stats, now: now), related: related, genreNames: genreNames,
-                   unavailable: unavailable, removed: removed, now: now, calendar: Self.calendar)
+                   unavailable: unavailable, removed: removed, now: now, calendar: Self.calendar,
+                   tempos: tempos, shown: shown)
     }
 }
 

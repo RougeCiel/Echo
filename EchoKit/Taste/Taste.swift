@@ -337,6 +337,8 @@ public enum TasteEngine {
         public static let play = 1.0
         /// On top, for what plays these very hours: today's listening leads.
         public static let playNow = 1.5
+        /// What a play of a song given up on counts, of a play.
+        public static let dropped = -0.3
         public static let like = 3.0
         public static let savedRelease = 2.5
         public static let follow = 4.0
@@ -455,7 +457,8 @@ public enum TasteEngine {
         let weight: Double
     }
 
-    static func signs(_ library: UserLibrary, _ settings: TasteSettings, trust: ImportTrust = .none, now: Date) -> [Sign] {
+    static func signs(_ library: UserLibrary, _ settings: TasteSettings, trust: ImportTrust = .none, stats: ListeningStats? = nil,
+                      now: Date) -> [Sign] {
         typealias W = Weight
         var out: [Sign] = []
         func add(_ artists: [ArtistRef], _ releaseId: String?, _ weight: Double, imported: Bool = false) {
@@ -467,8 +470,13 @@ public enum TasteEngine {
         }
         // A DJ set is credited to its channel (« Boiler Room »), not to an artist the listener likes.
         for h in library.history where !h.track.isDJSet {
-            add(h.track.artists, h.track.releaseId, W.play * decay(h.playedAt, now: now, halfLife: W.playHalfLife)
-                + W.playNow * decay(h.playedAt, now: now, halfLife: W.playNowHalfLife))
+            // Given up on halfway: a small sign against, not one for.
+            // Not the one playing now, heard in part so far.
+            let dropped = now.timeIntervalSince(h.playedAt) > h.track.duration + 60
+                && (stats?.heardShare(of: [h.track.id]).map { $0 < ListeningStats.droppedShare } ?? false)
+            add(h.track.artists, h.track.releaseId, (dropped ? W.dropped : 1)
+                * (W.play * decay(h.playedAt, now: now, halfLife: W.playHalfLife)
+                    + W.playNow * decay(h.playedAt, now: now, halfLife: W.playNowHalfLife)))
         }
         // Likes a file gave no date to say what they like, not that they like
         // it now: all together they count like an imported playlist.
@@ -545,7 +553,7 @@ public enum TasteEngine {
     public static func profile(_ library: UserLibrary, _ settings: TasteSettings, stats: ListeningStats? = nil,
                                now: Date = Date()) -> TasteProfile {
         let trust = stats.map { ImportTrust(library, stats: $0) } ?? .none
-        let signs = signs(library, settings, trust: trust, now: now)
+        let signs = signs(library, settings, trust: trust, stats: stats, now: now)
         var artistScore: [String: Double] = [:]
         var names: [String: String] = [:]
         for s in signs {

@@ -4,7 +4,7 @@ import Observation
 
 /// The mixes made for the listener (« Faits pour vous ») and the last
 /// « J'ai envie de… », made by `MixEngine` from snapshots of the stores and
-/// kept in Caches/Monochrome/personal-mixes-2.json. A mix on show stays until
+/// kept in Caches/Monochrome/personal-mixes-3.json. A mix on show stays until
 /// the next one is ready. Never stored in the library: a mix worth keeping is
 /// saved as a playlist.
 @MainActor
@@ -55,6 +55,8 @@ final class MixStore {
     private static let wishId = "wish"
 
     @ObservationIgnored private var removed: [String: [String: Date]]
+    /// The last draws of each mix (`MixCache.shown`).
+    @ObservationIgnored private var shown: [String: [[String]]]
     @ObservationIgnored private let url: URL
     /// The catalog's pace for the mixes, shared with `TempoStore`'s lookups.
     @ObservationIgnored let loader: MixPoolLoader
@@ -77,10 +79,11 @@ final class MixStore {
         loader = MixPoolLoader(catalog: catalog)
         var cache = MixCache.load(from: url).pruned(now: Date())
         // The file of the earlier recipes: only what the listener did in it.
-        let earlier = url.deletingLastPathComponent().appendingPathComponent("personal-mixes.json")
+        let earlier = url.deletingLastPathComponent().appendingPathComponent("personal-mixes-2.json")
         if earlier != url, !FileManager.default.fileExists(atPath: url.path), FileManager.default.fileExists(atPath: earlier.path) {
             let kept = MixCache.load(from: earlier).pruned(now: Date())
             cache = MixCache(lastWish: kept.lastWish, removed: kept.removed)
+            for mix in kept.mixes { cache.note(mix.tracks.map(Self.songKey), for: mix.id) }
             if (try? cache.save(to: url)) != nil { try? FileManager.default.removeItem(at: earlier) }
         }
         var mixes: [PersonalMix.Kind: GeneratedMix] = [:]
@@ -88,6 +91,7 @@ final class MixStore {
         self.mixes = mixes
         lastWish = cache.lastWish
         removed = cache.removed
+        shown = cache.shown
     }
 
     /// In Caches: purgeable, a lost file only means making the mixes again.
@@ -95,7 +99,7 @@ final class MixStore {
         FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("Monochrome", isDirectory: true)
             // A new name when the recipes change: yesterday's mixes are not kept.
-            .appendingPathComponent("personal-mixes-2.json")
+            .appendingPathComponent("personal-mixes-3.json")
 
     /// The mix of a kind as it may be shown and played: without the artists
     /// hidden since it was made, as the other shelves hide them at once.
@@ -122,7 +126,7 @@ final class MixStore {
 
     // MARK: Making
 
-    /// Makes again the mixes whose day (week, for Favoris) has passed, one
+    /// Makes again the mixes whose day has passed, one
     /// after the other, from Home's new releases (Nouveautés waits until the
     /// catalog has answered). `catalog` false: only those made without it (En
     /// boucle, Favoris), while Home's own first loads take Deezer's quota.
@@ -278,7 +282,14 @@ final class MixStore {
             if builds[kind] == 0 { working.remove(kind) }
         }
 
-        var c = context(kind: kind, now: now)
+        // The level of what they play tells what is too soft for them.
+        if kind.request.map(SoundTaste.applies) == true {
+            let unasked = SoundTaste.lookups(context(kind: kind, now: now))
+            if !unasked.isEmpty { _ = await TempoStore.shared.learn(unasked) }
+            guard !Task.isCancelled else { return .failed }
+        }
+        func currentContext() -> MixContext { context(kind: kind, now: now, toppingUp: mode == .topUp) }
+        var c = currentContext()
         let plan = MixEngine.plan(kind, c, newReleases: releases.list ?? [], seed: seed)
         if kind == .fresh, mode != .topUp, var renewed = old, !plan.inputKey.isEmpty, renewed.inputKey == plan.inputKey {
             outdated.remove(kind)
@@ -305,11 +316,15 @@ final class MixStore {
             if !lookups.isEmpty {
                 guard let genres = await loader.genres(ofReleases: lookups) else { return .failed }
                 TasteStore.shared.learn(releaseGenres: genres)
-                c = context(kind: kind, now: now)
+                c = currentContext()
             }
         }
         guard !Task.isCancelled else { return .failed }
-        let made = await Self.make(kind, c, pool: pool, seed: seed).map(withoutRemovals)
+        var made = await Self.make(kind, c, pool: pool, seed: seed)
+        if let request = kind.request, !degraded {
+            made = await settled(made, request, &c, context: currentContext) { await Self.make(kind, $0, pool: pool, seed: seed) }
+        }
+        made = made.map(withoutRemovals)
         guard !Task.isCancelled else { return .failed }
 
         if degraded {
@@ -320,13 +335,13 @@ final class MixStore {
                 failed.insert(kind)
                 return .failed
             }
-            commit(made, kind: kind, reroll: reroll)
+            commit(made, kind: kind, reroll: reroll, toppedUp: mode == .topUp)
             return .renewed
         }
         if let made {
             if mode == .renew, let old, made.tracks.map(\.id) == old.tracks.map(\.id) { return .unchanged }
             attempted[kind] = period
-            commit(made, kind: kind, reroll: reroll)
+            commit(made, kind: kind, reroll: reroll, toppedUp: mode == .topUp)
             return .renewed
         }
         if partial {
@@ -346,9 +361,31 @@ final class MixStore {
         return .failed
     }
 
-    private func commit(_ made: GeneratedMix, kind: PersonalMix.Kind, reroll: Int) {
+    /// A mix whose tracks' levels are all known: those Deezer was never asked
+    /// about are looked up and the mix made again, three times at most.
+    private func settled(_ first: GeneratedMix?, _ request: MixRequest, _ c: inout MixContext, context: () -> MixContext,
+                         again: (MixContext) async -> GeneratedMix?) async -> GeneratedMix? {
+        var made = first
+        for _ in 0..<3 {
+            guard let mix = made else { break }
+            let unasked = SoundTaste.lookups(of: mix, request, c)
+            guard !unasked.isEmpty, await TempoStore.shared.learn(unasked), !Task.isCancelled else { break }
+            c = context()
+            made = await again(c)
+        }
+        return made
+    }
+
+    private func note(_ mix: GeneratedMix, for id: String, replacing: Bool = false) {
+        var cache = MixCache(shown: shown)
+        cache.note(mix.tracks.map(Self.songKey), for: id, replacing: replacing)
+        shown = cache.shown
+    }
+
+    private func commit(_ made: GeneratedMix, kind: PersonalMix.Kind, reroll: Int, toppedUp: Bool) {
         var made = made
         made.reroll = reroll
+        note(made, for: kind.rawValue, replacing: toppedUp)
         mixes[kind] = made
         outdated.remove(kind)
         failed.remove(kind)
@@ -379,8 +416,9 @@ final class MixStore {
     /// « Retirer » took out of the results before. The mix made becomes
     /// `lastWish`.
     func make(_ request: MixRequest, reroll: Int, avoid: Set<String>) async -> Result<GeneratedMix, MixError> {
-        let seed = request.seed(reroll: reroll)
         let now = Date()
+        // Asked again another day, another mix.
+        let seed = request.seed(day: PersonalMix.period(.onRepeat, now: now, calendar: .current), reroll: reroll)
         func wishContext() -> MixContext {
             var c = context(kind: nil, now: now)
             if reroll > 0 { c.removed = MixCache(removed: removed).removedKeys(Self.wishId, now: now) }
@@ -402,15 +440,19 @@ final class MixStore {
             }
         }
         guard !Task.isCancelled else { return .failure(.cancelled) }
-        let (snapshot, candidates) = (c, pool)
-        let made = await Task.detached(priority: .userInitiated) {
-            MixEngine.make(request, snapshot, pool: candidates, seed: seed, avoid: avoid)
-        }.value
+        let candidates = pool
+        func draw(_ snapshot: MixContext) async -> GeneratedMix? {
+            await Task.detached(priority: .userInitiated) {
+                MixEngine.make(request, snapshot, pool: candidates, seed: seed, avoid: avoid)
+            }.value
+        }
+        let made = await settled(await draw(c), request, &c, context: wishContext, again: draw)
         guard !Task.isCancelled else { return .failure(.cancelled) }
         // Offline, the listener's own tracks may still make it; with a
         // source missing, nothing found is no answer.
         guard var made else { return .failure(failures ? .network : .nothing) }
         made.reroll = reroll
+        note(made, for: Self.wishId)
         lastWish = made
         // A new « Créer » starts afresh.
         if reroll == 0 { removed[Self.wishId] = nil }
@@ -477,11 +519,11 @@ final class MixStore {
         persist()
     }
 
-    /// Control Center and Siri: the latest mix, whatever its age, in order.
-    /// Without one, En boucle and Favoris are made on the spot (no catalog
+    /// Control Center and Siri: the latest mix, in order. En boucle and
+    /// Favoris are made on the spot when the day has changed (no catalog
     /// call); the others need the app opened once.
     func playForIntent(_ kind: PersonalMix.Kind) async throws {
-        if mixes[kind] == nil, !kind.usesCatalog {
+        if !kind.usesCatalog {
             let releases = HomeReleases(list: nil, complete: true, unreachable: false)
             _ = await queued(Renewal.failed) { store in await store.build(kind, releases, mode: .scheduled) }
         }
@@ -501,7 +543,7 @@ final class MixStore {
     // MARK: Context
 
     /// What a mix is made from, as it is now: the engine itself reads nothing.
-    private func context(kind: PersonalMix.Kind?, now: Date) -> MixContext {
+    private func context(kind: PersonalMix.Kind?, now: Date, toppingUp: Bool = false) -> MixContext {
         let home = HomeModel.shared
         var names: [String: String] = [:]
         for genre in home.genres { names[genre.id] = genre.name }
@@ -511,7 +553,8 @@ final class MixStore {
         return MixContext(library: LibraryStore.shared.library, stats: StatsStore.shared.stats,
                           settings: taste.settings, profile: taste.profile, related: home.related,
                           genreNames: names, unavailable: PlayerController.shared.unavailable,
-                          removed: removedKeys, now: now, calendar: .current, tempos: TempoStore.shared.tempos)
+                          removed: removedKeys, now: now, calendar: .current, tempos: TempoStore.shared.tempos,
+                          shown: MixCache(shown: shown).shownAgo(kind?.rawValue ?? Self.wishId, skippingLatest: toppingUp))
     }
 
     private static func songKey(_ track: Track) -> String {
@@ -522,7 +565,7 @@ final class MixStore {
 
     private func persist() {
         let cache = MixCache(mixes: PersonalMix.Kind.allCases.compactMap { mixes[$0] }, lastWish: lastWish,
-                             removed: removed).pruned(now: Date())
+                             removed: removed, shown: shown).pruned(now: Date())
         removed = cache.removed
         saveTask?.cancel()
         let url = url
@@ -539,7 +582,7 @@ final class MixStore {
         saveTask.cancel()
         self.saveTask = nil
         let cache = MixCache(mixes: PersonalMix.Kind.allCases.compactMap { mixes[$0] }, lastWish: lastWish,
-                             removed: removed)
+                             removed: removed, shown: shown)
         try? cache.save(to: url)
     }
 }

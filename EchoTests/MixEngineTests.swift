@@ -35,22 +35,19 @@ final class MixEngineTests: XCTestCase {
         XCTAssertNotEqual(r.seed(reroll: 0), r.seed(reroll: 1))
     }
 
-    func testFavoritesPeriodIsIsoWeek() {
+    func testPeriodIsTheListenersDay() {
         let paris = MixWorld.calendar
-        XCTAssertEqual(PersonalMix.period(.favorites, now: MixWorld.date(2026, 12, 13), calendar: paris), "2026-W50")
-        XCTAssertEqual(PersonalMix.period(.favorites, now: MixWorld.date(2026, 12, 14), calendar: paris), "2026-W51")
-        XCTAssertEqual(PersonalMix.period(.favorites, now: MixWorld.date(2027, 1, 1), calendar: paris), "2026-W53")
+        for kind in PersonalMix.Kind.allCases {
+            XCTAssertEqual(PersonalMix.period(kind, now: MixWorld.date(2026, 12, 14), calendar: paris), "2026-12-14")
+        }
         XCTAssertEqual(PersonalMix.period(.onRepeat, now: MixWorld.date(2027, 1, 1), calendar: paris), "2027-01-01")
         XCTAssertEqual(PersonalMix.period(.energy, now: MixWorld.date(2026, 12, 13), calendar: paris), "2026-12-13")
-        // The listener's day and week: Sunday 23:30 in Paris is Monday in Tokyo.
+        // Sunday 23:30 in Paris is Monday in Tokyo.
         let late = MixWorld.date(2026, 12, 13, hour: 23).addingTimeInterval(30 * 60)
         var tokyo = Calendar(identifier: .gregorian)
         tokyo.timeZone = TimeZone(identifier: "Asia/Tokyo")!
         XCTAssertEqual(PersonalMix.period(.chill, now: late, calendar: paris), "2026-12-13")
         XCTAssertEqual(PersonalMix.period(.chill, now: late, calendar: tokyo), "2026-12-14")
-        XCTAssertEqual(PersonalMix.period(.favorites, now: late, calendar: paris), "2026-W50")
-        XCTAssertEqual(PersonalMix.period(.favorites, now: late, calendar: tokyo), "2026-W51")
-        XCTAssertTrue(PersonalMix.Kind.favorites.isWeekly)
         XCTAssertEqual(PersonalMix.Kind.allCases.map(\.minimumTracks), [8, 12, 12, 12, 12, 6])
     }
 
@@ -830,7 +827,7 @@ final class MixEngineTests: XCTestCase {
         let energy = MixEngine.plan(.energy, c, newReleases: [], seed: 1)
         XCTAssertEqual(energy.sources.filter { if case .moodRadio = $0 { return true } else { return false } }.count, 2)
         XCTAssertEqual(energy.sources.compactMap { if case .artistRadio(let a) = $0 { return a.id } else { return nil } },
-                       ["top1", "top2"])
+                       ["top2", "top1"])
 
         // The seed rotates the radios.
         var pairs = Set<[String]>()

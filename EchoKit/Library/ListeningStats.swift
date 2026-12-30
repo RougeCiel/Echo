@@ -234,6 +234,28 @@ public struct ListeningSummary: Sendable {
 }
 
 extension ListeningStats {
+    /// Below this, a song was given up on rather than heard.
+    static let droppedShare = 0.4
+
+    /// How much of a song is heard on average, 0…1, over all its ids; nil
+    /// when nothing tells. A song left before its listen counted is one try.
+    func heardShare(of ids: [String]) -> Double? {
+        var seconds = 0.0, whole = 0.0
+        for id in ids {
+            guard let track = tracks[id], track.duration > 0 else { continue }
+            var plays = 0, heard = 0.0
+            for month in months.values {
+                plays += month.plays[id] ?? 0
+                heard += month.trackSeconds[id] ?? 0
+            }
+            // A few seconds: queued past, not listened to.
+            guard heard >= 5 else { continue }
+            seconds += heard
+            whole += Double(max(1, plays)) * track.duration
+        }
+        return whole > 0 ? min(1, seconds / whole) : nil
+    }
+
     /// These numbers with another device's added: what both heard.
     public func adding(_ other: ListeningStats) -> ListeningStats {
         var out = self

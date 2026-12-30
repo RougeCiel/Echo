@@ -41,10 +41,26 @@ final class MixReplayTests: XCTestCase {
         var c = MixContext(library: library, stats: stats, settings: settings, profile: profile,
                            genreNames: Self.genreNames.merging(SubStyle.all.map { ($0.id, $0.name) }) { a, _ in a },
                            now: now, calendar: calendar)
-        for kind in [PersonalMix.Kind.onRepeat, .favorites] {
-            let seed = PersonalMix.seed(kind, period: PersonalMix.period(kind, now: now, calendar: calendar), reroll: 0)
-            out += Self.describe(MixEngine.make(kind, c, pool: [], seed: seed), kind: kind, pool: [], names: [:])
+        c.tempos = TempoCache.load(from: dir.appendingPathComponent("track-tempo.json")).tracks
+        // What the app showed last, then four mornings in a row without a listen.
+        var cache = MixCache()
+        for mix in MixCache.load(from: dir.appendingPathComponent("personal-mixes-2.json")).mixes {
+            cache.note(mix.tracks.map(MixEngine.songKey), for: mix.id)
         }
+        for kind in [PersonalMix.Kind.onRepeat, .favorites] {
+            for morning in 0..<4 {
+                c.now = now.addingTimeInterval(Double(morning) * 24 * 3600)
+                c.shown = cache.shownAgo(kind.rawValue)
+                let seed = PersonalMix.seed(kind, period: PersonalMix.period(kind, now: c.now, calendar: calendar), reroll: 0)
+                let mix = MixEngine.make(kind, c, pool: [], seed: seed)
+                out += Self.describe(mix, kind: kind, pool: [], names: [:])
+                let keys = mix?.tracks.map(MixEngine.songKey) ?? []
+                out += "   -> day \(morning + 1): \(keys.filter { MixEngine.wasShown($0, c) }.count) of \(keys.count) were in the draw before\n"
+                cache.note(keys, for: kind.rawValue)
+            }
+        }
+        c.now = now
+        out += "Sound floor: \(SoundTaste(c)?.floor.description ?? "unknown") dB\n"
 
         if ProcessInfo.processInfo.environment["ECHO_REPLAY_OFFLINE"] == nil {
             let catalog = DeezerCatalog()
@@ -56,7 +72,24 @@ final class MixReplayTests: XCTestCase {
             let styled = MixEngine.styled(c).profile
             out += "\nStyles with similar artists (\(Int((styled.styleCoverage * 100).rounded()))%): " + styled.styles.prefix(8)
                 .map { "\(SubStyle.of($0.item)?.name ?? $0.item) \(Int(($0.share * 100).rounded()))%" }.joined(separator: ", ") + "\n"
+            // « J'ai envie de… », as asked with only a mood, a style, or nothing.
+            for r in [MixRequest(mood: .energy), MixRequest(), MixRequest(mood: .goodMood),
+                      MixRequest(mood: .energy, genres: ["106.hard-techno"], minutes: 120)] {
+                c.shown = [:]
+                let seed = r.seed(reroll: 0)
+                let recommended = Recommender.artists(related: profile.topArtists(8).compactMap { c.related[$0.id] },
+                                                      known: Recommender.known(library, stats: stats))
+                let plan = MixEngine.plan(r, c, recommended: recommended, seed: seed)
+                out += "\n-- wish \(r.title { c.genreNames[$0] }) plan: " + plan.sources.map(Self.describe).joined(separator: ", ") + "\n"
+                guard let pool = await loader.load(plan) else { continue }
+                if let genres = await loader.genres(ofReleases: MixEngine.genreLookups(pool.candidates, c)) {
+                    for (release, genre) in genres { c.settings.learn(release: release, genre: genre) }
+                }
+                let mix = await Self.settled(r, &c, loader) { MixEngine.make(r, $0, pool: pool.candidates, seed: seed) }
+                out += Self.describe(mix, kind: .energy, pool: pool.candidates, names: [:], levels: c.tempos)
+            }
             for kind in [PersonalMix.Kind.discover, .energy, .chill] {
+                c.shown = cache.shownAgo(kind.rawValue)
                 let seed = PersonalMix.seed(kind, period: PersonalMix.period(kind, now: now, calendar: calendar), reroll: 0)
                 let plan = MixEngine.plan(kind, c, newReleases: [], seed: seed)
                 out += "\n-- \(kind.title) plan (\(plan.requestCount) requests): " + plan.sources.map(Self.describe).joined(separator: ", ") + "\n"
@@ -70,11 +103,30 @@ final class MixReplayTests: XCTestCase {
                 out += "   pool: \(pool.candidates.count) tracks, \(pool.failed) failed, \(lookups.count) genres looked up\n"
                 var names: [String: String] = [:]
                 for source in plan.sources { if case .artistRadio(let a) = source { names[a.id] = a.name } }
-                out += Self.describe(MixEngine.make(kind, made, pool: pool.candidates, seed: seed), kind: kind,
-                                     pool: pool.candidates, names: names)
+                let mix = await Self.settled(kind.request ?? MixRequest(), &made, loader) {
+                    MixEngine.make(kind, $0, pool: pool.candidates, seed: seed)
+                }
+                c.tempos = made.tempos
+                out += Self.describe(mix, kind: kind, pool: pool.candidates, names: names, levels: made.tempos)
             }
         }
         print(out)
+    }
+
+    /// As `MixStore.settled`.
+    private static func settled(_ r: MixRequest, _ c: inout MixContext, _ loader: MixPoolLoader,
+                                _ make: (MixContext) -> GeneratedMix?) async -> GeneratedMix? {
+        var mix = make(c)
+        for _ in 0..<3 {
+            guard let made = mix else { break }
+            let ids = SoundTaste.lookups(of: made, r, c)
+            guard !ids.isEmpty, let facts = await loader.audioFacts(ofTracks: ids), !facts.isEmpty else { break }
+            var tempos = TempoCache(tracks: c.tempos)
+            for (id, f) in facts { tempos.record(deezerBPM: f.bpm, gain: f.gain, for: id, at: c.now) }
+            c.tempos = tempos.tracks
+            mix = make(c)
+        }
+        return mix
     }
 
     private static func describe(_ source: MixFetchPlan.Source) -> String {
@@ -89,7 +141,7 @@ final class MixReplayTests: XCTestCase {
     }
 
     private static func describe(_ mix: GeneratedMix?, kind: PersonalMix.Kind, pool: [MixCandidate],
-                                 names: [String: String]) -> String {
+                                 names: [String: String], levels: [String: TrackTempo] = [:]) -> String {
         guard let mix else { return "\n== \(kind.title): none\n" }
         var from: [String: String] = [:]
         for candidate in pool where from[candidate.track.id] == nil {
@@ -102,6 +154,7 @@ final class MixReplayTests: XCTestCase {
             let length = String(format: "%d:%02d", Int(t.duration) / 60, Int(t.duration) % 60)
             out += "   \(t.artists.map(\.name).joined(separator: ", ")) — \(t.title) (\(length))"
             out += from[t.id].map { "  [\($0)]" } ?? "  [own]"
+            if let level = levels[t.id]?.level { out += " \(level) dB" }
             out += "\n"
         }
         return out

@@ -57,6 +57,16 @@ final class TempoStore {
         }
     }
 
+    /// Asks Deezer about these now, for a mix being made; false when nothing
+    /// came (offline) or cancelled.
+    func learn(_ ids: [String]) async -> Bool {
+        guard let facts = await MixStore.shared.loader.audioFacts(ofTracks: ids), !facts.isEmpty else { return false }
+        let now = Date()
+        for (id, f) in facts { cache.record(deezerBPM: f.bpm, gain: f.gain, for: id, at: now) }
+        scheduleSave()
+        return true
+    }
+
     // MARK: Storage
 
     private func scheduleSave() {

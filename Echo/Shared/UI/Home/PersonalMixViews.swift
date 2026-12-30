@@ -32,10 +32,9 @@ extension PersonalMix.Kind {
         }
     }
 
-    /// The page's footer: ISO weeks, Favoris' period, start on Monday.
+    /// The page's footer.
     var renewal: String {
-        if isWeekly { return "Renouvelé chaque lundi" }
-        return self == .fresh ? "Renouvelé chaque jour" : "Renouvelé chaque jour et au fil de vos écoutes"
+        self == .fresh || self == .favorites ? "Renouvelé chaque jour" : "Renouvelé chaque jour et au fil de vos écoutes"
     }
 }
 

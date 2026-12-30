@@ -59,8 +59,9 @@ public struct TrackSound: Codable, Equatable, Sendable {
 public struct TrackTempo: Codable, Equatable, Sendable {
     /// Deezer's tempo; its 0 (« unknown », frequent) is stored as nil.
     public var deezerBPM: Double?
-    /// Deezer's `gain`, kept as given. Not used: whether it is a loudness or
-    /// the correction to apply (which read opposite ways) is not documented.
+    /// Deezer's `gain`: the track's average level in dB, though nothing
+    /// documents it (hard techno -6, melodic techno -10, a piano -20, and it
+    /// follows the levels measured here). `SoundTaste` reads it.
     public var deezerGain: Double?
     /// When Deezer was asked: never asked again.
     public var deezerCheckedAt: Date?
@@ -94,6 +95,9 @@ public struct TrackTempo: Codable, Equatable, Sendable {
             return nil
         }
     }
+
+    /// The average level Deezer gives, in dB; its 0 is « unknown ».
+    public var level: Double? { deezerGain.flatMap { $0 < 0 && $0.isFinite ? $0 : nil } }
 
     /// The measured energy, if a file was analysed.
     public var energy: Double? { sound?.energy }

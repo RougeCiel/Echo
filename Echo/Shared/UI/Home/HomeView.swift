@@ -15,6 +15,10 @@ struct HomeView: View {
     @State private var store = LibraryStore.shared
     @State private var taste = TasteStore.shared
     @State private var mixStore = MixStore.shared
+    /// Today, for the mixes: Home may stay open past midnight, or come back
+    /// from the background the next morning with nothing else to redraw it.
+    @State private var today = PersonalMix.period(.onRepeat, now: Date(), calendar: .current)
+    @Environment(\.scenePhase) private var scenePhase
     @State private var heroSlide: HeroSlide.ID?
 
     /// Quick picks, albums of the moment, songs to rediscover (cached).
@@ -43,11 +47,10 @@ struct HomeView: View {
     /// The made-for-you mixes are made again each day, and Nouveautés once
     /// Home's new releases are known (`MixStore.refresh` skips what is up to date).
     private var mixRefreshKey: String {
-        let day = PersonalMix.period(.onRepeat, now: Date(), calendar: .current)
         let releases = model.newReleasesLoaded ? model.newReleases.prefix(12).map(\.id).joined(separator: ",")
             : model.newReleasesFailed ? "unreachable" : "…"
         // After a listening session, or an import.
-        return day + "|" + releases + (mixStore.hasOutdated ? "|outdated" : "")
+        return today + "|" + releases + (mixStore.hasOutdated ? "|outdated" : "")
     }
 
     /// Home's own first loads are done once its new releases are in (or out
@@ -178,6 +181,8 @@ struct HomeView: View {
         .task(id: model.favoriteGenre?.id) {
             if let genre = model.favoriteGenre { await model.loadChart(of: genre) }
         }
+        .onChange(of: scenePhase) { _, phase in if phase == .active { noteDay() } }
+        .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged).receive(on: RunLoop.main)) { _ in noteDay() }
         .task(id: mixRefreshKey) {
             await MixStore.shared.refresh(catalog: homeSettled)
         }
@@ -195,6 +200,8 @@ struct HomeView: View {
             }
         }
     }
+
+    private func noteDay() { today = PersonalMix.period(.onRepeat, now: Date(), calendar: .current) }
 
     // MARK: Made for the listener
 

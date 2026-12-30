@@ -20,7 +20,7 @@ public enum PersonalMix {
         /// The mix page's description.
         public var blurb: String {
             switch self {
-            case .onRepeat: return "Les titres que vous écoutez en ce moment, encore et encore."
+            case .onRepeat: return "Vos écoutes du moment, avec d'autres titres chaque jour."
             case .favorites: return "Vos titres préférés du moment, et quelques-uns à retrouver."
             case .discover: return "Des artistes nouveaux pour vous, proches de ce que vous écoutez ces jours-ci."
             case .energy: return "Des titres qui donnent envie de bouger, d'après vos goûts."
@@ -28,9 +28,6 @@ public enum PersonalMix {
             case .fresh: return "Les dernières sorties de vos artistes."
             }
         }
-
-        /// Renewed each Monday rather than each day: favourites change slowly.
-        public var isWeekly: Bool { self == .favorites }
 
         /// Below this the mix is not shown: a few tracks do not make a mix.
         public var minimumTracks: Int {
@@ -53,28 +50,21 @@ public enum PersonalMix {
         }
     }
 
-    /// The day ("2026-12-13", local) or, for a weekly mix, the ISO week
-    /// ("2026-W50", same time zone) the mix belongs to: a new period, a new mix.
+    /// The day ("2026-12-13", local) the mix belongs to: a new day, a new mix.
     public static func period(_ kind: Kind, now: Date, calendar: Calendar) -> String {
-        if kind.isWeekly {
-            var iso = Calendar(identifier: .iso8601)
-            iso.timeZone = calendar.timeZone
-            let c = iso.dateComponents([.yearForWeekOfYear, .weekOfYear], from: now)
-            return String(format: "%04d-W%02d", c.yearForWeekOfYear ?? 0, c.weekOfYear ?? 0)
-        }
         let c = calendar.dateComponents([.year, .month, .day], from: now)
         return String(format: "%04d-%02d-%02d", c.year ?? 0, c.month ?? 0, c.day ?? 0)
     }
 
     /// A mix made for this period, outdated all the same: a listening session
-    /// has passed since (8 plays, 2 hours at least). Not Favoris (weekly) nor
+    /// has passed since (8 plays, 2 hours at least). Not Favoris nor
     /// Nouveautés, which do not come from what just played.
     public static func isOutdated(_ kind: Kind, generatedAt: Date, history: [HistoryEntry], now: Date) -> Bool {
         guard kind != .favorites, kind != .fresh, now.timeIntervalSince(generatedAt) >= 2 * 3600 else { return false }
         return history.prefix(8).count { $0.playedAt > generatedAt } == 8
     }
 
-    /// The same mix all day (or week); "Renouveler le mix" bumps `reroll`.
+    /// The same mix all day; "Renouveler le mix" bumps `reroll`.
     public static func seed(_ kind: Kind, period: String, reroll: Int) -> UInt64 {
         stableSeed(kind.rawValue, period, String(reroll))
     }
@@ -179,6 +169,9 @@ public struct MixRequest: Codable, Hashable, Sendable {
 
     /// The same request gives the same mix; « Régénérer » bumps `reroll`.
     public func seed(reroll: Int) -> UInt64 { stableSeed(canonicalJSON, String(reroll)) }
+
+    /// The same request on another day gives another mix.
+    public func seed(day: String, reroll: Int) -> UInt64 { stableSeed(canonicalJSON, day, String(reroll)) }
 
     /// Sorted keys, so the seed does not depend on how the encoder orders them.
     var canonicalJSON: String {
@@ -294,6 +287,9 @@ public struct MixContext: Sendable {
     public var removed: Set<String>
     public var now: Date
     public var calendar: Calendar
+    /// Song keys of the last draws of this mix, and how many draws ago each
+    /// held it (1: the one on show): a new one brings other songs.
+    public var shown: [String: [Int]]
     /// What is known of tracks' tempos, by track id (`TempoCache`): the
     /// energy curves of the mood mixes keep neighbours close in tempo.
     public var tempos: [String: TrackTempo]
@@ -301,7 +297,7 @@ public struct MixContext: Sendable {
     public init(library: UserLibrary, stats: ListeningStats, settings: TasteSettings, profile: TasteProfile,
                 related: [String: [ArtistSummary]] = [:], genreNames: [String: String] = [:],
                 unavailable: Set<String> = [], removed: Set<String> = [], now: Date = Date(),
-                calendar: Calendar = .current, tempos: [String: TrackTempo] = [:]) {
+                calendar: Calendar = .current, tempos: [String: TrackTempo] = [:], shown: [String: [Int]] = [:]) {
         self.library = library
         self.stats = stats
         self.settings = settings
@@ -313,6 +309,7 @@ public struct MixContext: Sendable {
         self.now = now
         self.calendar = calendar
         self.tempos = tempos
+        self.shown = shown
     }
 }
 
@@ -376,11 +373,43 @@ public struct MixCache: Codable, Sendable {
     public var lastWish: GeneratedMix?
     /// Mix id (kind raw value) → song key → when it was removed.
     public var removed: [String: [String: Date]] = [:]
+    /// Mix id → the song keys of its last draws, latest first.
+    public var shown: [String: [[String]]] = [:]
 
-    public init(mixes: [GeneratedMix] = [], lastWish: GeneratedMix? = nil, removed: [String: [String: Date]] = [:]) {
+    /// Draws remembered per mix.
+    public static let drawsKept = 3
+
+    public init(mixes: [GeneratedMix] = [], lastWish: GeneratedMix? = nil, removed: [String: [String: Date]] = [:],
+                shown: [String: [[String]]] = [:]) {
         self.mixes = mixes
         self.lastWish = lastWish
         self.removed = removed
+        self.shown = shown
+    }
+
+    /// `shown` came later: a file without it is still good.
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        mixes = try c.decode([GeneratedMix].self, forKey: .mixes)
+        lastWish = try c.decodeIfPresent(GeneratedMix.self, forKey: .lastWish)
+        removed = try c.decode([String: [String: Date]].self, forKey: .removed)
+        shown = try c.decodeIfPresent([String: [[String]]].self, forKey: .shown) ?? [:]
+    }
+
+    /// Notes a draw on show; `replacing`: the same one, topped up.
+    public mutating func note(_ keys: [String], for mixId: String, replacing: Bool = false) {
+        var draws = shown[mixId] ?? []
+        if replacing, !draws.isEmpty { draws.removeFirst() }
+        shown[mixId] = Array(([keys] + draws).prefix(Self.drawsKept))
+    }
+
+    /// `MixContext.shown`; `skippingLatest` when the draw on show is made again.
+    public func shownAgo(_ mixId: String, skippingLatest: Bool = false) -> [String: [Int]] {
+        var out: [String: [Int]] = [:]
+        for (i, keys) in (shown[mixId] ?? []).dropFirst(skippingLatest ? 1 : 0).enumerated() {
+            for key in Set(keys) { out[key, default: []].append(i + 1) }
+        }
+        return out
     }
 
     /// Any error (no file, a damaged one, a kind from a later build) gives an

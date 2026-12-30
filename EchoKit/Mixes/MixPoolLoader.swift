@@ -118,7 +118,8 @@ public struct MixPoolLoader: Sendable {
         var seen = Set<String>()
         let unique = ids.filter { TempoCache.isDeezerId($0) && seen.insert($0).inserted }
         let catalog = self.catalog
-        guard let results = await paced(unique, { try await catalog.audioFacts(trackId: $0) }) else { return nil }
+        // One request each: twice the width stays at 8 a second.
+        guard let results = await paced(unique, width: width * 2, { try await catalog.audioFacts(trackId: $0) }) else { return nil }
         var out: [String: TrackAudioFacts] = [:]
         for (id, result) in zip(unique, results) {
             if case .success(let facts) = result { out[id] = facts }
@@ -163,8 +164,9 @@ public struct MixPoolLoader: Sendable {
     /// `interval` after the one before (this load's or another's); results
     /// in the items' order. nil once cancelled.
     private func paced<Item: Sendable, Output: Sendable>(
-        _ items: [Item], _ work: @escaping @Sendable (Item) async throws -> Output
+        _ items: [Item], width: Int? = nil, _ work: @escaping @Sendable (Item) async throws -> Output
     ) async -> [Result<Output, Error>]? {
+        let width = width ?? self.width
         var results: [Result<Output, Error>] = []
         let clock = ContinuousClock()
         var start = 0

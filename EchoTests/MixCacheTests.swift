@@ -35,6 +35,30 @@ final class MixCacheTests: XCTestCase {
         XCTAssertEqual(loaded.lastWish?.tracks.last?.duration, 0)
     }
 
+    func testShownDraws() throws {
+        var cache = MixCache()
+        for draw in [["a"], ["b"], ["a", "c"], ["d"]] { cache.note(draw, for: "energy") }
+        XCTAssertEqual(cache.shownAgo("energy"), ["d": [1], "a": [2], "c": [2], "b": [3]])
+        cache.note(["a"], for: "chill")
+        cache.note(["a"], for: "chill")
+        XCTAssertEqual(cache.shownAgo("chill"), ["a": [1, 2]])
+        // Topped up: the same draw, not one more.
+        cache.note(["d", "e"], for: "energy", replacing: true)
+        XCTAssertEqual(cache.shownAgo("energy"), ["d": [1], "e": [1], "a": [2], "c": [2], "b": [3]])
+        XCTAssertEqual(cache.shownAgo("energy", skippingLatest: true), ["a": [1], "c": [1], "b": [2]])
+        XCTAssertEqual(cache.shownAgo("focus"), [:])
+        // A file from before draws were kept still loads.
+        let url = url()
+        defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+        cache.mixes = [mix(.energy)]
+        try cache.save(to: url)
+        XCTAssertEqual(MixCache.load(from: url).shown, cache.shown)
+        var json = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
+        json["shown"] = nil
+        try JSONSerialization.data(withJSONObject: json).write(to: url)
+        XCTAssertEqual(MixCache.load(from: url).mixes.count, 1)
+    }
+
     func testCorruptOrUnknownKindLoadsEmpty() throws {
         let url = url()
         defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }

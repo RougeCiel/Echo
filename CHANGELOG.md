@@ -9,6 +9,16 @@
 - Les mix du jour tiennent aussi compte du tempo dans leur ordre.
 
 ### Changements
+- **« Faits pour vous » change vraiment chaque jour.**
+  - Echo garde les 3 derniers tirages de chaque mix (`personal-mixes-3.json`) et fait passer d'autres titres devant. En boucle reprend 8 titres de la veille au plus, Favoris 15, Énergie et Détente 6, Découvertes 3, sauf s'il n'y a pas assez de titres.
+  - Quand peu de titres tournent, En boucle ajoute ceux écoutés une fois récemment et ceux gardés des artistes du moment.
+  - Favoris est renouvelé chaque jour, et non plus chaque lundi.
+  - Les mix sont refaits au retour dans l'app et à minuit, même si l'accueil est resté ouvert.
+- **Mix plus proches des goûts.**
+  - Un titre abandonné avant 40 % sort des mix pendant 30 jours et compte contre son artiste. S'il est aimé, il perd seulement des places.
+  - Echo compare le volume moyen des titres (donné par Deezer) à celui des titres écoutés en entier. Les nouveautés nettement plus douces sont écartées, sauf en Détente, Concentration et Mélancolie, autour d'un artiste ou avec un genre du catalogue choisi.
+  - « J'ai envie de… » avec une ambiance seule part des sous-styles de l'auditeur, plus des radios Deezer. La même demande donne un autre mix le lendemain.
+  - Nouveautés : un artiste suivi seulement par un import, jamais écouté dans Echo, compte moins.
 - **Mix « Faits pour vous ».** Ils suivent maintenant ce qui est écouté dans Echo :
   - les likes, suivis et playlists importés pèsent moins quand les écoutes dans Echo augmentent ;
   - Favoris, Énergie et Détente écartent les titres seulement importés d'artistes jamais écoutés dans Echo ;
@@ -18,4 +28,5 @@
 - **AutoMix.** Le premier drop du titre suivant et la fin du dernier pic du titre en cours tombent sur le changement de basses, calés sur les mesures. Fini le silence après la transition et le titre suivant qui repart mou.
 
 ### Corrections
+- En boucle ne disparaît plus en début de mois.
 - La barre de volume marche avec une sortie Bluetooth sur iPad. Si le système refuse, Echo règle son propre niveau.
