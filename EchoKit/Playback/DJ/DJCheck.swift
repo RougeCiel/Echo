@@ -55,7 +55,8 @@ enum DJCheck {
     /// Two kicks at once are one, or it is a flam; and the drop comes where the outgoing's next kick would have.
     private static func kicks(_ take: DJTake) -> [String] {
         let plan = take.plan, clock = take.clock, ms = clock.rate / 1000
-        guard clock.before == nil else { return [] }
+        // `dropSwap` leaves in a break: it was laid on the kicks of a drop that is not heard.
+        guard clock.before == nil, plan.recipe != .dropSwap else { return [] }
         func at(_ beats: Range<Int>) -> [Double] { plan.kicks(in: beats).map { clock.sample($0) + Double(take.drop) } }
         let meeting = plan.meeting, after = meeting.theirs.map { clock.sample(Double($0)) + Double(take.drop) }
         let both: Range<Int>? = plan.recipe == .loopRide ? -plan.beats..<(-4) : plan.recipe == .doubleDrop ? 0..<28 : nil
@@ -106,6 +107,9 @@ enum DJCheck {
         if let i = s.mixLow.indices.first(where: { $0 >= s.index(-take.plan.beats) && s.mixLow[$0] > most && s.inLow[$0] > s.inGroove - 20 && $0 < s.index(0) }) {
             faults.append("heavy bass at beat \(i + s.first)")
         }
+        // Four bars without bass are a tension, more a hole; a break of the outgoing's own is its music.
+        let bare = s.mixLow[..<s.index(0)].reversed().prefix { $0 < min(s.outGroove, s.inGroove) - 10 }.count
+        if bare > 17, take.plan.recipe != .dropSwap, take.plan.recipe != .doubleDrop { faults.append("no bass for \(bare) beats") }
         return faults
     }
 
@@ -117,6 +121,8 @@ enum DJCheck {
         let after = mean(0, 16), before = mean(-4, 0)
         let lift = after - take.groove
         if lift < -0.4 || lift > 1.1 { faults.append(String(format: "drop %+.1f LU against the outgoing", lift)) }
+        // Turned down to meet it, the outgoing must not hide a drop weaker than what was danced to.
+        if after - take.usual < -1.8 { faults.append(String(format: "drop %.1f LU under what was heard", take.usual - after)) }
         if after - before < 3.3 { faults.append(String(format: "no tension, only %.1f LU under the drop", after - before)) }
         var silent = 0
         let mono = s.mono
@@ -124,6 +130,16 @@ enum DJCheck {
             let from = take.drop + Int(take.clock.sample(Double(n) / 4)), to = take.drop + Int(take.clock.sample(Double(n + 1) / 4))
             silent = DJEffects.dB(DJEffects.energy(mono, from, to)) < -29 ? silent + 1 : 0
             if silent == 5 { faults.append("silence at beat \(n / 4)"); break }
+        }
+        // Next to nothing for over a second, against that track's own level: a hole, not a tension.
+        // What the outgoing's own break does before anyone touches it is its music.
+        let touched = take.plan.recipe == .dropSwap ? 8 : take.plan.beats
+        let from = max(0, take.drop + Int(take.clock.sample(-Double(touched)))), step = Int(take.clock.beat / 4)
+        let sides = take.mix.map { DJEffects.weighted(Array($0[from..<take.drop]), rate: take.clock.rate) }
+        var hole = 0
+        for a in stride(from: 0, to: take.drop - from - step, by: step) {
+            hole = DJEffects.dB((DJEffects.energy(sides[0], a, a + step) + DJEffects.energy(sides[1], a, a + step)) / 2) < take.usual - 12 ? hole + step : 0
+            if Double(hole) > take.clock.rate { faults.append("nearly nothing for a second"); break }
         }
         return faults
     }
@@ -133,7 +149,7 @@ enum DJCheck {
         // Two breaks at once are the point of a double drop.
         guard take.plan.recipe != .doubleDrop else { return [] }
         let attacks = DJAttacks(s.mono, rate: take.clock.rate)
-        let longest = take.plan.recipe == .fakeDrop ? 16 : 8
+        let longest = 8
         var missing = 0
         for n in -take.plan.beats..<0 {
             let at = take.clock.sample(Double(n)) + Double(take.drop)
@@ -153,7 +169,7 @@ enum DJCheck {
         for n in -plan.beats..<(plan.recipe == .doubleDrop ? 32 : 0) {
             let a = Int(clock.sample(Double(n))) + take.drop, b = a + Int(clock.beat)
             func heard(_ x: [Float], _ reference: Double) -> Bool { DJEffects.dB(DJEffects.energy(x, a, b)) > reference }
-            let ours = heard(take.outgoing, -30) && score(plan.outgoing, plan.target + (Double(n) + 0.5) * tempo.beat) >= DJPlanner.voiced
+            let ours = heard(take.outgoing, -30) && score(plan.outgoing, plan.target + plan.source(Double(n) + 0.5) * tempo.beat) >= DJPlanner.voiced
             // Its loops and cues have no voice: only its own run counts.
             let running = plan.recipe != .loopRide || n >= -16
             let theirs = heard(take.voice, -30)

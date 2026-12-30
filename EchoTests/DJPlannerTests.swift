@@ -45,13 +45,13 @@ final class DJPlannerTests: XCTestCase {
             recent.append(recipe)
         }
         let most = Dictionary(grouping: recent) { $0 }.values.map(\.count).max() ?? 0
-        XCTAssertLessThanOrEqual(most, 20)
+        XCTAssertLessThanOrEqual(most, 16)
     }
 
     func testFarTemposNeverOverlap() throws {
         let slow = Self.track(bpm: 128, kicks: [0..<32, 64..<460], drops: [(64, 32)])
         for plan in try DJPlanner.plans(from: slow, to: inc, request: request(seed: 3)) {
-            XCTAssertTrue([.echoOut, .rollSlam].contains(plan.recipe), "\(plan.recipe)")
+            XCTAssertTrue(DJPlanner.crossesTempos(plan.recipe), "\(plan.recipe)")
         }
     }
 
@@ -80,7 +80,7 @@ final class DJPlannerTests: XCTestCase {
             for seed in 0..<12 as Range<UInt64> {
                 let plan = DJPlan(recipe: recipe, drop: inc.drops[0].time, target: out.time(ofBeat: 384), beats: recipe == .rollSlam ? 16 : 32,
                                   rampBeats: 32, exit: 100, outgoing: out, incoming: inc, seed: seed)
-                let lanes = DJScore.lanes(plan, open: -80, hook: nil, phrase: DJPhrase(beats: 4, word: 0, wordBeats: 0.8))
+                let lanes = DJScore.lanes(plan, open: -80, roll: -32, phrase: DJPhrase(beats: 4, word: 0, wordBeats: 0.8))
                 XCTAssertFalse(lanes.isEmpty)
                 for beat in stride(from: -40.0, to: 16, by: 1) {
                     let basses = lanes.filter { lane in
@@ -89,9 +89,79 @@ final class DJPlannerTests: XCTestCase {
                     }
                     XCTAssertLessThanOrEqual(basses.count, 1, "\(recipe) at \(beat)")
                     if beat >= 0 { XCTAssertEqual(basses.first?.deck, .incoming, "\(recipe) at \(beat)") }
+                    // Never more than four bars without it.
+                    if beat < -16 { XCTAssertEqual(basses.count, 1, "\(recipe) at \(beat)") }
                 }
             }
         }
+    }
+
+    func testADropIsDancedToBeforeItIsTakenBack() throws {
+        // A second drop near the end: 64 beats of it, or its place.
+        let late = Self.track(bpm: 154, kicks: [0..<32, 64..<336, 384..<560], drops: [(64, 32), (384, 48)])
+        for seed in 0..<40 as Range<UInt64> {
+            for plan in try DJPlanner.plans(from: late, to: inc, request: request(seed: seed)) {
+                let since = ((plan.target - late.drops[1].time) / late.beat).rounded()
+                XCTAssertTrue(since <= 0 || since >= DJPlanner.payoff, "\(plan.recipe) \(since) beats after its drop")
+                if plan.recipe == .dropSwap { XCTAssertEqual(since, 0) }
+            }
+        }
+        XCTAssertFalse(try DJPlanner.plans(from: late, to: inc, request: request(seed: 1), only: .dropSwap).isEmpty)
+    }
+
+    func testNoDropFarUnderTheOutgoing() throws {
+        var quiet = inc
+        quiet.level = quiet.level.map { $0 - 9 }
+        quiet.groove -= 9
+        XCTAssertThrowsError(try DJPlanner.plan(from: out, to: quiet, request: request(seed: 1)))
+        // The second drop at full level: that one.
+        var second = Self.track(bpm: 156, kicks: [64..<160, 192..<560], drops: [(64, 64), (192, 32)])
+        for n in 64..<160 { second.level[n] -= 9 }
+        for seed in 0..<20 as Range<UInt64> {
+            XCTAssertEqual(try DJPlanner.plan(from: out, to: second, request: request(seed: seed)).drop, second.drops[1].time)
+        }
+    }
+
+    func testHoldsABeatThatStopsTooEarly() throws {
+        let short = Self.track(bpm: 154, kicks: [0..<32, 64..<400], drops: [(64, 32)])
+        let plans = try (0..<40 as Range<UInt64>).flatMap { try DJPlanner.plans(from: short, to: inc, request: request(seed: $0)) }
+        let held = try XCTUnwrap(plans.first { $0.hold == 16 })
+        // Its last 16 beats again, where it has none of its own.
+        XCTAssertEqual(held.source(-20), -20)
+        XCTAssertEqual(held.source(-16), -32)
+        XCTAssertEqual(held.source(-1), -17)
+        XCTAssertEqual(held.kicks(-32, 0), 1)
+        XCTAssertGreaterThanOrEqual(held.steady + held.beats, 32)
+        let ran = DJScore.lanes(DJPlan(recipe: .echoOut, drop: held.drop, target: held.target, beats: 12, rampBeats: 32, exit: 0, outgoing: short, incoming: inc,
+                                       seed: 1, hold: 16), open: -60, roll: nil, phrase: nil)[0].cuts
+        XCTAssertEqual(ran, [DJCut(at: -60, from: -60, beats: 44), DJCut(at: -16, from: -32, beats: 12)])
+    }
+
+    func testNeverLoopsAVoice() throws {
+        var sung = out
+        for n in sung.vocal.indices where n % 16 < 8 { sung.vocal[n] = 0.9 }
+        for seed in 0..<20 as Range<UInt64> {
+            for plan in (try? DJPlanner.plans(from: sung, to: inc, request: request(seed: seed), only: .rollSlam)) ?? [] {
+                let bar = try XCTUnwrap(plan.roll), at = Int((out.beat(at: plan.target) + bar).rounded())
+                XCTAssertTrue(sung.vocal[at..<at + 4].allSatisfy { $0 < DJPlanner.voiced })
+            }
+        }
+    }
+
+    func testShortAndLongTakeTurns() throws {
+        func short(after beats: Int) throws -> Int {
+            try (0..<60 as Range<UInt64>).count { seed in
+                var request = request(seed: seed, recent: [.doubleDrop, .bassSwap])
+                request.recentBeats = [32, beats]
+                return try DJPlanner.plan(from: out, to: inc, request: request).beats <= 16
+            }
+        }
+        XCTAssertGreaterThan(try short(after: 64), try short(after: 12) + 10)
+    }
+
+    func testComesInOnAnOpeningBeatWhenItsDropIsTooLate() throws {
+        let late = Self.track(bpm: 156, kicks: [0..<400, 432..<560], drops: [(432, 32)])
+        XCTAssertEqual(try DJPlanner.plan(from: out, to: late, request: request(seed: 1)).drop, 0, accuracy: 0.001)
     }
 
     // MARK: Helpers

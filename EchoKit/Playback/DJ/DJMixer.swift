@@ -37,7 +37,7 @@ public struct DJMixer: DJMixing {
         var later = request
         later.earliestExit = max(request.earliestExit, plan.exit)
         let others = (try? DJPlanner.plans(from: plan.outgoing, to: plan.incoming, request: later)) ?? []
-        return [plan] + others.filter { $0.recipe != plan.recipe }.prefix(3)
+        return [plan] + others.filter { $0.recipe != plan.recipe || abs($0.target - plan.target) > 1 || $0.drop != plan.drop }.prefix(5)
     }
 
 }

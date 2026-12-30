@@ -130,6 +130,10 @@ public enum DJRecipe: String, Codable, CaseIterable, Sendable {
     case doubleDrop
     /// A false drop, chopped, before the real one.
     case fakeDrop
+    /// The outgoing's own break and build, and the incoming's drop where its own would come: any tempo gap.
+    case dropSwap
+    /// The outgoing record stopped by hand, its pitch falling, then the drop: any tempo gap.
+    case brake
 }
 
 /// A transition ready to play: one file, the bridge then the rest of the
@@ -200,11 +204,13 @@ public struct DJRequest: Sendable {
     public var outgoingTrimDB: Float
     /// The last transitions, the newest last.
     public var recent: [DJRecipe]
+    /// Their `DJPlan.beats`, the newest last: short and long ones take turns (told from the recipes when empty).
+    public var recentBeats: [Int]
     /// Same seed, same transition.
     public var seed: UInt64
 
     public init(outgoing: URL, incoming: URL, earliestExit: Double, entered: Double = 0, outgoingGain: Float = 1,
-                incomingGain: Float = 1, outgoingTrimDB: Float = 0, recent: [DJRecipe] = [], seed: UInt64 = 0) {
+                incomingGain: Float = 1, outgoingTrimDB: Float = 0, recent: [DJRecipe] = [], recentBeats: [Int] = [], seed: UInt64 = 0) {
         self.outgoing = outgoing
         self.incoming = incoming
         self.earliestExit = earliestExit
@@ -213,6 +219,7 @@ public struct DJRequest: Sendable {
         self.incomingGain = incomingGain
         self.outgoingTrimDB = outgoingTrimDB
         self.recent = recent
+        self.recentBeats = recentBeats
         self.seed = seed
     }
 }
@@ -250,9 +257,11 @@ public struct DJPlan: Equatable, Sendable {
     public var outgoing: DJTrack
     public var incoming: DJTrack
     public var seed: UInt64
+    /// Beats before the drop filled by the outgoing's last 16 over again, where its beat stops too early.
+    public var hold: Int
 
     public init(recipe: DJRecipe, drop: Double, target: Double, beats: Int, rampBeats: Int, exit: Double,
-                outgoing: DJTrack, incoming: DJTrack, seed: UInt64) {
+                outgoing: DJTrack, incoming: DJTrack, seed: UInt64, hold: Int = 0) {
         self.recipe = recipe
         self.drop = drop
         self.target = target
@@ -262,5 +271,6 @@ public struct DJPlan: Equatable, Sendable {
         self.outgoing = outgoing
         self.incoming = incoming
         self.seed = seed
+        self.hold = hold
     }
 }

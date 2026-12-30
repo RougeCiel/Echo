@@ -56,7 +56,7 @@ final class DJRendererTests: XCTestCase {
 
     /// The checks must hear what a dancer would.
     func testChecksCatchWhatIsSpoiled() throws {
-        let pair = try Self.pair.get(), (plan, request) = try plan(pair, .bassSwap)
+        let pair = try Self.pair.get(), (plan, request) = try plan(pair, .rollSlam)
         let take = try DJRenderer.mix(plan, request: request, outgoing: DJReader(request.outgoing), incoming: DJReader(request.incoming)).0
         XCTAssertEqual(DJCheck.faults(take), [])
 
@@ -67,6 +67,11 @@ final class DJRendererTests: XCTestCase {
         var weak = take
         for c in 0..<2 { vDSP.multiply(0.6, weak.mix[c][take.drop...], result: &weak.mix[c][take.drop...]) }
         XCTAssertTrue(DJCheck.faults(weak).contains { $0.contains("LU") })
+
+        // The outgoing turned down first: as weak against what was danced to.
+        var hidden = take
+        hidden.usual = take.usual + 5
+        XCTAssertTrue(DJCheck.faults(hidden).contains { $0.contains("under what was heard") })
 
         var heavy = take
         heavy.outgoing = vDSP.add(take.outgoing, take.incoming)
