@@ -6,7 +6,7 @@ import Foundation
 enum DJCheck {
     static func faults(_ take: DJTake) -> [String] {
         let sound = Sound(take)
-        return [kicks(take), drop(take), lows(take, sound), levels(take, sound), pulse(take, sound), voices(take, sound), limiter(take), tails(take), DJClicks.faults(take)]
+        return [kicks(take), loops(take), drop(take), lows(take, sound), levels(take, sound), pulse(take, sound), voices(take, sound), limiter(take), tails(take), DJClicks.faults(take)]
             .flatMap { $0 }
     }
 
@@ -77,16 +77,41 @@ enum DJCheck {
             }
             guard let both, let ours = a.offset(at(both), within: reach), let theirs = b.offset(at(both), within: reach) else { continue }
             compared = true
-            let gaps = at(both).compactMap { beat -> Double? in
-                guard let x = a.near(beat + ours, within: 10 * ms), let y = b.near(beat + theirs, within: 10 * ms) else { return nil }
+            // A beat where either is missing, or far from its place, is one where they do not meet.
+            let gaps = at(both).map { beat -> Double in
+                guard let x = a.near(beat + ours, within: 10 * ms), let y = b.near(beat + theirs, within: 10 * ms) else { return 20 }
                 return abs(x - y) / ms
             }.sorted()
-            if let middle = gaps.dropFirst(gaps.count / 2).first, middle > 1.8 || gaps[gaps.count * 9 / 10] > 5 {
+            // One in ten may stray, not far: from 3.6 ms on, by another measure, some are 6 ms apart.
+            if let middle = gaps.dropFirst(gaps.count / 2).first, middle > 1.8 || gaps[gaps.count * 9 / 10] > 3.4 {
                 return [String(format: "kicks %.1f ms apart, up to %.1f", middle, gaps[gaps.count * 9 / 10])]
             }
         }
         // Two kicks at once that cannot be told apart cannot be passed either.
         return compared ? [] : ["kicks not clear enough to compare"]
+    }
+
+    /// A loop taken from elsewhere strikes where the beats before it did.
+    private static func loops(_ take: DJTake) -> [String] {
+        let clock = take.clock, ms = clock.rate / 1000
+        // Not in the last bar, thinned out by the filter.
+        let looped = take.looped.filter { $0 < -4 }
+        guard let first = looped.min() else { return [] }
+        let before = take.plan.kicks(in: Int(first) - 16..<Int(first)).filter { !take.looped.contains($0) }
+        // By the thump or by the click, whichever holds best: the filter blurs one or the other.
+        let apart = [false, true].compactMap { click -> Double? in
+            let attacks = DJAttacks(take.outgoing, rate: clock.rate, click: click)
+            // Looked for far around: a loop can be off by a sixteenth.
+            func late(_ beats: [Double]) -> [Double] {
+                beats.map { clock.sample($0) + Double(take.drop) }.map { at in attacks.near(at, within: 60 * ms).map { ($0 - at) / ms } ?? 99 }
+            }
+            let own = late(before).sorted()
+            guard !own.isEmpty else { return nil }
+            return late(looped).map { abs($0 - own[own.count / 2]) }.sorted()[looped.count / 2]
+        }.min()
+        // Right, 143 loops in 145 are under 6; the 22 that were taken in the ramp were over 8.
+        guard let apart, apart > 6 else { return [] }
+        return [String(format: "loop %.1f ms off the beat", apart)]
     }
 
     private static func drop(_ take: DJTake) -> [String] {
@@ -127,6 +152,11 @@ enum DJCheck {
         // 2 LU would show; the level of a whole track is known within half of one.
         if after - take.usual < -1.5 { faults.append(String(format: "drop %.1f LU under what was heard", take.usual - after)) }
         if after - before < 3.3 { faults.append(String(format: "no tension, only %.1f LU under the drop", after - before)) }
+        // Its first bar as full as the rest, bass included: an average hides a drop that comes in small.
+        let small = mean(0, 4) - after
+        func bass(_ to: Int) -> Double { 10 * log10(s.inLow[s.index(0)..<s.index(to)].map { pow(10, $0 / 10) }.reduce(0, +) / Double(to)) }
+        if small < -2 { faults.append(String(format: "first bar %.1f LU under the drop", -small)) }
+        if bass(4) - bass(16) < -2 { faults.append(String(format: "first bar %.1f dB short of bass", bass(16) - bass(4))) }
         var silent = 0
         let mono = s.mono
         for n in -take.plan.beats * 4..<0 {

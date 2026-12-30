@@ -52,7 +52,7 @@ enum DJPlanner {
         case .loopRide: 14
         case .hotCueTrade: 10
         // Seldom possible: taken when it is.
-        case .doubleDrop: 14
+        case .doubleDrop: 24
         case .fakeDrop, .brake: 6
         case .echoOut: 3
         }
@@ -137,7 +137,10 @@ enum DJPlanner {
     /// outgoing then makes the tension alone.
     static func landings(_ track: DJTrack) -> [Landing] {
         let left = { (drop: DJDrop) in track.musicEnd - drop.time }
-        let drops = track.drops.filter { $0.kickBeats >= 24 && $0.breakBeats >= 6 && $0.level >= -1.5 && left($0) >= min(75, track.duration * 0.33) }
+        let drops = track.drops.filter {
+            $0.kickBeats >= 24 && $0.breakBeats >= 6 && $0.level >= -1.5 && left($0) >= min(75, track.duration * 0.33)
+                && track.opensFull(Int(track.beat(at: $0.time).rounded()))
+        }
         var found = drops.map { drop -> Landing in
             var score = -(drop.time - drops[0].time) / 60 * 0.4
             // Some tracks breathe every 7 bars: a shorter run when there is no other.
@@ -149,7 +152,7 @@ enum DJPlanner {
         for n in stride(from: step, to: opens ? min(track.kick.count - 32, 200) : 0, by: 16) where !drops.contains(where: { abs(track.beat(at: $0.time) - Double(n)) < 32 }) {
             guard track.kick[n..<n + 16].count(where: { $0 }) >= 15, track.kick[n..<n + 32].count(where: { $0 }) >= 28 else { continue }
             let level = track.loudness(n..<n + 16) - track.usualLoudness
-            guard level >= -1, track.time(ofBeat: Double(n)) >= 0 else { continue }
+            guard level >= -1, track.opensFull(n), track.time(ofBeat: Double(n)) >= 0 else { continue }
             var run = n
             while run + 8 <= track.kick.count, track.kick[run..<run + 8].count(where: { $0 }) > 1 { run += 8 }
             let drop = DJDrop(time: track.time(ofBeat: Double(n)), breakBeats: 0, kickBeats: run - n, level: Float(level))
@@ -268,6 +271,8 @@ enum DJPlanner {
                     }
                 }
             }
+            // Eight bars without bass are a wait, more a long one: only where there is no shorter one.
+            if recipe == .dropSwap, all.contains(where: { $0.plan.bare <= 32 }) { all.removeAll { $0.plan.bare > 32 } }
             all.sort { $0.score > $1.score }
             guard let first = all.first else { return [] }
             let other = all.first { abs($0.plan.target - first.plan.target) > 1 || $0.plan.drop != first.plan.drop }
@@ -282,7 +287,9 @@ enum DJPlanner {
             case .vocalTease: [32, 48]
             case .echoOut, .brake: [12]
             case .dropSwap: [16]
-            case .hotCueTrade, .doubleDrop: [32]
+            case .hotCueTrade: [32]
+            // The two builds as long as the incoming's allows.
+            case .doubleDrop: [16, 32]
             case .fakeDrop: [32, 40]
             }
         }
@@ -297,10 +304,12 @@ enum DJPlanner {
                 guard exit.isDrop, exit.hold == 0, exit.since >= DJPlanner.payoff,
                       let own = out.drops.first(where: { abs($0.time - exit.time) < out.beat / 2 }), (12...100).contains(own.breakBeats),
                       plan.kicks(-8, 0) <= 0.5, plan.voice(-2, 0) < voiced else { return nil }
-                return own.breakBeats >= 24 ? 1.6 : 1
+                // A long wait: another recipe first.
+                return plan.bare > 32 ? 0.5 : own.breakBeats >= 24 ? 1.6 : 1
             }
             if plan.recipe == .doubleDrop {
-                guard abs(tempo.gap) <= 0.03, exit.hold == 0, exit.isDrop, exit.since >= DJPlanner.payoff,
+                // Beyond that the outgoing, heard for 28 beats more, would be bent too far.
+                guard abs(tempo.gap) <= 0.06, exit.hold == 0, exit.isDrop, exit.since >= DJPlanner.payoff,
                       out.drops.contains(where: { abs($0.time - plan.target) < out.beat / 2 && $0.kickBeats >= 32 }),
                       keysApart.map({ $0 <= 1 }) ?? true, plan.voice(0, 32) < 0.5 || incomingVoice(drop, 0, 32) < 0.5, !voices(plan, drop, -n, 32),
                       incomingKick(drop, -b, -1) <= 0.1, plan.target + 34 * tempo.beat < out.musicEnd else { return nil }
@@ -425,6 +434,14 @@ extension DJPlan {
         return Double(beats.count { outgoing.kick.indices.contains($0) && outgoing.kick[$0] }) / Double(max(1, beats.count))
     }
 
+    /// Beats of the outgoing without bass just before the drop's place.
+    var bare: Int {
+        let lows = outgoing.bands.map { $0.first ?? 0 }, end = min(lows.count, Int(outgoing.beat(at: target).rounded()))
+        guard end > 0 else { return 0 }
+        let loud = lows.sorted()[lows.count * 8 / 10]
+        return lows[..<end].reversed().prefix { $0 < loud - 10 }.count
+    }
+
     /// Loudness of those beats, against `usualLoudness` of the outgoing.
     func loudness(_ from: Double, _ to: Double) -> Double {
         let beats = Set(beats(from, to)).map { pow(10, outgoing.loudness($0..<$0 + 1) / 10) }
@@ -469,6 +486,14 @@ extension DJTrack {
             return sum + zip(weights, bands[n]).reduce(0) { $0 + $1.0 * pow(10, Double($1.1) / 10) }
         }
         return 10 * log10(sum / Double(range.count) + 1e-9)
+    }
+
+    /// Whether the first bar from there is as full as the sixteen beats, lows
+    /// included: else the drop comes in small, whatever its average.
+    func opensFull(_ n: Int) -> Bool {
+        guard bands.indices.contains(n), bands.indices.contains(n + 15) else { return true }
+        func low(_ beats: Range<Int>) -> Double { 10 * log10(beats.reduce(0) { $0 + pow(10, Double(bands[$1].first ?? 0) / 10) } / Double(beats.count) + 1e-9) }
+        return loudness(n..<n + 4) >= loudness(n..<n + 16) - 2 && low(n..<n + 4) >= low(n..<n + 16) - 2
     }
 
     /// That of its beat, by its three phrases that are as loud as it usually is.

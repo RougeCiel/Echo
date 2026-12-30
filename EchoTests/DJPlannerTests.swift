@@ -135,6 +135,11 @@ final class DJPlannerTests: XCTestCase {
         let ran = DJScore.lanes(DJPlan(recipe: .echoOut, drop: held.drop, target: held.target, beats: 12, rampBeats: 32, exit: 0, outgoing: short, incoming: inc,
                                        seed: 1, hold: 16), open: -60, roll: nil, phrase: nil)[0].cuts
         XCTAssertEqual(ran, [DJCut(at: -60, from: -60, beats: 44), DJCut(at: -16, from: -32, beats: 12)])
+        // Between two answers of the incoming, the held bars too: never what comes after its last kick.
+        for seed in 0..<8 as Range<UInt64> {
+            let trade = DJPlan(recipe: .hotCueTrade, drop: held.drop, target: held.target, beats: 32, rampBeats: 32, exit: 0, outgoing: short, incoming: inc, seed: seed, hold: 16)
+            for cut in DJScore.lanes(trade, open: -80, roll: nil, phrase: nil)[0].cuts { XCTAssertLessThanOrEqual(cut.from + cut.beats, -16, "\(cut)") }
+        }
     }
 
     func testNeverLoopsAVoice() throws {
@@ -146,6 +151,42 @@ final class DJPlannerTests: XCTestCase {
                 XCTAssertTrue(sung.vocal[at..<at + 4].allSatisfy { $0 < DJPlanner.voiced })
             }
         }
+    }
+
+    /// A drop that opens on a bar without its bass is left for the next one, or refused.
+    func testNoDropWhoseFirstBarIsSmall() throws {
+        var thin = Self.track(bpm: 156, kicks: [64..<160, 192..<560], drops: [(64, 64), (192, 32)])
+        thin.bands = thin.level.map { [$0, $0, $0, $0, $0] }
+        for n in 64..<68 { thin.bands[n][0] -= 8 }
+        XCTAssertFalse(thin.opensFull(64))
+        XCTAssertEqual(DJPlanner.landings(thin).map(\.drop.time), [thin.drops[1].time])
+    }
+
+    /// A break of two phrases is a long wait without bass: taken only when there is no shorter one.
+    func testDropSwapPrefersTheShortWait() {
+        let inc = Self.track(bpm: 156, kicks: [0..<96, 128..<560], drops: [(128, 32)])
+        func plans(_ kicks: [Range<Int>], _ drops: [(Int, Int)]) -> [DJPlan] {
+            var out = Self.track(bpm: 156, kicks: kicks, drops: drops)
+            out.bands = out.kick.map { $0 ? [-10, -10, -10, -10, -10] : [-40, -14, -14, -14, -14] }
+            return (0..<12).flatMap { (try? DJPlanner.plans(from: out, to: inc, request: request(seed: $0), only: .dropSwap)) ?? [] }
+        }
+        let both = plans([0..<320, 384..<448, 480..<600], [(384, 64), (480, 32)])
+        XCTAssertFalse(both.isEmpty)
+        XCTAssertTrue(both.allSatisfy { $0.bare <= 32 }, "\(both.map(\.bare))")
+        let alone = plans([0..<320, 384..<600], [(384, 64)])
+        XCTAssertFalse(alone.isEmpty)
+        XCTAssertTrue(alone.allSatisfy { $0.bare == 64 }, "\(alone.map(\.bare))")
+    }
+
+    /// Both drops at once up to 6 % apart, no further.
+    func testDoubleDropWithinSixPercent() {
+        let out = Self.track(bpm: 150, kicks: [0..<384, 416..<600], drops: [(416, 32)])
+        func plans(_ bpm: Double) -> [DJPlan] {
+            let inc = Self.track(bpm: bpm, kicks: [0..<96, 128..<560], drops: [(128, 32)])
+            return (0..<8).flatMap { (try? DJPlanner.plans(from: out, to: inc, request: request(seed: $0), only: .doubleDrop)) ?? [] }
+        }
+        XCTAssertFalse(plans(156).isEmpty)
+        XCTAssertTrue(plans(161).isEmpty)
     }
 
     func testShortAndLongTakeTurns() throws {
