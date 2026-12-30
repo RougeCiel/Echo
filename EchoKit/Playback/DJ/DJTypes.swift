@@ -9,7 +9,7 @@ import Foundation
 /// (sample 0 is 0 s, for AVAudioFile as for AVPlayer).
 public struct DJTrack: Codable, Equatable, Sendable {
     /// Raised when the analysis changes: older ones are worked out again.
-    public static let version = 2
+    public static let version = 3
 
     public var version = DJTrack.version
     public var sampleRate: Double
@@ -213,6 +213,8 @@ public struct DJBridge: Equatable, Sendable {
     public var trimDB: Float
     /// Before the drop, the outgoing file's time by item time, straight lines between (title, elapsed, going back).
     public var outgoingTimes: [Point]
+    /// `DJPlan.beats` of the plan it was made from.
+    public var beats: Int
 
     public struct Point: Equatable, Sendable {
         public var item: Double
@@ -224,7 +226,7 @@ public struct DJBridge: Equatable, Sendable {
     }
 
     public init(recipe: DJRecipe, file: URL, exit: Double, drop: Double, verbatim: Double, shift: Double, trimDB: Float,
-                outgoingTimes: [Point]) {
+                outgoingTimes: [Point], beats: Int = 0) {
         self.recipe = recipe
         self.file = file
         self.exit = exit
@@ -233,6 +235,7 @@ public struct DJBridge: Equatable, Sendable {
         self.shift = shift
         self.trimDB = trimDB
         self.outgoingTimes = outgoingTimes
+        self.beats = beats
     }
 
     /// The outgoing file's time at `item`, before the drop.

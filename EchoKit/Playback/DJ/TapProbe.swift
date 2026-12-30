@@ -14,9 +14,10 @@ public final class TapProbe: @unchecked Sendable {
     /// Searched this far, in seconds: a buffer's sound is later than its time says.
     static let range: ClosedRange<Double> = -0.05...0.25
 
-    private enum State { case idle, wanted, filled }
+    /// `writing`: a tap has it, any other passes by.
+    private enum State { case idle, wanted, writing, filled }
     private let state = OSAllocatedUnfairLock<State>(initialState: .idle)
-    /// Written by the render thread while `wanted`, read once `filled`.
+    /// These belong to the tap that made it `writing`, then to `take` once `filled`.
     private let samples = UnsafeMutablePointer<Float>.allocate(capacity: TapProbe.length)
     private var count = 0
     private var start = 0.0
@@ -35,19 +36,25 @@ public final class TapProbe: @unchecked Sendable {
     deinit { samples.deallocate() }
 
     public func ask() {
-        state.withLock { if $0 != .wanted { count = 0; $0 = .wanted } }
+        state.withLock { if $0 == .idle || $0 == .filled { count = 0; $0 = .wanted } }
     }
 
     /// From the tap: untouched samples of its first channel, and their time on `clock`.
     public func feed(_ buffer: UnsafePointer<Float>, frames: Int, time: Double, rate: Double, clock: TapClock) {
-        guard frames > 0, state.withLock({ $0 == .wanted }) else { return }
+        // Two items may share these controls for a moment, each with its render thread.
+        guard frames > 0, state.withLock({
+            guard $0 == .wanted else { return false }
+            $0 = .writing
+            return true
+        }) else { return }
         // A jump (a seek): from the start again.
         if count > 0, clock.jumps != self.clock.jumps { count = 0 }
         if count == 0 { start = time; self.rate = rate; self.clock = clock }
         let n = min(frames, Self.length - count)
         (samples + count).update(from: buffer, count: n)
         count += n
-        if count == Self.length { state.withLock { $0 = .filled } }
+        let filled = count == Self.length
+        state.withLock { $0 = filled ? .filled : .wanted }
     }
 
     /// The samples asked for, once there.

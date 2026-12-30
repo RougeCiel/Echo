@@ -1,4 +1,5 @@
 import AVFoundation
+import os
 import XCTest
 @testable import EchoKit
 
@@ -108,6 +109,32 @@ final class DJPlayerTests: XCTestCase {
         XCTAssertNil(probe.take())
     }
 
+    /// Two items on the same controls, each with its render thread: it used to write past its end.
+    func testProbeFedByTwoTapsAtOnce() {
+        let probe = TapProbe(), done = OSAllocatedUnfairLock(initialState: false)
+        let taps = DispatchGroup()
+        for frames in [511, 1024] {
+            DispatchQueue.global(qos: .userInteractive).async(group: taps) {
+                let samples = [Float](repeating: Float(frames), count: frames)
+                while !done.withLock({ $0 }) {
+                    samples.withUnsafeBufferPointer { probe.feed($0.baseAddress!, frames: frames, time: 0, rate: 44100, clock: TapClock()) }
+                }
+            }
+        }
+        var taken = 0
+        let end = Date().addingTimeInterval(1)
+        while Date() < end {
+            probe.ask()
+            if let sample = probe.take() {
+                taken += 1
+                XCTAssertTrue(sample.samples.allSatisfy { $0 == 511 || $0 == 1024 })
+            }
+        }
+        done.withLock { $0 = true }
+        taps.wait()
+        XCTAssertGreaterThan(taken, 0)
+    }
+
     func testTapClockCountsSamplesAndSeesJumps() {
         var clock = TapClock()
         // As macOS tells them: nothing at first, then up to 11 ms off.
@@ -213,6 +240,11 @@ final class DJPlayerTests: XCTestCase {
         XCTAssertTrue(refused(300, 601))
         XCTAssertTrue(refused(300, 300, from: stream))
         XCTAssertTrue(refused(300, 300, to: stream))
+    }
+
+    func testDiskSpaceFollowsTheSampleRate() {
+        XCTAssertEqual(DJSchedule.bytes(incomingDuration: 240, sampleRate: 44_100), 300 * 44_100 * 4)
+        XCTAssertEqual(DJSchedule.bytes(incomingDuration: 240, sampleRate: 96_000), 300 * 96_000 * 4)
     }
 
     func testSeedIsStable() {

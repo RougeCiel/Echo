@@ -42,6 +42,8 @@ public enum DJSchedule {
     public static let planAgain: Double = 15
     /// Shorter ones are excerpts, longer ones would take over 100 MB once rendered.
     public static let lengths: ClosedRange<Double> = 90...600
+    /// Above it, analysis and render hold over 300 MB: iOS may close the app in the background.
+    public static let highestRate: Double = 96_000
 
     public enum Stage: Equatable, Sendable {
         case planning
@@ -92,8 +94,8 @@ public enum DJSchedule {
     }
 
     /// Bytes a transition may take: the rest of the incoming track and the
-    /// longest bridge, 16-bit stereo, at up to 48 kHz.
-    public static func bytes(incomingDuration: Double) -> Int64 { Int64((incomingDuration + 60) * 48000 * 4) }
+    /// longest bridge, 16-bit stereo, at the incoming's sample rate.
+    public static func bytes(incomingDuration: Double, sampleRate: Double) -> Int64 { Int64((incomingDuration + 60) * sampleRate * 4) }
     /// Free space left to the system on top of it.
     public static let spareBytes: Int64 = 200 << 20
 

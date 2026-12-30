@@ -1,10 +1,20 @@
 import Accelerate
 import AVFoundation
 
+/// A file whose audio stops before its end.
+struct DJUnreadable: Error, CustomStringConvertible {
+    var description: String
+}
+
 /// Decodes any part of a file at a chosen sample rate, sample 0 at 0 s.
 final class DJReader {
     private let file: AVAudioFile
     let rate: Double
+    /// In samples, as announced.
+    var length: Int { Int(file.length) }
+    var duration: Double { Double(file.length) / rate }
+    /// How much sooner than announced a sound file may end, in seconds.
+    static let slack = 0.1
 
     init(_ url: URL) throws {
         file = try AVAudioFile(forReading: url)
@@ -41,8 +51,11 @@ final class DJReader {
         while file.framePosition < file.length, file.framePosition < to {
             if Task.isCancelled { throw CancellationError() }
             let at = Int(file.framePosition)
-            // The announced length may be too long: the real end shows as an error or nothing.
-            guard (try? file.read(into: buffer, frameCount: AVAudioFrameCount(min(1 << 16, Int(file.length) - at)))) != nil, buffer.frameLength > 0 else { return }
+            // The announced length may be a little too long: the real end shows as an error or nothing. A damaged spot too, but sooner.
+            guard (try? file.read(into: buffer, frameCount: AVAudioFrameCount(min(1 << 16, Int(file.length) - at)))) != nil, buffer.frameLength > 0 else {
+                guard length - at <= Int(Self.slack * rate) else { throw DJUnreadable(description: String(format: "unreadable at %.1f s", Double(at) / rate)) }
+                return
+            }
             let skipped = max(0, from - at), frames = min(Int(buffer.frameLength), to - at) - skipped
             guard frames > 0 else { continue }
             if skipped > 0 {
@@ -635,9 +648,14 @@ enum DJRenderer {
                     }
                     i += frames
                 }
-                try incoming.stream(from: take.source + take.seam - take.drop) { buffer, _, frames in
+                let from = take.source + take.seam - take.drop
+                try incoming.stream(from: from) { buffer, _, frames in
                     let x = buffer.floatChannelData!
                     try put(x[0], x[buffer.format.channelCount > 1 ? 1 : 0], frames, gain: take.incomingGain)
+                }
+                let missing = take.seam + incoming.length - from - Int(file.length)
+                guard abs(missing) <= Int(DJReader.slack * incoming.rate) else {
+                    throw DJUnreadable(description: String(format: "%.1f s of the incoming missing", Double(missing) / incoming.rate))
                 }
             }
             try FileManager.default.moveItem(at: part, to: url)
