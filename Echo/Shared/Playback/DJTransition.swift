@@ -59,7 +59,15 @@ final class DJTransition {
         var outgoing: (item: AVPlayerItem, bass: BassControl, exit: Double)?
     }
 
-    /// Caches/Monochrome/DJ: at most the file playing and the one to come, and what was analysed.
+    /// Where the outgoing tap's times are on the sound: `late`, the sound
+    /// against the time, as long as the tap's clock has not jumped again.
+    private struct TapTiming {
+        let late: Double
+        let jumps: Int
+    }
+
+    /// Caches/Monochrome/DJ: the file playing, the one to come, those left less
+    /// than 20 s ago (`release`), and what was analysed.
     nonisolated static let directory: URL = {
         let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
         let dir = caches.appendingPathComponent("Monochrome/DJ", isDirectory: true)
@@ -84,9 +92,6 @@ final class DJTransition {
 
     /// A track skipped at once is not worth analysing: seconds before the plan.
     private static let settle: Double = 8
-    /// The tap works this far ahead at most: cancelled closer to the exit, the
-    /// end of the outgoing sound may be faded out already.
-    private static let tapAhead: Double = 0.5
     private static let hostClock = CMClockGetHostTimeClock()
 
     weak var delegate: (any DJTransitionDelegate)?
@@ -100,6 +105,11 @@ final class DJTransition {
     /// Seconds left at which AutoMix takes over, set when the pair is first seen there.
     private var answerBy: Double?
     private var plannedAgain = false
+    /// How far ahead of the sound the outgoing tap works, in seconds, and as last seen.
+    private var tapLead = 0.0
+    private var lastTapLead = 0.0
+    /// The item playing from its first sample without a seek since: its clock is its file's however it was opened.
+    private weak var fromStart: AVPlayerItem?
     /// The plan, the render or the hand-over under way.
     private var task: Task<Void, Never>?
     private var armed: Armed?
@@ -141,6 +151,7 @@ final class DJTransition {
             self.pair = pair
             pairSince = ProcessInfo.processInfo.systemUptime
         }
+        noteTapLead()
         let answerBy = self.answerBy ?? DJSchedule.answerBy(from: remaining)
         self.answerBy = answerBy
         let stage: DJSchedule.Stage
@@ -149,6 +160,7 @@ final class DJTransition {
         case .armed, .bridging: return true
         case .idle:
             if remaining <= answerBy { refuse("too close to the end", late: true); return false }
+            if refusesOutput() { return false }
             let waited = ProcessInfo.processInfo.systemUptime - pairSince
             if waited >= Self.settle || remaining < NextSource.djLead {
                 plan(pair, now: now, entered: entered, trimDB: trimDB)
@@ -158,6 +170,7 @@ final class DJTransition {
         case .planned(let plan): stage = .planned(exit: plan.exit)
         case .rendering(let plan): stage = .rendering(exit: plan.exit)
         case .ready(let plan, let bridge):
+            if refusesOutput() { return false }
             // The normalization changed since: the outgoing's level in the file is wrong.
             if let request, abs(20 * log10(levels.ratio / (request.outgoingGain / request.incomingGain))) > 0.1 {
                 delete(bridge.file)
@@ -167,7 +180,7 @@ final class DJTransition {
                 stage = .ready(exit: bridge.exit)
             }
         }
-        switch DJSchedule.step(stage, now: now, remaining: remaining, answerBy: answerBy) {
+        switch DJSchedule.step(stage, now: now, remaining: remaining, answerBy: answerBy, armLead: DJSchedule.armLead(tapLead: tapLead)) {
         case .wait:
             return true
         case .render:
@@ -207,6 +220,34 @@ final class DJTransition {
         log.info("No DJ transition: \(reason, privacy: .public)")
     }
 
+    /// The tap works ahead by a tenth of a second on a speaker; an output that
+    /// asks for more (AirPlay may) needs the hand-over told earlier. Seen twice
+    /// in a row: just after a seek, the tap's time is still the old one.
+    private func noteTapLead() {
+        guard let delegate, outgoingClock != nil, let item = delegate.djPlayer.currentItem else { return }
+        let lead = delegate.djBass.reach.time - item.currentTime().seconds
+        tapLead = max(tapLead, min(lead, lastTapLead))
+        lastTapLead = lead
+    }
+
+    private func forgetTapLead() {
+        tapLead = 0
+        lastTapLead = 0
+    }
+
+    private func refusesOutput() -> Bool {
+        guard tapLead > DJSchedule.longestTapLead else { return false }
+        refuse("the output is prepared \(Int(tapLead)) s ahead", late: true)
+        return true
+    }
+
+    /// Hot, the device analyses and renders nothing: another chance after a seek.
+    private func refusesHeat() -> Bool {
+        guard ProcessInfo.processInfo.thermalState.rawValue >= ProcessInfo.ThermalState.serious.rawValue else { return false }
+        refuse("the device is hot", late: true)
+        return true
+    }
+
     /// Stops the work under way and forgets the transition not heard yet.
     private func drop(readyFile: Bool) {
         task?.cancel()
@@ -223,6 +264,8 @@ final class DJTransition {
 
     private func plan(_ pair: Pair, now: Double, entered: Double, trimDB: Float) {
         guard let mixer else { refuse("no mixer", late: false); return }
+        // The analysis costs more than the render.
+        guard !refusesHeat() else { return }
         state = .planning
         let recent = recent
         task = Task(priority: .utility) { [weak self] in
@@ -231,6 +274,17 @@ final class DJTransition {
             async let incoming = ItemTags.read(pair.incomingFile)
             let tags = await (outgoing, incoming)
             guard let self, !Task.isCancelled else { return }
+            // Known now, or before the hand-over: nothing worked out for a clock that is off.
+            if let item = self.delegate?.djPlayer.currentItem, await !Self.isPrecise(item) {
+                let from = item.currentTime().seconds
+                let timing = await self.tapTiming(in: pair.outgoingFile, shift: 0, before: from + 4)
+                guard !Task.isCancelled else { return }
+                if case .failure(let reason) = timing {
+                    self.task = nil
+                    self.refuse(reason.description, late: true)
+                    return
+                }
+            }
             self.tags = tags
             let levels = self.levels
             let request = DJRequest(outgoing: pair.outgoingFile, incoming: pair.incomingFile, earliestExit: now + DJSchedule.planLead,
@@ -255,10 +309,7 @@ final class DJTransition {
     /// False: refused at once.
     private func render(_ plan: DJPlan) -> Bool {
         guard let mixer, var request else { return false }
-        guard ProcessInfo.processInfo.thermalState.rawValue < ProcessInfo.ThermalState.serious.rawValue else {
-            refuse("the device is hot", late: false)
-            return false
-        }
+        guard !refusesHeat() else { return false }
         let free = (try? directory.resourceValues(forKeys: [.volumeAvailableCapacityKey]))?.volumeAvailableCapacity
         if let free, Int64(free) < DJSchedule.bytes(incomingDuration: plan.incoming.duration) + DJSchedule.spareBytes {
             refuse("not enough space", late: false)
@@ -331,26 +382,34 @@ final class DJTransition {
             for _ in 0..<20 where !Task.isCancelled && self?.outgoingClock == nil {
                 try? await Task.sleep(for: .milliseconds(50))
             }
-            guard !Task.isCancelled, let late = await self?.tapLateness(bridge), !Task.isCancelled, let self else {
-                if !Task.isCancelled {
-                    log.error("DJ transition dropped: the outgoing tap's times are unknown")
-                    self?.disarm()
-                }
+            guard !Task.isCancelled, let found = await self?.tapTiming(bridge), !Task.isCancelled, let self else { return }
+            let timing: TapTiming
+            switch found {
+            case .success(let known?):
+                timing = known
+            case .success(nil):
+                log.error("DJ transition dropped: the outgoing tap's times are unknown")
+                self.disarm()
+                return
+            case .failure(let reason):
+                self.refuse(reason.description, late: true)
                 return
             }
             if let clock = self.outgoingClock, let exit = self.delegate?.djItemSeconds(forFile: bridge.exit) {
-                await Self.sleep(until: Self.hostTime(of: exit, on: clock) - CMTime(seconds: DJSchedule.startLead, preferredTimescale: 1000))
+                let lead = DJSchedule.startLead(tapLead: self.tapLead)
+                await Self.sleep(until: Self.hostTime(of: exit, on: clock) - CMTime(seconds: lead, preferredTimescale: 1000))
             }
             guard !Task.isCancelled else { return }
-            guard let start = self.schedule(bridge, tapLate: late) else {
+            guard let start = self.schedule(bridge, timing) else {
                 self.disarm()
                 return
             }
             // A stall or another output moved the outgoing clock: not on the beat any more.
             await Self.sleep(until: start - CMTime(value: 1, timescale: 1))
             guard !Task.isCancelled else { return }
-            guard let clock = self.outgoingClock, let exit = self.armed?.outgoing?.exit,
-                  abs((Self.hostTime(of: exit, on: clock) - start).seconds) < 0.002 else {
+            guard let clock = self.outgoingClock, let outgoing = self.armed?.outgoing,
+                  outgoing.bass.reach.clock.jumps == timing.jumps,
+                  abs((Self.hostTime(of: outgoing.exit, on: clock) - start).seconds) < 0.002 else {
                 log.error("DJ transition dropped: the outgoing clock moved")
                 self.disarm()
                 return
@@ -377,45 +436,74 @@ final class DJTransition {
         if wait > 0 { try? await Task.sleep(for: .seconds(wait)) }
     }
 
-    /// How much later the sound of the outgoing tap's buffers is than their
-    /// time says. Tried on several buffers (a held note is found everywhere),
-    /// as long as there is time to start.
-    private func tapLateness(_ bridge: DJBridge) async -> Double? {
-        guard let delegate, let item = delegate.djPlayer.currentItem, let pair else { return nil }
-        let probe = delegate.djBass.probe
+    /// Opened to play its file's samples where its clock says (`AVPlayerItem.local`,
+    /// an AutoMix composition). Not a stream, nor a file opened in another mode.
+    private static func isPrecise(_ item: AVPlayerItem) async -> Bool {
+        guard let asset = item.asset as? AVURLAsset else { return true }
+        guard asset.url.isFileURL else { return false }
+        return (try? await asset.load(.providesPreciseDurationAndTiming)) ?? false
+    }
+
+    private func tapTiming(_ bridge: DJBridge) async -> Result<TapTiming?, DJRefusal> {
+        guard let delegate, let item = delegate.djPlayer.currentItem, let pair else { return .success(nil) }
         let exit = delegate.djItemSeconds(forFile: bridge.exit)
+        let latest = exit - max(DJSchedule.scheduleLead + 0.2, tapLead + 0.5)
+        // A DJ item is its own file.
+        if let own = (item.asset as? AVURLAsset)?.url, own.isFileURL { return await tapTiming(in: own, shift: 0, before: latest) }
         // An AutoMix composition, past its glide, plays its file at a constant distance.
-        let own = (item.asset as? AVURLAsset)?.url
-        let (file, shift) = own.map { ($0, 0) } ?? (pair.outgoingFile, bridge.exit - exit)
-        while !Task.isCancelled, exit - item.currentTime().seconds > DJSchedule.scheduleLead + 0.2 {
+        return await tapTiming(in: pair.outgoingFile, shift: bridge.exit - exit, before: latest)
+    }
+
+    /// Where the outgoing tap's times are on the sound. Tried on several
+    /// buffers (a held note is found everywhere), until the item is at `latest`
+    /// or paused: nil then. A failure: this item is not where its clock says, or not this file.
+    private func tapTiming(in file: URL, shift: Double, before latest: Double) async -> Result<TapTiming?, DJRefusal> {
+        guard let delegate, let item = delegate.djPlayer.currentItem else { return .success(nil) }
+        let probe = delegate.djBass.probe
+        let precise = await Self.isPrecise(item), spectral = item.audioTimePitchAlgorithm == .spectral
+        // The stream and its complete file: the very same samples, or not at all.
+        let streamed = (item.asset as? AVURLAsset)?.url.isFileURL == false
+        let off = DJRefusal("the current track's clock may be off its file since a seek")
+        guard precise || fromStart === item || TapProbe.seeksExactly(file) else { return .failure(off) }
+        while !Task.isCancelled, latest > item.currentTime().seconds {
             probe.ask()
             var heard = probe.take()
             for _ in 0..<20 where heard == nil && !Task.isCancelled {
                 try? await Task.sleep(for: .milliseconds(25))
                 heard = probe.take()
             }
-            guard let found = heard else { continue }
+            guard let found = heard else {
+                // Paused: its tap has nothing to tell.
+                if outgoingClock == nil { break }
+                continue
+            }
             let late = await Task.detached(priority: .userInitiated) {
-                TapProbe.offset(of: found.samples, time: found.time + shift, rate: found.rate, in: file)
+                TapProbe.offset(of: found.samples, time: found.time + shift, rate: found.rate, in: file, likeness: streamed ? 0.9999 : 0.98)
             }.value
-            if let late { return late }
+            guard let late else { continue }
+            guard precise || fromStart === item || TapProbe.holds(late: late, rate: found.rate, spectral: spectral) else { return .failure(off) }
+            return .success(TapTiming(late: late, jumps: found.clock.jumps))
         }
-        return nil
+        return .success(nil)
     }
 
     /// The exit on the host clock; nil: too late, or the outgoing one is not running.
-    private func schedule(_ bridge: DJBridge, tapLate: Double) -> CMTime? {
+    private func schedule(_ bridge: DJBridge, _ timing: TapTiming) -> CMTime? {
         guard let delegate, let armed, let item = delegate.djPlayer.currentItem, let clock = outgoingClock else { return nil }
         let exit = delegate.djItemSeconds(forFile: bridge.exit)
         let start = Self.hostTime(of: exit, on: clock)
         let lead = (start - CMClockGetTime(Self.hostClock)).seconds
         guard lead >= DJSchedule.scheduleLead else { return nil }
-        armed.player.setRate(1, time: .zero, atHostTime: start)
         let bass = delegate.djBass
-        bass.cut = TapCut(at: exit - tapLate)
+        // Before the other player: without this cut, both tracks would be heard.
+        guard bass.place(TapCut(at: exit - timing.late), jumps: timing.jumps) else {
+            log.error("DJ transition dropped: the outgoing tap is past the exit, \(String(format: "%.2f", lead), privacy: .public) s ahead")
+            return nil
+        }
+        armed.player.setRate(1, time: .zero, atHostTime: start)
         self.armed?.start = start
         self.armed?.outgoing = (item, bass, exit)
-        log.info("DJ transition armed, \(String(format: "%.2f", lead), privacy: .public) s ahead, the tap \(String(format: "%.2f", tapLate * 1000), privacy: .public) ms late")
+        log.info("DJ transition armed, \(String(format: "%.2f", lead), privacy: .public) s ahead, the tap \(String(format: "%.2f", timing.late * 1000), privacy: .public) ms late, working \(String(format: "%.2f", self.tapLead), privacy: .public) s ahead")
         return start
     }
 
@@ -464,10 +552,10 @@ final class DJTransition {
         armed.player.pause()
         armed.player.removeAllItems()
         state = .ready(plan, bridge)
-        guard let start = armed.start, let outgoing = armed.outgoing else { return }
-        outgoing.bass.cut = nil
-        // Its next buffers may be faded already: made again.
-        if (start - CMClockGetTime(Self.hostClock)).seconds < Self.tapAhead, let player = delegate?.djPlayer, player.currentItem === outgoing.item {
+        guard let outgoing = armed.outgoing else { return }
+        // Its next buffers are faded already: made again.
+        if outgoing.bass.removeCut(), let player = delegate?.djPlayer, player.currentItem === outgoing.item {
+            fromStart = nil
             player.seek(to: outgoing.item.currentTime(), toleranceBefore: .zero, toleranceAfter: .zero)
         }
     }
@@ -508,9 +596,14 @@ final class DJTransition {
         dropObserver = nil
     }
 
+    /// `item` was opened for the current track, at its first sample or not.
+    func opened(_ item: AVPlayerItem, atStart: Bool) { fromStart = atStart ? item : nil }
+
     /// The listener moved in the outgoing track.
     func seeked() {
+        fromStart = nil
         disarm()
+        forgetTapLead()
         plannedAgain = false
         answerBy = nil
         if case .refused(late: true) = state { state = .idle }
@@ -521,6 +614,7 @@ final class DJTransition {
         disarm()
         drop(readyFile: true)
         stopWatchingDrop()
+        forgetTapLead()
         state = .idle
         pair = nil
         answerBy = nil

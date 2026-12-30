@@ -98,9 +98,16 @@ final class ItemTags: @unchecked Sendable {
 
 /// AutoMix's filters on one item, set from the main thread and read by its
 /// tap: a bass cut in dB (0: none) and a high-pass cutoff in Hz (0: none).
-/// AutoMix DJ's hand-over too: the end of the item's sound, in its own time.
+/// AutoMix DJ's hand-over too: the end of the item's sound, in its tap's times.
 final class BassControl: @unchecked Sendable {
-    private let state = OSAllocatedUnfairLock<(gainDB: Float, highPassHz: Float, cut: TapCut?)>(initialState: (0, 0, nil))
+    /// How far the tap has worked.
+    struct Reach: Sendable {
+        /// Its time at the end of its last buffer.
+        var time = 0.0
+        var clock = TapClock()
+    }
+
+    private let state = OSAllocatedUnfairLock<(gainDB: Float, highPassHz: Float, cut: TapCut?, reach: Reach)>(initialState: (0, 0, nil, Reach()))
     var gainDB: Float {
         get { state.withLock { $0.gainDB } }
         set { state.withLock { $0.gainDB = newValue } }
@@ -109,19 +116,52 @@ final class BassControl: @unchecked Sendable {
         get { state.withLock { $0.highPassHz } }
         set { state.withLock { $0.highPassHz = newValue } }
     }
-    var cut: TapCut? {
-        get { state.withLock { $0.cut } }
-        set { state.withLock { $0.cut = newValue } }
+    var cut: TapCut? { state.withLock { $0.cut } }
+    var reach: Reach { state.withLock { $0.reach } }
+
+    /// Another item's tap is on its way: what the last one said is void.
+    func forgetReach() { state.withLock { $0.reach = Reach() } }
+
+    /// Ends the sound at `cut`. False, and nothing is cut: the tap is past it
+    /// already (it works ahead of the sound, by far on some outputs), or its
+    /// times have jumped since they were `jumps`.
+    func place(_ cut: TapCut, jumps: Int) -> Bool {
+        state.withLock {
+            guard $0.reach.time <= cut.at, $0.reach.clock.jumps == jumps else { return false }
+            $0.cut = cut
+            return true
+        }
     }
+
+    /// Takes the cut away. True: samples not heard yet are faded out already.
+    func removeCut() -> Bool {
+        state.withLock {
+            defer { $0.cut = nil }
+            let past = $0.reach.time
+            return $0.cut.map { $0.at < past } ?? false
+        }
+    }
+
+    /// From the tap, before it works on a buffer ending at `time`: the cut that
+    /// falls in it or before it. In one step with `reach`, so that a cut placed
+    /// is always applied.
+    func reaches(_ time: Double, clock: TapClock) -> TapCut? {
+        state.withLock {
+            $0.reach = Reach(time: time, clock: clock)
+            return $0.cut.flatMap { time > $0.at ? $0 : nil }
+        }
+    }
+
     /// Tells where the tap's times are on the sound: `cut` is in the tap's times.
     let probe = TapProbe()
 }
 
 extension AVPlayerItem {
-    /// A file on disk, its times those of its samples: precise timing, or a
-    /// FLAC lands thousands of samples off after a seek; the spectral algorithm,
-    /// or the times its tap is told wander by up to 7 ms (steady with it, see
-    /// `TapProbe`). It plays at rate 1.
+    /// A file on disk for AutoMix DJ, its times those of its samples: precise
+    /// timing, or a FLAC lands thousands of samples off after a seek; the
+    /// spectral algorithm, or the times its tap is told wander by up to 11 ms.
+    /// It plays at rate 1. Only for that mode: this algorithm makes the hole
+    /// between two queued items 55 ms longer.
     static func local(_ url: URL) -> AVPlayerItem {
         let item = AVPlayerItem(asset: AVURLAsset(url: url, options: [AVURLAssetPreferPreciseDurationAndTimingKey: true]))
         item.audioTimePitchAlgorithm = .spectral
@@ -135,12 +175,14 @@ extension AVPlayerItem {
 /// so turning it on applies at once.
 enum EqualizerTap {
     /// `gain`: linear, on top of ReplayGain (a DJ item's scale, a track's trim).
-    static func attach(to item: AVPlayerItem, url: URL, box: EqualizerBox, bass: BassControl? = nil, gain: Float = 1) {
+    /// `glide`: the level taken over from the track before.
+    static func attach(to item: AVPlayerItem, url: URL, box: EqualizerBox, bass: BassControl? = nil, gain: Float = 1, glide: TapGlide? = nil) {
         let tags = ItemTags()
+        bass?.forgetReach()
         Task {
             // A streamed file's tracks are known once its header is read.
             guard let track = try? await item.asset.loadTracks(withMediaType: .audio).first,
-                  let mix = makeMix(track: track, box: box, tags: tags, bass: bass, gain: gain) else { return }
+                  let mix = makeMix(track: track, box: box, tags: tags, bass: bass, gain: gain, glide: glide) else { return }
             await MainActor.run { item.audioMix = mix }
         }
         Task.detached(priority: .utility) {
@@ -164,8 +206,8 @@ enum EqualizerTap {
         return true
     }
 
-    private static func makeMix(track: AVAssetTrack, box: EqualizerBox, tags: ItemTags, bass: BassControl?, gain: Float) -> AVAudioMix? {
-        let context = Unmanaged.passRetained(TapContext(box: box, tags: tags, bass: bass, itemGain: gain)).toOpaque()
+    private static func makeMix(track: AVAssetTrack, box: EqualizerBox, tags: ItemTags, bass: BassControl?, gain: Float, glide: TapGlide? = nil) -> AVAudioMix? {
+        let context = Unmanaged.passRetained(TapContext(box: box, tags: tags, bass: bass, itemGain: gain, glide: glide)).toOpaque()
         var callbacks = MTAudioProcessingTapCallbacks(
             version: kMTAudioProcessingTapCallbacksVersion_0,
             clientInfo: context,
@@ -196,8 +238,8 @@ private final class TapContext {
     var fileTags: ReplayGainTags?
     let itemGain: Float
     var gain: Float = 1
-    /// Where the last buffer ended, in the item's time.
-    var position: Double = 0
+    let glide: TapGlide?
+    var clock = TapClock()
     var version = -1
     var tagsVersion = -1
     let bass: BassControl?
@@ -208,11 +250,12 @@ private final class TapContext {
     var highPassChain: EqualizerChain?
     var highPassHz: Float = 0
 
-    init(box: EqualizerBox, tags: ItemTags, bass: BassControl?, itemGain: Float) {
+    init(box: EqualizerBox, tags: ItemTags, bass: BassControl?, itemGain: Float, glide: TapGlide?) {
         self.box = box
         self.tags = tags
         self.bass = bass
         self.itemGain = itemGain
+        self.glide = glide
         gain = itemGain
     }
 }
@@ -265,11 +308,12 @@ private let tapProcess: MTAudioProcessingTapProcessCallback = { tap, frames, _, 
     var range = CMTimeRange.invalid
     guard MTAudioProcessingTapGetSourceAudio(tap, frames, buffers, flagsOut, &range, framesOut) == noErr else { return }
     let ctx = context(tap)
-    let start = range.start.isNumeric ? range.start.seconds : ctx.position
     guard let chain = ctx.chain, let correction = ctx.correction, let effectsChain = ctx.effectsChain else { return }
     let list = UnsafeMutableAudioBufferListPointer(buffers)
+    let start = ctx.clock.start(told: range.start.isNumeric ? range.start.seconds : .nan, rate: chain.sampleRate)
+    ctx.clock.advance(Int(framesOut.pointee))
     if let probe = ctx.bass?.probe, let first = list.first?.mData {
-        probe.feed(first.assumingMemoryBound(to: Float.self), frames: Int(framesOut.pointee), time: start, rate: chain.sampleRate)
+        probe.feed(first.assumingMemoryBound(to: Float.self), frames: Int(framesOut.pointee), time: start, rate: chain.sampleRate, clock: ctx.clock)
     }
     var gainChanged = false
     if let fresh = ctx.box.settings(newerThan: ctx.version) {
@@ -306,10 +350,9 @@ private let tapProcess: MTAudioProcessingTapProcessCallback = { tap, frames, _, 
     let frames = Int(framesOut.pointee)
     // Per channel, without building an array (no allocation on the render thread).
     // Normalization first (it mostly lowers the level), then the headphone correction and the curve.
-    let gain = ctx.gain
-    ctx.position = start + Double(frames) / chain.sampleRate
+    let gain = ctx.gain * (ctx.glide?.gain(at: start) ?? 1)
     // Before the filters: the two halves of a hand-over then add up exactly after them.
-    let cut = ctx.bass?.cut.flatMap { ctx.position > $0.at ? $0 : nil }
+    let cut = ctx.bass?.reaches(start + Double(frames) / chain.sampleRate, clock: ctx.clock)
     var c = 0
     while c < list.count {
         if let samples = list[c].mData?.assumingMemoryBound(to: Float.self) {

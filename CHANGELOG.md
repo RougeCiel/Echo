@@ -6,9 +6,15 @@
 - **La lecture survit à une fermeture.** La file, le titre en cours, la position, l'aléatoire et la radio sont gardés dans `playback-state.json`. Au lancement, Echo reprend en pause, sans réseau. Le premier appui sur Lecture repart au même endroit. La sauvegarde a lieu à chaque changement, toutes les 10 s pendant la lecture et au passage en arrière-plan.
 - **Sets YouTube.** La recherche montre une étagère « Sets · YouTube » : vidéos de 20 min à 6 h, avec miniature, chaîne et nombre de vues. Un set se lit en flux HLS, audio seul. Il ne passe ni par les torrents, ni par la fabrication d'un fichier, ni par l'AutoMix. Il reste hors des mix, des goûts et des scrobbles.
 - **Mode de transition AutoMix DJ.** Réglages › Lecture › Transitions propose Fondu, AutoMix ou AutoMix DJ, sur iPhone, iPad, Mac et Apple TV. L'ancien réglage AutoMix est repris.
-  - La transition est préparée à l'avance dans un seul fichier (`Caches/Monochrome/DJ`, deux au plus, vidé au lancement), puis lancée pendant que le titre en cours s'efface en 20 ms.
+  - La transition est préparée à l'avance dans un seul fichier (`Caches/Monochrome/DJ`), puis lancée pendant que le titre en cours s'efface en 20 ms.
   - Le titre affiché, les paroles, les statistiques et le scrobble changent au drop. Suivant pendant la transition va droit au drop ; un retour en arrière rouvre le titre en cours.
-  - Les sets, les titres en flux ou tirés d'une image disque, et ceux de moins de 90 s ou de plus de 10 min restent à AutoMix. AutoMix prend aussi la main si la transition n'est pas prête 125 s avant la fin (jusqu'à 60 s avant la fin pour un titre court).
+  - Restent dans le dossier le fichier en cours, le suivant, et pendant 20 s ceux qu'on vient de quitter. Il est vidé au lancement.
+  - Un titre commencé en streaming y a droit dès que son fichier est complet, si le son est exactement le même. Après un déplacement dans un FLAC ou un MP3 en streaming, AutoMix prend la main : la position n'est plus assez précise.
+  - Si la sortie audio prépare le son très à l'avance (AirPlay, par exemple), Echo le mesure et lance la transition plus tôt, ou la laisse à AutoMix.
+  - Rien n'est analysé quand l'appareil chauffe.
+  - Pendant une boucle, l'écran verrouillé suit le temps affiché dans l'app.
+  - Un titre que le DJ a baissé passe son niveau au suivant, qui revient au sien en douceur (1 dB en 10 s).
+  - Les sets, les titres tirés d'une image disque ou lus depuis le flux de YouTube, et ceux de moins de 90 s ou de plus de 10 min restent à AutoMix. AutoMix prend aussi la main si la transition n'est pas prête 125 s avant la fin (jusqu'à 60 s avant la fin pour un titre court).
   - Dix façons de passer d'un titre à l'autre : échange de basses sur le drop, boucles de plus en plus courtes, voix annoncée, boucle du titre suivant, réponses entre les deux titres, sortie en écho, double drop, faux drop, montée du titre en cours qui finit sur le drop du suivant, et platine arrêtée à la main. Jamais deux fois la même d'affilée, trois sur dix au plus, et les courtes alternent avec les longues.
   - La basse disparaît 4, 8 ou 16 temps avant le drop, jamais plus (sauf dans un break du titre en cours lui-même). Un titre n'est pas retiré moins de 64 temps après son propre drop. Si son rythme s'arrête trop tôt, ses 16 derniers temps tournent en boucle.
   - Tous les titres entrent au même volume perçu, et le titre en cours n'est jamais baissé de plus de 2,5 dB pour laisser paraître le drop plus fort.
@@ -44,7 +50,7 @@
 - **AutoMix.** Le premier drop du titre suivant et la fin du dernier pic du titre en cours tombent sur le changement de basses, calés sur les mesures. Fini le silence après la transition et le titre suivant qui repart mou.
 
 ### Corrections
-- Un appel reçu juste avant une transition AutoMix ne laisse plus le titre suivant démarrer pendant l'appel.
+- Un appel reçu juste avant une transition AutoMix ne laisse plus le titre suivant démarrer pendant l'appel. Reçu pendant un fondu ou un mélange, il le termine, comme Pause : la lecture reprend sur le nouveau titre seul.
 - Le volume réglé dans Echo s'applique aussi pendant les secondes qui précèdent une transition.
 - La durée affichée d'un titre ralenti par AutoMix est celle de son fichier.
 - En boucle ne disparaît plus en début de mois.

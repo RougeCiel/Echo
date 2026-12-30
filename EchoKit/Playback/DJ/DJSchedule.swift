@@ -18,8 +18,17 @@ public enum DJSchedule {
     public static let renderMargin: Double = 40
     /// Not rendered this close to the exit: given up.
     public static let giveUpLead: Double = 8
-    /// The second player is prepared and scheduled this long before the exit.
+    /// The second player is prepared this long before the exit.
     public static let armLead: Double = 6
+    /// Its audio tap works ahead of the sound: a tenth of a second on a
+    /// speaker, more on some outputs. The outgoing sound is told where to end
+    /// this long before the tap gets there.
+    public static let tapMargin: Double = 1
+    /// Further ahead, no transition: too much would be prepared for nothing.
+    public static let longestTapLead: Double = 10
+    /// The same, for a tap `tapLead` ahead.
+    public static func armLead(tapLead: Double) -> Double { max(armLead, tapLead + tapMargin + 3) }
+    public static func startLead(tapLead: Double) -> Double { max(startLead, tapLead + tapMargin) }
     /// Too late to prepare it (a pause, a seek): it takes up to a second, and
     /// a start scheduled less than `scheduleLead` ahead may lose its first samples.
     public static let armLatest: Double = 3
@@ -50,7 +59,7 @@ public enum DJSchedule {
     }
 
     /// What to do at `now`, with `remaining` seconds left.
-    public static func step(_ stage: Stage, now: Double, remaining: Double, answerBy: Double = window) -> Step {
+    public static func step(_ stage: Stage, now: Double, remaining: Double, answerBy: Double = window, armLead: Double = armLead) -> Step {
         switch stage {
         case .planning:
             return remaining <= answerBy ? .giveUp : .wait
@@ -73,8 +82,8 @@ public enum DJSchedule {
     public static func refusal(outgoing: Track, outgoingFile: URL, outgoingDuration: Double,
                                incoming: Track, incomingFile: URL) -> String? {
         if outgoing.isDJSet || incoming.isDJSet { return "a DJ set" }
-        // A stream's clock is not its file's to the sample.
-        guard outgoingFile.isFileURL else { return "the current track is streamed" }
+        // Streamed, it needs its complete file, to be analysed and mixed.
+        guard outgoingFile.isFileURL else { return "the current track's file is not complete" }
         guard incomingFile.isFileURL else { return "the next track is streamed" }
         for duration in [outgoingDuration, incoming.duration] where duration > 0 && !lengths.contains(duration) {
             return "a track of \(Int(duration)) s"
