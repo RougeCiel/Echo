@@ -228,13 +228,33 @@ struct DJCues {
     /// Its key by the notes that stand out, each moment counting the same
     /// so that breaks, where the melody is bare, weigh as much as the drops.
     func key() -> DJKey? {
-        let size = 4096, bins = size / 2, rate = e.waveRate
-        guard e.wave.count > size * 8, let fft = vDSP.FFT(log2n: 12, radix: .radix2, ofType: DSPSplitComplex.self) else { return nil }
+        guard let chroma = Self.notes(e.wave, rate: e.waveRate) else { return nil }
+        // Krumhansl and Kessler's profiles of how much each degree is heard.
+        let major = [6.35, 2.23, 3.48, 2.33, 4.38, 4.09, 2.52, 5.19, 2.39, 3.66, 2.29, 2.88]
+        let minor = [6.33, 2.68, 3.52, 5.38, 2.60, 3.53, 2.54, 4.75, 3.98, 2.69, 3.34, 3.17]
+        let all = (0..<12).flatMap { tonic -> [(key: DJKey, fit: Double)] in
+            let turned = (0..<12).map { chroma[($0 + tonic) % 12] }
+            return [(DJKey(tonic: tonic, minor: false), Self.correlation(turned, major)), (DJKey(tonic: tonic, minor: true), Self.correlation(turned, minor))]
+        }.sorted { $0.fit > $1.fit }
+        return all[0].fit > 0.6 && all[0].fit - all[1].fit > 0.03 ? all[0].key : nil
+    }
+
+    /// How alike two sets of twelve are, -1 to 1.
+    static func correlation(_ a: [Double], _ b: [Double]) -> Double {
+        let ma = a.reduce(0, +) / 12, mb = b.reduce(0, +) / 12
+        let c = zip(a, b).reduce(0) { $0 + ($1.0 - ma) * ($1.1 - mb) }
+        return c / ((a.reduce(0) { $0 + ($1 - ma) * ($1 - ma) } * b.reduce(0) { $0 + ($1 - mb) * ($1 - mb) }).squareRoot() + 1e-12)
+    }
+
+    /// How much each of the twelve notes stands out above `lowest` Hz in audio sampled at about 5500 Hz; nil: too short.
+    static func notes(_ wave: DJSamples, rate: Double, lowest: Double = 110, step: Int = 4096) -> [Double]? {
+        let size = 4096, bins = size / 2
+        guard wave.count > size * 8, let fft = vDSP.FFT(log2n: 12, radix: .radix2, ofType: DSPSplitComplex.self) else { return nil }
         let window = vDSP.window(ofType: Float.self, usingSequence: .hanningDenormalized, count: size, isHalfWindow: false)
         var chroma = [Double](repeating: 0, count: 12)
         var real = [Float](repeating: 0, count: bins), imaginary = real, power = real
-        for start in stride(from: 0, to: e.wave.count - size, by: size) {
-            let x = vDSP.multiply(e.wave[start..<(start + size)], window)
+        for start in stride(from: 0, to: wave.count - size, by: step) {
+            let x = vDSP.multiply(wave[start..<(start + size)], window)
             real.withUnsafeMutableBufferPointer { re in
                 imaginary.withUnsafeMutableBufferPointer { im in
                     var split = DSPSplitComplex(realp: re.baseAddress!, imagp: im.baseAddress!)
@@ -243,7 +263,7 @@ struct DJCues {
                     vDSP.squareMagnitudes(split, result: &power)
                 }
             }
-            let low = Int(110 * Double(size) / rate), high = min(bins - 2, Int(1800 * Double(size) / rate))
+            let low = Int(lowest * Double(size) / rate), high = min(bins - 2, Int(1800 * Double(size) / rate))
             let top = vDSP.maximum(power[low...high])
             guard top > 1e-6 else { continue }
             var notes = [Double](repeating: 0, count: 12)
@@ -256,18 +276,6 @@ struct DJCues {
             let sum = notes.reduce(0, +)
             if sum > 0 { for i in 0..<12 { chroma[i] += notes[i] / sum } }
         }
-        // Krumhansl and Kessler's profiles of how much each degree is heard.
-        let major = [6.35, 2.23, 3.48, 2.33, 4.38, 4.09, 2.52, 5.19, 2.39, 3.66, 2.29, 2.88]
-        let minor = [6.33, 2.68, 3.52, 5.38, 2.60, 3.53, 2.54, 4.75, 3.98, 2.69, 3.34, 3.17]
-        func correlation(_ a: [Double], _ b: [Double]) -> Double {
-            let ma = a.reduce(0, +) / 12, mb = b.reduce(0, +) / 12
-            let c = zip(a, b).reduce(0) { $0 + ($1.0 - ma) * ($1.1 - mb) }
-            return c / ((a.reduce(0) { $0 + ($1 - ma) * ($1 - ma) } * b.reduce(0) { $0 + ($1 - mb) * ($1 - mb) }).squareRoot() + 1e-12)
-        }
-        let all = (0..<12).flatMap { tonic -> [(key: DJKey, fit: Double)] in
-            let turned = (0..<12).map { chroma[($0 + tonic) % 12] }
-            return [(DJKey(tonic: tonic, minor: false), correlation(turned, major)), (DJKey(tonic: tonic, minor: true), correlation(turned, minor))]
-        }.sorted { $0.fit > $1.fit }
-        return all[0].fit > 0.6 && all[0].fit - all[1].fit > 0.03 ? all[0].key : nil
+        return chroma
     }
 }

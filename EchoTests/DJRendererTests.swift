@@ -102,6 +102,56 @@ final class DJRendererTests: XCTestCase {
         XCTAssertTrue(DJCheck.faults(heavy).contains { $0.contains("two basses") })
     }
 
+    /// Both melodies heard for most of a long blend, the outgoing's bass under them, and the check hears when one is hidden.
+    func testLongBlendKeepsBothTracksHeard() throws {
+        let key = DJKey(tonic: 9, minor: true)
+        let out = try DJFixture(bpm: 154, beats: 360, kicks: [0..<32, 64..<360], drop: 64, note: 55, key: key, in: directory, name: "long-out")
+        let inc = try DJFixture(bpm: 156, beats: 240, kicks: [64..<240], drop: 64, note: 65, key: key, in: directory, name: "long-in")
+        let (plan, request) = try plan((out, inc), .longBlend)
+        XCTAssertEqual(plan.beats, 64)
+        XCTAssertNil(plan.singer)
+        var taken: DJTake?
+        let bridge = try DJRenderer.render(plan, request: request, into: directory) { taken = $0 }
+        let take = try XCTUnwrap(taken), clock = take.clock
+        XCTAssertEqual(DJCheck.faults(take), [])
+        // The title changes on the drop, its time never going back; the longest bridge fits in the room asked for.
+        let times = stride(from: 0, to: bridge.drop, by: 0.5).map { bridge.outgoingTime(atItem: $0) }
+        XCTAssertTrue(zip(times, times.dropFirst()).allSatisfy { $0 <= $1 })
+        XCTAssertEqual(bridge.drop + bridge.shift, plan.drop, accuracy: 0.0001)
+        XCTAssertLessThan(bridge.verbatim, 60)
+        // Its last bar rings into the drop, and is gone two bars later.
+        func level(_ x: DJSamples, _ from: Double, _ to: Double) -> Double {
+            DJEffects.dB(DJEffects.energy(x, take.drop + Int(clock.sample(from)), take.drop + Int(clock.sample(to))))
+        }
+        XCTAssertGreaterThan(level(take.effects, 0, 2), -60)
+        XCTAssertLessThan(level(take.effects, 8.1, 15), -80)
+
+        var hidden = take
+        vDSP.multiply(0.05, take.incoming[..<take.drop], result: &hidden.incoming[..<take.drop])
+        XCTAssertTrue(DJCheck.faults(hidden).contains { $0.contains("together for") }, "\(DJCheck.faults(hidden))")
+        var loud = take
+        loud.effects = take.incoming
+        XCTAssertTrue(DJCheck.faults(loud).contains { $0.contains("loud echo") })
+
+        // Chords of three notes each: the same, then a tritone away.
+        func chord(_ steps: Double) -> DJSamples {
+            let turns = [0.0, 3, 7].map { 2 * Double.pi * 440 * pow(2, ($0 + steps) / 12) / clock.rate }
+            return DJSamples((0..<take.outgoing.count).map { i -> Float in
+                let t = Double(i)
+                return Float(0.1 * (sin(turns[0] * t) + sin(turns[1] * t) + sin(turns[2] * t)))
+            })
+        }
+        func clash(_ steps: Double, keys: DJKey?) -> Bool {
+            var played = take
+            (played.plan.outgoing.key, played.plan.incoming.key) = (keys, keys)
+            (played.outgoing, played.incoming) = (chord(0), chord(steps))
+            return DJCheck.faults(played).contains { $0.contains("do not go together") }
+        }
+        XCTAssertFalse(clash(0, keys: nil))
+        XCTAssertTrue(clash(6, keys: nil))
+        XCTAssertTrue(clash(6, keys: key))
+    }
+
     /// A loop known from earlier in the track, where its tempo is still changing: on the beat all the same.
     func testLoopFromTheRampStaysOnTheBeat() throws {
         let pair = try Self.pair.get()

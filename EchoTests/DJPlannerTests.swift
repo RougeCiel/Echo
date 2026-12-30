@@ -85,7 +85,7 @@ final class DJPlannerTests: XCTestCase {
                 XCTAssertEqual(phrases, phrases.rounded(), accuracy: 0.001)
                 XCTAssertGreaterThanOrEqual(plan.exit, entered + out.duration / 2)
                 XCTAssertEqual(plan.drop, inc.drops[0].time)
-                XCTAssertLessThanOrEqual(plan.beats + plan.rampBeats + DJPlanner.tail(plan.recipe), DJPlanner.longest)
+                XCTAssertLessThanOrEqual(plan.beats + plan.rampBeats + DJPlanner.tail(plan.recipe), DJPlanner.longest(plan.recipe, beat: inc.beat))
             }
         }
     }
@@ -238,13 +238,91 @@ final class DJPlannerTests: XCTestCase {
 
     /// Both drops at once up to 6 % apart, no further.
     func testDoubleDropWithinSixPercent() {
-        let out = Self.track(bpm: 150, kicks: [0..<384, 416..<600], drops: [(416, 32)])
+        var out = Self.track(bpm: 150, kicks: [0..<408, 416..<600], drops: [(416, 8)])
+        out.key = DJKey(tonic: 9, minor: true)
         func plans(_ bpm: Double) -> [DJPlan] {
-            let inc = Self.track(bpm: bpm, kicks: [0..<96, 128..<560], drops: [(128, 32)])
+            var inc = Self.track(bpm: bpm, kicks: [0..<80, 128..<560], drops: [(128, 48)])
+            inc.key = DJKey(tonic: 0, minor: false)
             return (0..<8).flatMap { (try? DJPlanner.plans(from: out, to: inc, request: request(seed: $0), only: .doubleDrop)) ?? [] }
         }
         XCTAssertFalse(plans(156).isEmpty)
+        // The two builds together for eight bars at least: under it, nobody hears where one goes and the other comes.
+        XCTAssertTrue(plans(156).allSatisfy { $0.beats >= 32 }, "\(plans(156).map(\.beats))")
         XCTAssertTrue(plans(161).isEmpty)
+    }
+
+    /// Two tracks together for half a minute: over the outgoing's kick, and never in keys known to clash.
+    func testLongBlendNeedsALongBuildAndNoKeysThatClash() {
+        func plans(_ ours: DJKey?, _ theirs: DJKey?, rest: Int = 64) -> [DJPlan] {
+            var out = out, inc = Self.track(bpm: 156, kicks: [0..<96, 96 + rest..<560], drops: [(96 + rest, rest)])
+            (out.key, inc.key) = (ours, theirs)
+            out.phrases = []
+            inc.phrases = []
+            return (0..<8).flatMap { (try? DJPlanner.plans(from: out, to: inc, request: request(seed: $0), only: .longBlend)) ?? [] }
+        }
+        let a = DJKey(tonic: 9, minor: true), c = DJKey(tonic: 0, minor: false), g = DJKey(tonic: 7, minor: false), d = DJKey(tonic: 2, minor: false), e = DJKey(tonic: 4, minor: false)
+        let found = plans(a, c)
+        XCTAssertFalse(found.isEmpty)
+        for plan in found {
+            XCTAssertGreaterThanOrEqual(plan.beats, 48)
+            XCTAssertEqual(plan.entry, plan.beats)
+            XCTAssertGreaterThanOrEqual(plan.kicks(-Double(plan.beats), 0), 0.85)
+        }
+        XCTAssertFalse(plans(c, g).isEmpty)
+        // Two steps apart or unknown: tried, the render tells.
+        XCTAssertFalse(plans(c, d).isEmpty)
+        XCTAssertFalse(plans(a, g).isEmpty)
+        XCTAssertFalse(plans(nil, c).isEmpty)
+        XCTAssertTrue(plans(a, d).isEmpty)
+        XCTAssertTrue(plans(c, e).isEmpty)
+        XCTAssertTrue(plans(a, c, rest: 32).isEmpty)
+        // At a slow tempo as many beats would take more than the minute of disk asked for.
+        XCTAssertEqual(DJPlanner.longest(.longBlend, beat: 60 / 155.0), 128)
+        XCTAssertEqual(DJPlanner.longest(.longBlend, beat: 60 / 125.0), 117)
+        XCTAssertEqual(DJPlanner.longest(.bassSwap, beat: 60 / 155.0), 112)
+    }
+
+    /// The outgoing's words as a reminder, the incoming's as an announcement: one of them, and never over anyone else's.
+    func testOneSingerInALongBlend() throws {
+        var out = out, inc = Self.track(bpm: 156, kicks: [0..<96, 160..<560], drops: [(160, 64)])
+        out.key = DJKey(tonic: 9, minor: true)
+        inc.key = DJKey(tonic: 0, minor: false)
+        func plan() throws -> DJPlan { try XCTUnwrap(DJPlanner.plans(from: out, to: inc, request: request(seed: 2), only: .longBlend).first { $0.beats == 64 }) }
+        let phrase = DJPhrase(beats: 3, word: 1, wordBeats: 0.8)
+        func places(_ plan: DJPlan) -> [Double] { DJScore.words(plan, phrase).map(\.at) }
+
+        // Its build has no words: the outgoing's come back, less and less often.
+        let reminder = try plan()
+        XCTAssertEqual(reminder.singer, .outgoing)
+        XCTAssertEqual(places(reminder), [-40, -24, -12, -4])
+        // Only what was heard since it came in.
+        XCTAssertTrue(DJPlanner.reminders(reminder, entered: 30).isEmpty)
+
+        // The incoming's build sings: announced before it does, silent while it does.
+        for n in 112..<130 { inc.vocal[n] = 0.9 }
+        let announced = try plan(), sung = -48.0 ..< -30
+        XCTAssertEqual(announced.singer, .incoming)
+        XCTAssertEqual(places(announced).first, -64)
+        XCTAssertFalse(places(announced).contains { sung.contains($0) || sung.contains($0 + 2) }, "\(places(announced))")
+        XCTAssertGreaterThanOrEqual(places(announced).count { $0 >= -16 }, 4)
+
+        // Both at the same time: not a blend.
+        out.vocal = out.vocal.map { _ in 0.9 }
+        XCTAssertTrue(((try? DJPlanner.plans(from: out, to: inc, request: request(seed: 2), only: .longBlend)) ?? []).isEmpty)
+    }
+
+    /// The words may come a phrase before a build of 48 beats, never without any.
+    func testWordsBeforeAShorterBuild() throws {
+        var out = out, inc = Self.track(bpm: 156, kicks: [0..<96, 144..<560], drops: [(144, 48)])
+        out.key = DJKey(tonic: 9, minor: true)
+        out.phrases = []
+        inc.key = DJKey(tonic: 0, minor: false)
+        func plans() throws -> [DJPlan] { try DJPlanner.plans(from: out, to: inc, request: request(seed: 2), only: .longBlend) }
+        let plan = try XCTUnwrap(plans().first)
+        XCTAssertEqual(plan.beats, 64)
+        XCTAssertEqual(plan.entry, 48)
+        inc.phrases = []
+        XCTAssertTrue(try plans().allSatisfy { $0.beats == 48 })
     }
 
     func testShortAndLongTakeTurns() throws {
