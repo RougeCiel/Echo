@@ -26,8 +26,8 @@ enum DJPlanner {
     static let longest = 112
     /// The same for those that need both tracks together for long: 50 s at
     /// 155 BPM, and never more than the minute of disk asked for (`DJSchedule.bytes`).
-    static func longest(_ recipe: DJRecipe, beat: Double) -> Int {
-        recipe == .longBlend || recipe == .doubleDrop ? max(longest, min(128, Int(60 / beat) - 8)) : longest
+    static func longest(_ recipe: DJRecipe, beat: Double, cover: Int = 0) -> Int {
+        recipe == .longBlend || recipe == .doubleDrop || cover > 0 ? max(longest, min(128, Int(60 / beat) - 8)) : longest
     }
     /// Untouched outgoing beats before the ramp, the search for a quiet handover included.
     static let lead = 6.0
@@ -38,13 +38,18 @@ enum DJPlanner {
     static let deepestRide = -2.5
 
     /// Beats from the drop to the untouched incoming file.
-    static func tail(_ recipe: DJRecipe) -> Int { recipe == .doubleDrop ? 48 : 16 }
+    static func tail(_ recipe: DJRecipe, cover: Int = 0) -> Int { recipe == .doubleDrop ? 48 : max(16, cover + 8) }
 
     /// Two kicks at once or in turn: theirs must be clear enough to be laid on each other. For the others, the two grids will do.
     static func isTight(_ recipe: DJRecipe) -> Bool { [.loopRide, .hotCueTrade, .doubleDrop].contains(recipe) }
 
     /// Those that keep each track at its own tempo when they are too far apart.
     static func crossesTempos(_ recipe: DJRecipe) -> Bool { [.rollSlam, .echoOut, .dropSwap, .vocalTease, .brake].contains(recipe) }
+
+    /// Those whose outgoing can still be heard over a drop that comes in bare: it neither went away in an echo nor stopped.
+    static func lingers(_ recipe: DJRecipe) -> Bool { [.bassSwap, .rollSlam, .vocalTease, .loopRide, .hotCueTrade, .dropSwap, .longBlend].contains(recipe) }
+    /// Beats the outgoing's melody stays over it, at most: longer, and the next track does not start.
+    static let longestCover = 32
 
     /// How often each comes when all suit.
     static func weight(_ recipe: DJRecipe) -> Double {
@@ -136,12 +141,15 @@ enum DJPlanner {
         var drop: DJDrop
         /// 0 for the best place to come in, less for the others.
         var score: Double
+        /// Beats before it is full: 0, at once; nil: not for a long while.
+        var fills: Int? = 0
     }
 
     /// Where the incoming may come in: its drops, the first ones best, with
     /// enough music after them. A track that opens straight on its full beat
     /// can come in there too, as from a hot cue: nothing leads to it, the
-    /// outgoing then makes the tension alone.
+    /// outgoing then makes the tension alone. So can one that brings its kick
+    /// and its bass back alone, where the rest joins them.
     static func landings(_ track: DJTrack) -> [Landing] {
         let left = { (drop: DJDrop) in track.musicEnd - drop.time }
         let drops = track.drops.filter {
@@ -152,14 +160,21 @@ enum DJPlanner {
             var score = -(drop.time - drops[0].time) / 60 * 0.4
             // Some tracks breathe every 7 bars: a shorter run when there is no other.
             if drop.kickBeats < 32 { score -= 0.8 }
-            return Landing(drop: drop, score: score)
+            return Landing(drop: drop, score: score, fills: track.fills(from: Int(track.beat(at: drop.time).rounded())))
+        }
+        for bare in found where bare.fills != 0 {
+            guard let fills = bare.fills else { continue }
+            let n = Int(track.beat(at: bare.drop.time).rounded()) + fills, left = bare.drop.kickBeats - fills
+            guard left >= 24, track.kick.indices.contains(n + 16), track.kick[n..<n + 16].count(where: { $0 }) >= 13, track.kick[n], track.opensFull(n) else { continue }
+            let drop = DJDrop(time: track.time(ofBeat: Double(n)), breakBeats: 0, kickBeats: left, level: Float(track.loudness(n..<n + 16) - track.usualLoudness))
+            if drop.level >= -1.5, track.musicEnd - drop.time >= 75 { found.append(Landing(drop: drop, score: bare.score - 0.4)) }
         }
         let step = track.drops.first.map { Int(track.beat(at: $0.time).rounded()) % 16 } ?? 0
         let opens = track.kick.prefix(16).count { $0 } >= 8
         for n in stride(from: step, to: opens ? min(track.kick.count - 32, 200) : 0, by: 16) where !drops.contains(where: { abs(track.beat(at: $0.time) - Double(n)) < 32 }) {
             guard track.kick[n..<n + 16].count(where: { $0 }) >= 15, track.kick[n..<n + 32].count(where: { $0 }) >= 28 else { continue }
             let level = track.loudness(n..<n + 16) - track.usualLoudness
-            guard level >= -1, track.opensFull(n), track.time(ofBeat: Double(n)) >= 0 else { continue }
+            guard level >= -1, track.opensFull(n), track.fills(from: n) == 0, track.time(ofBeat: Double(n)) >= 0 else { continue }
             var run = n
             while run + 8 <= track.kick.count, track.kick[run..<run + 8].count(where: { $0 }) > 1 { run += 8 }
             let drop = DJDrop(time: track.time(ofBeat: Double(n)), breakBeats: 0, kickBeats: run - n, level: Float(level))
@@ -261,19 +276,21 @@ enum DJPlanner {
                 // The estimate is right within a decibel.
                 guard ride > DJPlanner.deepestRide - 1 else { continue }
                 let level = landing.score - max(0, -1.5 - ride)
+                // A drop that comes in bare is covered until it is full, by the outgoing's melody or by its own drop.
+                guard let cover = cover(recipe, landing) else { continue }
                 for beats in lengths(recipe) {
                     for exit in exits {
                         // The echo at another tempo rings after the phrase, the others end on it.
                         let ringing = recipe == .echoOut && tempo.rate == nil
                         var plan = DJPlan(recipe: recipe, drop: landing.drop.time, target: ringing ? exit.time + 4 * inc.beat : exit.time, beats: beats,
-                                          rampBeats: 0, exit: 0, outgoing: out, incoming: inc, seed: random.next(), hold: exit.hold)
-                        let steady = plan.steady, room = DJPlanner.longest(recipe, beat: inc.beat) - DJPlanner.tail(recipe) - beats - steady
+                                          rampBeats: 0, exit: 0, outgoing: out, incoming: inc, seed: random.next(), hold: exit.hold, cover: cover)
+                        let steady = plan.steady, room = DJPlanner.longest(recipe, beat: inc.beat, cover: cover) - plan.tail - beats - steady
                         // The ramp also brings the outgoing to the incoming's level.
                         plan.rampBeats = min(abs(tempo.gap) > 0.04 && tempo.rate != nil ? 64 : 32, room)
                         guard plan.rampBeats >= 32 else { continue }
                         plan.exit = exit.time - (Double((ringing ? beats - 4 : beats) + steady + plan.rampBeats) + DJPlanner.lead) * tempo.beat
                         if recipe == .longBlend { plan.singer = singer(plan, landing.drop) }
-                        guard plan.exit >= first, let fit = fit(plan, exit, landing.drop) else { continue }
+                        guard plan.exit >= first, let fit = fit(plan, exit, landing.drop), cover == 0 || lingers(plan, landing.drop) else { continue }
                         let turn = wasShort.map { $0 != (beats <= 16) ? 0.4 : 0 } ?? 0
                         all.append((plan, exit.score + level + turn + random.unit() * 0.5 + fit, fit))
                     }
@@ -285,6 +302,21 @@ enum DJPlanner {
             guard let first = all.first else { return [] }
             let other = all.first { abs($0.plan.target - first.plan.target) > 1 || $0.plan.drop != first.plan.drop }
             return ([first] + (other.map { [$0] } ?? [])).map { ($0.plan, $0.fit) }
+        }
+
+        /// Beats after that landing the outgoing's melody has to stay, for that recipe; nil: it cannot.
+        private func cover(_ recipe: DJRecipe, _ landing: Landing) -> Int? {
+            guard let fills = landing.fills else { return nil }
+            if fills == 0 || recipe == .doubleDrop && fills <= 24 { return 0 }
+            return DJPlanner.lingers(recipe) && fills <= DJPlanner.longestCover ? fills : nil
+        }
+
+        /// Whether the outgoing's melody can stay over the drop: in tune, not
+        /// bent too far for that long, one voice at a time.
+        private func lingers(_ plan: DJPlan, _ drop: DJDrop) -> Bool {
+            abs(tempo.gap) <= 0.06 && keysApart ?? 0 <= 2 && plan.linger != nil && !(0..<plan.cover).contains {
+                min(plan.voice(plan.lingering(Double($0)), plan.lingering(Double($0)) + 1), incomingVoice(drop, Double($0), Double($0 + 1))) >= DJPlanner.voiced
+            }
         }
 
         private func lengths(_ recipe: DJRecipe) -> [Int] {
@@ -366,6 +398,10 @@ enum DJPlanner {
                 return clash
             case .fakeDrop:
                 guard drop.breakBeats >= n - 2, plan.kicks(-b, -16) >= 0.85, incomingVoice(drop, 0, 4) < voiced, !voices(plan, drop, -n, -16) else { return nil }
+                // The real one must be worth twice the false one; and the next
+                // track is not shown for nothing: well behind the outgoing, or behind it to the end.
+                let at = Int(inc.beat(at: drop.time).rounded())
+                guard inc.lack(at..<at + 16) <= 3, plan.stays || plan.isDiscreet else { return nil }
                 return clash
             case .longBlend:
                 // Two melodies for half a minute: the same notes, or all but one or
@@ -463,6 +499,38 @@ enum DJPlanner {
 }
 
 extension DJPlan {
+    /// Beats from the drop to the untouched incoming file.
+    var tail: Int { DJPlanner.tail(recipe, cover: cover) }
+
+    /// What of the outgoing stays over a bare drop, by its place on the
+    /// timeline: 0, itself as it runs on; -16, its last bars over again; nil: no melody to hear in either.
+    var linger: Double? {
+        [0, hold == 0 ? -16 : 0].first { from in
+            let beats = (0..<cover).map { from == 0 ? Double($0) : from + Double($0 % 16) }
+            // Up to the end of its music, and nobody is cut in the middle of a word to start it over.
+            guard from < 0 || hold > 0 || target + Double(cover + 2) * DJTempo(from: outgoing, to: incoming).beat < outgoing.musicEnd,
+                  from == 0 || voice(from, 0) < DJPlanner.voiced else { return false }
+            return stride(from: 0, to: cover, by: 8).allSatisfy { a in
+                let own = Array(Set(beats[a..<a + 8].flatMap { self.beats($0, $0 + 1) }))
+                return outgoing.body(own) >= outgoing.usualLoudness - 9 && outgoing.lack(own) <= 4.5
+            }
+        }
+    }
+
+    /// Where on the timeline the outgoing heard over the drop comes from.
+    func lingering(_ beat: Double) -> Double { linger == -16 ? beat.truncatingRemainder(dividingBy: 16) - 16 : beat }
+
+    /// `fakeDrop`: the outgoing's melody stays up to the last bar, under the false drop and what follows.
+    var stays: Bool {
+        recipe == .fakeDrop && DJPlanner.keysApart(outgoing.key, incoming.key) ?? 0 <= 2 && voice(-16, -4) < DJPlanner.voiced && bodies(-16, -4).outgoing >= -9
+    }
+
+    /// `fakeDrop`: the build is well behind the outgoing's melody by itself, 6 dB or more.
+    var isDiscreet: Bool {
+        let level = bodies(-Double(beats), -16)
+        return level.incoming <= level.outgoing - 6
+    }
+
     /// Beats at the incoming's tempo before a short recipe or a loop starts: the dancers settle into it, and it can be checked.
     var steady: Int { max([.rollSlam, .echoOut, .brake, .hotCueTrade].contains(recipe) ? 16 : 0, hold > 0 ? hold + 16 - beats : 0) }
 
@@ -473,7 +541,7 @@ extension DJPlan {
     }
 
     /// The outgoing's own beats heard between two beats of the timeline.
-    private func beats(_ from: Double, _ to: Double) -> [Int] {
+    func beats(_ from: Double, _ to: Double) -> [Int] {
         let step = DJTempo(from: outgoing, to: incoming).beat
         // Twice a beat, for a track counted at half its tempo.
         return stride(from: from, to: to - 0.01, by: 0.5).map { Int((outgoing.beat(at: target + source($0) * step) + 0.01).rounded(.down)) }
@@ -592,6 +660,37 @@ extension DJTrack {
             return sum + zip([0.95, 1.3, 2.3], bands[n][1...3]).reduce(0) { $0 + $1.0 * pow(10, Double($1.1) / 10) }
         }
         return 10 * log10(sum / Double(found.count) + 1e-9)
+    }
+
+    /// Mids then highs of some beats as the ear weighs them, in dB; nil: unknown.
+    func uppers(_ beats: [Int]) -> (mids: Double, highs: Double)? {
+        let found = beats.filter { bands.indices.contains($0) && bands[$0].count == 5 }
+        guard !found.isEmpty else { return nil }
+        func level(_ weights: [(Int, Double)]) -> Double {
+            10 * log10(found.reduce(0) { sum, n in weights.reduce(sum) { $0 + $1.1 * pow(10, Double(bands[n][$1.0]) / 10) } } / Double(found.count) + 1e-9)
+        }
+        return (level([(1, 0.95), (2, 1.3)]), level([(3, 2.3), (4, 2.5)]))
+    }
+
+    /// Those of its full phrases: one in five with their kick has more.
+    var full: (mids: Double, highs: Double)? {
+        let found = stride(from: 0, to: kick.count - 16, by: 8).filter { kick[$0..<$0 + 16].count(where: { $0 }) >= 13 }.compactMap { uppers(Array($0..<$0 + 16)) }
+        guard !found.isEmpty else { return nil }
+        return (found.map(\.mids).sorted()[found.count * 8 / 10], found.map(\.highs).sorted()[found.count * 8 / 10])
+    }
+
+    /// How far under its full phrases some beats are, in dB, in the mids or in
+    /// the highs, where it lacks the most: a kick and its bass alone are as loud as all of it.
+    func lack(_ beats: some Sequence<Int>) -> Double {
+        guard let own = uppers(Array(beats)), let full else { return 0 }
+        return max(full.mids - own.mids, full.highs - own.highs)
+    }
+
+    /// Beats before what comes in at `n` is full: 0, at once; nil, not within 64.
+    /// The drops that were liked lack 4.3 dB at most, those that sounded empty over 5.5.
+    func fills(from n: Int) -> Int? {
+        guard lack(n..<n + 16) > 5.5 else { return 0 }
+        return stride(from: 8, through: 64, by: 8).first { lack(n + $0..<n + $0 + 8) <= 4.5 && lack(n + $0..<n + $0 + 16) <= 4.5 }
     }
 
     /// Whether the first bar from there is as full as the sixteen beats, lows

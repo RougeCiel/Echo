@@ -219,6 +219,82 @@ final class DJPlannerTests: XCTestCase {
         XCTAssertEqual(DJPlanner.landings(thin).map(\.drop.time), [thin.drops[1].time])
     }
 
+    /// Kick and bass alone on the drop: the outgoing's melody covers them, or the next track comes in where the rest joins.
+    func testABareDropIsCoveredOrLeftForWhereItFills() throws {
+        func incoming(_ missing: Float) -> DJTrack {
+            var track = inc
+            track.key = DJKey(tonic: 0, minor: false)
+            track.bands = track.level.enumerated().map { n, level in (64..<80).contains(n) ? [level, level, level, level - missing, level - missing] : [Float](repeating: level, count: 5) }
+            return track
+        }
+        let bare = incoming(14), full = bare.time(ofBeat: 80)
+        XCTAssertEqual(bare.fills(from: 64), 16)
+        XCTAssertEqual(DJPlanner.landings(bare).map(\.drop.time), [bare.drops[0].time, full])
+        // A stripped drop is not a bare one: 4 dB less, as in those that were liked.
+        XCTAssertEqual(DJPlanner.landings(incoming(4)).map(\.fills), [0])
+
+        func plans(_ key: DJKey, only: DJRecipe? = nil) -> [DJPlan] {
+            var out = out
+            out.key = key
+            return (0..<12).flatMap { (try? DJPlanner.plans(from: out, to: bare, request: request(seed: $0), only: only)) ?? [] }
+        }
+        let near = DJKey(tonic: 9, minor: true), far = DJKey(tonic: 6, minor: false)
+        for key in [near, far] {
+            let found = plans(key)
+            XCTAssertFalse(found.isEmpty)
+            for plan in found {
+                if plan.drop == full { XCTAssertEqual(plan.cover, 0, "\(plan.recipe)") } else { XCTAssertEqual(plan.cover, 16, "\(plan.recipe)") }
+                XCTAssertLessThanOrEqual(plan.beats + plan.rampBeats + plan.tail, DJPlanner.longest(plan.recipe, beat: bare.beat, cover: plan.cover))
+            }
+        }
+        // Its build is needed: covered, or not at all.
+        XCTAssertFalse(plans(near, only: .bassSwap).isEmpty)
+        XCTAssertTrue(plans(near, only: .bassSwap).allSatisfy { $0.cover == 16 })
+        XCTAssertTrue(plans(far, only: .bassSwap).isEmpty)
+        // It has left in its echo: nothing to cover with.
+        XCTAssertFalse(plans(near, only: .echoOut).isEmpty)
+        XCTAssertTrue(plans(near, only: .echoOut).allSatisfy { $0.drop == full })
+
+        // Over the drop, without its bass, ducking under each kick, gone when the rest comes in.
+        let plan = try XCTUnwrap(plans(near, only: .bassSwap).first), lanes = DJScore.lanes(plan, open: -80, roll: nil, phrase: nil)
+        let cover = try XCTUnwrap(lanes.last)
+        XCTAssertEqual(cover.deck, .outgoing)
+        XCTAssertEqual(cover.cuts.map(\.at).min(), 0)
+        XCTAssertEqual(cover.cuts.map { $0.at + $0.beats }.max(), 16)
+        for beat in stride(from: 0.0, to: 16, by: 1) {
+            XCTAssertLessThan(value(cover.low, beat + 0.5), -60)
+            XCTAssertGreaterThan(value(cover.highPass, beat + 0.5), 300)
+            XCTAssertLessThan(value(cover.gain, beat + 0.05), value(cover.gain, beat + 0.5) - 10)
+        }
+    }
+
+    /// The real drop must be full, and the next track not shown for nothing before it.
+    func testFakeDropKeepsTheOutgoingOrShowsNothing() throws {
+        let near = DJKey(tonic: 9, minor: true), far = DJKey(tonic: 6, minor: false)
+        func plans(_ key: DJKey, build: Float = -18, missing: Float = 0) -> [DJPlan] {
+            var out = out, inc = inc
+            (out.key, inc.key) = (key, DJKey(tonic: 0, minor: false))
+            for n in 0..<64 { inc.level[n] = build }
+            inc.bands = inc.level.enumerated().map { n, level in (64..<80).contains(n) ? [level, level, level, level - missing, level - missing] : [Float](repeating: level, count: 5) }
+            return (0..<8).flatMap { (try? DJPlanner.plans(from: out, to: inc, request: request(seed: $0), only: .fakeDrop)) ?? [] }
+        }
+        func last(_ plan: DJPlan) -> Double {
+            DJScore.lanes(plan, open: -80, roll: nil, phrase: nil).filter { $0.deck == .outgoing }.flatMap(\.cuts).map { $0.at + $0.beats }.max() ?? 0
+        }
+        // In tune: the outgoing's melody holds until the last bar.
+        XCTAssertFalse(plans(near).isEmpty)
+        for plan in plans(near) + plans(near, build: -10) {
+            XCTAssertTrue(plan.stays)
+            XCTAssertEqual(last(plan), -4)
+        }
+        // Out of tune: only a build well behind it, and played as before.
+        XCTAssertFalse(plans(far).isEmpty)
+        XCTAssertTrue(plans(far).allSatisfy { !$0.stays && last($0) == -16 })
+        XCTAssertTrue(plans(far, build: -10).isEmpty)
+        // Less than full on the drop.
+        XCTAssertTrue(plans(near, missing: 4).isEmpty)
+    }
+
     /// A break of two phrases is a long wait without bass: taken only when there is no shorter one.
     func testDropSwapPrefersTheShortWait() {
         let inc = Self.track(bpm: 156, kicks: [0..<96, 128..<560], drops: [(128, 32)])

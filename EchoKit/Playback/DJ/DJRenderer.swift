@@ -131,7 +131,7 @@ enum DJRenderer {
             clock.before = tempo.beat * rate
             clock.pivot = plan.recipe == .echoOut ? -4 : 0
         }
-        let tail = Double(DJPlanner.tail(plan.recipe))
+        let tail = Double(plan.tail)
         // Half a beat later: between two kicks.
         let seam = Int(clock.sample(tail + 0.5)), source = Int((plan.drop * rate).rounded())
 
@@ -155,7 +155,7 @@ enum DJRenderer {
         var warp = Warp(plan: plan, tempo: tempo, clock: clock)
         let open = Int(warp.source(warp.rampStart) - (DJPlanner.lead - 0.2) * tempo.beat * rate)
         // `dropSwap` is laid on the kicks of the drop it takes the place of.
-        let last = plan.recipe == .doubleDrop ? 30.0 : plan.recipe == .dropSwap ? 17 : 0.5
+        let last = max(plan.recipe == .doubleDrop ? 30.0 : plan.recipe == .dropSwap ? 17 : 0.5, plan.cover > 0 ? Double(plan.cover) + 2 : 0)
         var raw = try outgoing.read(open - 1024, Int(warp.source(clock.sample(last))) - open + 4096, at: rate)
 
         // Both files' kicks, by the same measure: a beat may sit some milliseconds before its kick, on either side.
@@ -288,9 +288,13 @@ enum DJRenderer {
         let busy = ceiling * 0.79, meet = Int(clock.sample(-Double(plan.beats))) - start, quietUntil = rampStart - start
         settle(&mix, &stems, under: busy, before: -start, beats: plan.beats, clock: clock)
         tighten(&mix, &stems, before: -start, clock: clock)
+        // Both are heard on for a while after the drop.
+        let together = plan.recipe == .doubleDrop ? 32.0 : plan.cover > 0 ? Double(plan.cover) + 4 : 0
         let limiter = DJEffects.limit(&mix, rate: rate, top: ceiling) { at in
             // Untouched at both ends: each file's own peaks pass.
-            if at < quietUntil || at >= -512 - start && plan.recipe != .doubleDrop || at >= Int(32 * clock.beat) - start { return ceiling }
+            if at < quietUntil || at >= (together > 0 ? Int(together * clock.beat) : -512) - start { return ceiling }
+            // A whole drop with a thin melody over it: no more held back than the drop alone.
+            if plan.cover > 0, at >= -512 - start { return ceiling }
             return at < meet ? ceiling * 0.92 : at >= -512 - start ? ceiling * 0.85 : busy
         }
         for c in 0..<2 { for i in 0..<min(hand, count) { mix[c][i] *= (Float(i) + 0.5) / Float(hand) } }
@@ -315,9 +319,9 @@ enum DJRenderer {
     /// if it holds still enough there.
     private static func steady(_ plan: DJPlan) throws -> DJPlan {
         guard !plan.outgoing.anchors.isEmpty || !plan.incoming.anchors.isEmpty else { return plan }
-        let tail = Double(DJPlanner.tail(plan.recipe)), tempo = DJTempo(from: plan.outgoing, to: plan.incoming)
+        let tail = Double(plan.tail), tempo = DJTempo(from: plan.outgoing, to: plan.incoming)
         let head = Double(plan.beats + plan.steady + plan.rampBeats) + DJPlanner.lead
-        let out = plan.outgoing.straight(from: plan.target - head * tempo.beat, to: plan.target + (plan.recipe == .doubleDrop ? 30 : plan.recipe == .dropSwap ? 17 : 1) * tempo.beat)
+        let out = plan.outgoing.straight(from: plan.target - head * tempo.beat, to: plan.target + max(plan.recipe == .doubleDrop ? 30 : plan.recipe == .dropSwap ? 17 : 1, Double(plan.cover)) * tempo.beat)
         let inc = plan.incoming.straight(from: plan.drop - Double(max(16, plan.beats)) * plan.incoming.beat, to: plan.drop + tail * plan.incoming.beat)
         guard max(out.apart, inc.apart) <= 0.004 else { throw DJRefusal(String(format: "the beat sways by %.1f ms there", max(out.apart, inc.apart) * 1000)) }
         var plan = plan
@@ -514,7 +518,7 @@ enum DJRenderer {
             // As many of its beats as planned go by while its speed changes.
             ramp = 2 * Double(plan.rampBeats) * beat / (1 + rate)
             // Not under another melody for long: a tenth of a semitone at most.
-            let together = plan.recipe == .longBlend || plan.recipe == .doubleDrop
+            let together = plan.recipe == .longBlend || plan.recipe == .doubleDrop || plan.cover > 0
             isPitched = together ? abs(rate - 1) <= 0.006 : rate >= 0.98 && rate <= 1.03
             settle()
         }

@@ -65,8 +65,13 @@ enum DJScore {
 
     /// `open`: beat where the bridge starts. `roll`: the outgoing bars worth looping, from their place on the timeline.
     static func lanes(_ plan: DJPlan, open: Double, roll bars: Double?, phrase: DJPhrase?) -> [DJLane] {
+        let lanes = moves(plan, open: open, roll: bars, phrase: phrase)
+        return lanes.isEmpty ? [] : lanes + (cover(plan).map { [$0] } ?? [])
+    }
+
+    private static func moves(_ plan: DJPlan, open: Double, roll bars: Double?, phrase: DJPhrase?) -> [DJLane] {
         var random = DJRandom(plan.seed)
-        let n = Double(plan.beats), tail = Double(DJPlanner.tail(plan.recipe)) + 1
+        let n = Double(plan.beats), tail = Double(plan.tail) + 1
         let running = { (to: Double) in Self.running(plan, from: open, to: to) }
         // The incoming alone, from its drop.
         let slam = DJLane(deck: .incoming, cuts: [DJCut(at: 0, from: 0, beats: tail)])
@@ -203,7 +208,7 @@ enum DJScore {
             // Kick and bass to the last beat before the trick.
             let out = DJLane(deck: .outgoing, cuts: running(-16), mid: DJCurve([(-n, 0), (-20, -6)]))
             // Its build, the false drop in its place, then what is left of the build.
-            let build = DJLane(deck: .incoming, cuts: [DJCut(at: -n, from: -n, beats: n - 16), DJCut(at: -8, from: -8, beats: 8 - gap),
+            var build = DJLane(deck: .incoming, cuts: [DJCut(at: -n, from: -n, beats: n - 16), DJCut(at: -8, from: -8, beats: 8 - gap),
                                                        DJCut(at: 0, from: 0, beats: tail)],
                                gain: DJCurve([(-n, -9), (-16, 0), (-8, -4), (0, -2), (0, 0)]), low: killed(until: 0),
                                highPass: DJCurve([(-n, 250), (0, 120), (0, 20)]))
@@ -212,7 +217,14 @@ enum DJScore {
             let cue = DJLane(deck: .cue, cuts: chops, gain: DJCurve([(-16, 0), (-14, 0), (-8, -3), (-gap, -3)]), low: DJCurve([(0, off)]),
                              highPass: DJCurve([(-14, 250), (-8, 400), (-gap, 700)]),
                              sends: [DJSend(from: -14, to: -9, until: -8, delay: 0.5, feedback: 0.4, level: -5, lowCut: 400)])
-            return [out, build, cue]
+            guard plan.stays else { return [out, build, cue] }
+            // The melody they know holds until the last bar: the next track's is behind it, never alone.
+            let early = rise(plan, from: -n, [(-n, -16), (-20, -8), (0, -8)]) { $0 < -20 ? -6 * ($0 + n) / (n - 20) : -6 }.filter { $0.0 < -16 }
+            build.gain = DJCurve(early.map { ($0.0, min($0.1, -4)) } + [(-16, min(early.last!.1, -4)), (-8, -6), (-4, -4), (0, -2), (0, 0)])
+            let stay = DJLane(deck: .outgoing, cuts: Self.running(plan, from: -16, to: -4), gain: DJCurve([(-16, -2), (-8, -3), (-4, -8)]), low: DJCurve([(0, off)]),
+                              highPass: DJCurve([(-16, 300), (-8, 400), (-4, 900)]),
+                              sends: [DJSend(from: -5, to: -4, until: -gap, delay: 0.5, feedback: 0.5, level: -6, lowCut: 500)])
+            return [out, stay, build, cue]
 
         // The wait and the riser are the track they know, the drop is another's: all the energy of its own build, and a surprise.
         case .dropSwap:
@@ -268,6 +280,24 @@ enum DJScore {
                                        highPass: DJCurve(leaves ? [(first, 200), (-16, 300), (-4, 600)] : [(first, 350), (-n / 2, 200)]),
                                        sends: [DJSend(from: first, to: -1, until: 0, delay: 0.75, feedback: leaves ? 0.6 : 0.5, level: leaves ? -5 : -8, lowCut: 300)])]
         }
+    }
+
+    /// The incoming's kick and bass come in alone: the outgoing's melody stays
+    /// over them, thinned out, and leaves as the incoming's comes in.
+    private static func cover(_ plan: DJPlan) -> DJLane? {
+        guard plan.cover > 0, let from = plan.linger else { return nil }
+        let end = Double(plan.cover)
+        // As bright as the incoming will be. It ducks under each of its kicks:
+        // its own are not heard with them, and there is room for both.
+        let level = min(-1.5, max(-9, plan.brightness))
+        let ducks = stride(from: 0.0, to: end, by: 1).flatMap { b -> [(Double, Double)] in
+            let top = b < end - 4 ? level : level - (b - end + 5)
+            return [(b, top - 15), (b + 0.15, top - 15), (b + 0.4, top), (b + 0.95, top)]
+        }
+        return DJLane(deck: .outgoing, cuts: from == 0 ? running(plan, from: 0, to: end) : roll(from: 0, to: end, source: from, steps: [(16, 1)]),
+                      gain: DJCurve(ducks), low: DJCurve([(0, off)]),
+                      highPass: DJCurve([(0, 450), (end - 8, 450), (end, 900)]),
+                      sends: [DJSend(from: end - 1, to: end, until: end + 4, delay: 0.5, feedback: 0.5, level: -5, lowCut: 500)])
     }
 
     /// How far the outgoing is pushed at the end of a rise, about as dense then as a full beat, and the kick under it, in dB.
@@ -373,6 +403,13 @@ extension DJPlan {
         guard DJTempo(from: outgoing, to: incoming).rate != nil, pickup > -20 else { return 0 }
         let at = Int(incoming.beat(at: drop).rounded()), long = incoming.kick[..<min(at, incoming.kick.count)].reversed().prefix { !$0 }.count
         return Double(min(beats, long / 4 * 4))
+    }
+
+    /// The incoming's highs once it is full against those of the outgoing over its drop, each beside its track's usual loudness, in dB.
+    var brightness: Double {
+        let ours = Array(Set((0..<cover).flatMap { beats(lingering(Double($0)), lingering(Double($0)) + 1) }))
+        guard let theirs = incoming.full?.highs, let own = outgoing.uppers(ours)?.highs else { return 0 }
+        return (theirs - incoming.usualLoudness) - (own - outgoing.usualLoudness)
     }
 
     /// Level of the incoming's last bar before its drop, in dB against its groove.

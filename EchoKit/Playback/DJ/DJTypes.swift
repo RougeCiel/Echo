@@ -325,8 +325,11 @@ public struct DJPlan: Equatable, Sendable {
 
     public enum Singer: Equatable, Sendable { case outgoing, incoming }
 
+    /// Beats after the drop over which the outgoing's melody stays, where the incoming's comes in without its own; 0: it is gone by then.
+    public var cover: Int
+
     public init(recipe: DJRecipe, drop: Double, target: Double, beats: Int, rampBeats: Int, exit: Double,
-                outgoing: DJTrack, incoming: DJTrack, seed: UInt64, hold: Int = 0, singer: Singer? = nil) {
+                outgoing: DJTrack, incoming: DJTrack, seed: UInt64, hold: Int = 0, singer: Singer? = nil, cover: Int = 0) {
         self.recipe = recipe
         self.drop = drop
         self.target = target
@@ -338,5 +341,6 @@ public struct DJPlan: Equatable, Sendable {
         self.seed = seed
         self.hold = hold
         self.singer = singer
+        self.cover = cover
     }
 }

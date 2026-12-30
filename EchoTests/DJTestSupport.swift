@@ -13,7 +13,8 @@ struct DJFixture {
 
     /// `drop`: the beat its kick comes back on. `note`: its bass, in Hz.
     /// `key`: the one it is said to be in, its chord being the same everywhere.
-    init(bpm: Double, beats: Int, kicks: [Range<Int>], drop: Int, note: Double, key: DJKey? = nil, in directory: URL, name: String) throws {
+    /// `bare`: beats that only have their kick and bass.
+    init(bpm: Double, beats: Int, kicks: [Range<Int>], drop: Int, note: Double, key: DJKey? = nil, bare: Range<Int> = 0..<0, in directory: URL, name: String) throws {
         let rate = Self.rate, beat = 60 / bpm * rate, count = Int(Double(beats) * beat)
         let pattern = Self.pattern(note: note, count: Int(beat) - 8)
         var x = (0..<2205).map { i in
@@ -29,6 +30,10 @@ struct DJFixture {
             let sum = vDSP.add(x[at..<at + pattern.count], pattern)
             x.replaceSubrange(at..<at + pattern.count, with: sum)
         }
+        if !bare.isEmpty {
+            let from = Int((Double(bare.lowerBound) * beat).rounded()), to = Int((Double(bare.upperBound) * beat).rounded())
+            x.replaceSubrange(from..<to, with: DJEffects.low(DJSamples(x[from..<to]), cutoff: 600, rate: rate))
+        }
         let level = (0..<beats).map { n in
             Float(DJEffects.dB(DJEffects.energy(x, Int(Double(n) * beat), Int(Double(n + 1) * beat))))
         }
@@ -36,7 +41,7 @@ struct DJFixture {
         let silent = played[..<drop].reversed().prefix { !$0 }.count
         track = DJTrack(sampleRate: rate, duration: Double(count) / rate, musicStart: 0, musicEnd: Double(count) / rate, bpm: bpm, firstBeat: 0,
                         drops: [DJDrop(time: Double(drop) * beat / rate, breakBeats: silent, kickBeats: after, level: 0)],
-                        kick: played, bands: level.map { [Float](repeating: $0, count: 5) }, level: level,
+                        kick: played, bands: level.enumerated().map { n, level in bare.contains(n) ? [level, level, level, level - 20, level - 20] : [Float](repeating: level, count: 5) }, level: level,
                         vocal: [Float](repeating: 0, count: beats), groove: level.sorted()[beats * 8 / 10], peak: vDSP.maximumMagnitude(x),
                         hooks: [DJClip(start: Double(drop) * beat / rate, beats: 4, score: 0.9)], key: key)
         url = directory.appendingPathComponent(name + ".caf")

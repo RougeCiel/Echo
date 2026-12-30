@@ -173,6 +173,38 @@ final class DJRendererTests: XCTestCase {
         XCTAssertTrue(clash(6, keys: key))
     }
 
+    /// Kick and bass alone on the drop, the outgoing's melody over them until the rest comes in; without it, the check hears the hole.
+    func testABareDropIsHeardFull() throws {
+        let key = DJKey(tonic: 9, minor: true)
+        let out = try DJFixture(bpm: 154, beats: 360, kicks: [0..<32, 64..<360], drop: 64, note: 55, key: key, in: directory, name: "bare-out")
+        let inc = try DJFixture(bpm: 156, beats: 240, kicks: [64..<240], drop: 64, note: 65, key: key, bare: 64..<80, in: directory, name: "bare-in")
+        let (plan, request) = try plan((out, inc), .bassSwap)
+        XCTAssertEqual(plan.cover, 16)
+        var taken: DJTake?
+        let bridge = try DJRenderer.render(plan, request: request, into: directory) { taken = $0 }
+        let take = try XCTUnwrap(taken), clock = take.clock
+        XCTAssertEqual(DJCheck.faults(take), [])
+        func at(_ beat: Double) -> Int { take.drop + Int(clock.sample(beat)) }
+        let high = DJEffects.section(highPass: true, cutoff: 2000, q: 0.7071, rate: clock.rate)
+        func highs(_ x: DJSamples, _ a: Double, _ b: Double) -> Double { DJEffects.dB(DJEffects.energy(DJEffects.filter(x, high), at(a), at(b))) }
+        let mix = DJWindow(start: 0, channels: take.mix).mono
+        XCTAssertGreaterThan(highs(mix, 0, 16), highs(mix, 16, 24) - 6)
+        XCTAssertLessThan(highs(take.incoming, 0, 16), highs(mix, 16, 24) - 10)
+        // Gone once it is full, the untouched file after that; the title still changes on the drop.
+        XCTAssertLessThan(DJEffects.dB(DJEffects.energy(take.outgoing, at(16.1), take.seam)), -60)
+        XCTAssertGreaterThan(bridge.verbatim, bridge.drop + 20 * inc.track.beat)
+        XCTAssertEqual(bridge.drop + bridge.shift, plan.drop, accuracy: 0.0001)
+        let times = stride(from: 0, to: bridge.verbatim, by: 0.5).map { bridge.outgoingTime(atItem: $0) }
+        XCTAssertTrue(zip(times, times.dropFirst()).allSatisfy { $0 <= $1 })
+
+        var alone = take
+        for i in take.drop..<alone.outgoing.count { alone.outgoing[i] = 0 }
+        XCTAssertTrue(DJCheck.faults(alone).contains { $0.contains("a bare drop") }, "\(DJCheck.faults(alone))")
+        var loud = take
+        vDSP.multiply(20, take.outgoing[take.drop...], result: &loud.outgoing[take.drop...])
+        XCTAssertTrue(DJCheck.faults(loud).contains { $0.contains("two kicks") }, "\(DJCheck.faults(loud))")
+    }
+
     /// A loop known from earlier in the track, where its tempo is still changing: on the beat all the same.
     func testLoopFromTheRampStaysOnTheBeat() throws {
         let pair = try Self.pair.get()
