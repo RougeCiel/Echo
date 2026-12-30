@@ -1,0 +1,72 @@
+import Accelerate
+import AVFoundation
+@testable import EchoKit
+
+/// A made-up techno track whose truth is known: a kick on every beat of
+/// `kicks`, a bass and a hat between them, a soft chord all along.
+struct DJFixture {
+    /// Half the usual one: the tests take half as long.
+    static let rate = 22_050.0
+
+    var track: DJTrack
+    var url: URL
+
+    /// `drop`: the beat its kick comes back on. `note`: its bass, in Hz.
+    init(bpm: Double, beats: Int, kicks: [Range<Int>], drop: Int, note: Double, in directory: URL, name: String) throws {
+        let rate = Self.rate, beat = 60 / bpm * rate, count = Int(Double(beats) * beat)
+        let pattern = Self.pattern(note: note, count: Int(beat) - 8)
+        var x = (0..<2205).map { i in
+            Float([440.0, 880, 1320, 2640].reduce(0) { $0 + 0.025 * sin(2 * .pi * $1 * Double(i) / rate) })
+        }
+        // The chord: whole periods, repeated.
+        x = Array(repeating: x, count: count / x.count + 1).flatMap { $0 }
+        x.removeLast(x.count - count)
+        var played = [Bool](repeating: false, count: beats)
+        for n in kicks.flatMap({ Array($0) }) {
+            played[n] = true
+            let at = Int((Double(n) * beat).rounded())
+            let sum = vDSP.add(x[at..<at + pattern.count], pattern)
+            x.replaceSubrange(at..<at + pattern.count, with: sum)
+        }
+        let level = (0..<beats).map { n in
+            Float(DJEffects.dB(DJEffects.energy(x, Int(Double(n) * beat), Int(Double(n + 1) * beat))))
+        }
+        let after = kicks.first { $0.contains(drop) }.map { $0.upperBound - drop } ?? 0
+        let silent = played[..<drop].reversed().prefix { !$0 }.count
+        track = DJTrack(sampleRate: rate, duration: Double(count) / rate, musicStart: 0, musicEnd: Double(count) / rate, bpm: bpm, firstBeat: 0,
+                        drops: [DJDrop(time: Double(drop) * beat / rate, breakBeats: silent, kickBeats: after, level: 0)],
+                        kick: played, bands: level.map { [Float](repeating: $0, count: 5) }, level: level,
+                        vocal: [Float](repeating: 0, count: beats), groove: level.sorted()[beats * 8 / 10], peak: vDSP.maximumMagnitude(x),
+                        hooks: [DJClip(start: Double(drop) * beat / rate, beats: 4, score: 0.9)])
+        url = directory.appendingPathComponent(name + ".caf")
+        let settings: [String: Any] = [AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: rate, AVNumberOfChannelsKey: 2,
+                                       AVLinearPCMBitDepthKey: 32, AVLinearPCMIsFloatKey: true]
+        let file = try AVAudioFile(forWriting: url, settings: settings)
+        let buffer = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: AVAudioFrameCount(count))!
+        buffer.frameLength = AVAudioFrameCount(count)
+        for c in 0..<2 { x.withUnsafeBufferPointer { buffer.floatChannelData![c].update(from: $0.baseAddress!, count: count) } }
+        try file.write(from: buffer)
+    }
+
+    private static func pattern(note: Double, count: Int) -> [Float] {
+        var random = DJRandom(7)
+        return (0..<count).map { i in
+            let t = Double(i) / rate, half = Double(count) / rate / 2
+            // Distorted: heard above the bass too.
+            var v = 0.6 * tanh(5 * sin(2 * .pi * (50 * t + 4 * (1 - exp(-t * 40)))) * exp(-t * 12))
+            v += 0.3 * (random.unit() - 0.5) * exp(-t * 400)
+            if t > half {
+                v += 0.25 * sin(2 * .pi * note * t) * min(1, (t - half) * 200) * min(1, (2 * half - t) * 200)
+                v += 0.4 * (random.unit() - 0.5) * exp(-(t - half) * 60)
+            }
+            return Float(v)
+        }
+    }
+
+    /// Two that go together: a groove to leave, then a long break and its drop.
+    static func pair(in directory: URL) throws -> (outgoing: DJFixture, incoming: DJFixture) {
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        return (try DJFixture(bpm: 154, beats: 264, kicks: [0..<32, 64..<264], drop: 64, note: 55, in: directory, name: "outgoing"),
+                try DJFixture(bpm: 156, beats: 232, kicks: [64..<232], drop: 64, note: 65, in: directory, name: "incoming"))
+    }
+}

@@ -1,0 +1,187 @@
+import Accelerate
+import Foundation
+
+/// Listens to a transition before anyone does: what an attentive DJ would
+/// not let through. A fault and the pair goes to another recipe, or AutoMix.
+enum DJCheck {
+    static func faults(_ take: DJTake) -> [String] {
+        let sound = Sound(take)
+        return [kicks(take), drop(take), lows(take, sound), levels(take, sound), pulse(take, sound), voices(take, sound), limiter(take), tails(take)]
+            .flatMap { $0 }
+    }
+
+    /// Levels by beat of the timeline, `first` the bridge's first whole one.
+    private struct Sound {
+        let first: Int
+        let mono: [Float]
+        /// Below 150 Hz, of each side, then of the mix (one channel).
+        let outLow: [Double], inLow: [Double], mixLow: [Double]
+        /// Loudness of the mix.
+        let loud: [Double]
+        /// The usual low level of each side's kicks.
+        let outGroove: Double, inGroove: Double
+
+        init(_ take: DJTake) {
+            let clock = take.clock, start = Double(-take.drop)
+            first = Int(clock.beats(at: start).rounded(.up))
+            let edges = (first...DJPlanner.tail(take.plan.recipe)).map { Int(clock.sample(Double($0)) - start) }
+            // 16 beats at a time, for the memory; `margin` lets the filter settle.
+            let margin = 16384
+            func beats(_ x: [Float], _ filter: ([Float]) -> [Float]) -> [Double] {
+                stride(from: 0, to: edges.count - 1, by: 16).flatMap { i -> [Double] in
+                    let last = min(edges.count - 1, i + 16), from = max(0, edges[i] - margin), to = min(x.count, edges[last] + margin)
+                    guard to > from else { return [Double](repeating: -120, count: last - i) }
+                    let y = filter(Array(x[from..<to]))
+                    return (i..<last).map { DJEffects.dB(DJEffects.energy(y, edges[$0] - from, edges[$0 + 1] - from)) }
+                }
+            }
+            func low(_ x: [Float]) -> [Double] { beats(x) { DJEffects.low($0, cutoff: 150, rate: clock.rate) } }
+            outLow = low(take.outgoing)
+            inLow = low(take.incoming)
+            mono = DJWindow(start: 0, channels: take.mix).mono
+            mixLow = low(mono)
+            // Both channels: a wide track is louder than its middle.
+            let sides = take.mix.map { beats($0) { DJEffects.weighted($0, rate: clock.rate) }.map { pow(10, $0 / 10) } }
+            loud = zip(sides[0], sides[1]).map { 10 * log10(($0 + $1) / 2 + 1e-12) }
+            func usual(_ x: ArraySlice<Double>) -> Double { x.isEmpty ? -20 : x.sorted()[x.count * 8 / 10] }
+            // Its start may be a break: the loudest quarter up to the drop.
+            outGroove = outLow.prefix(1 - first).sorted()[max(0, -first * 3 / 4)]
+            inGroove = usual(inLow.suffix(DJPlanner.tail(take.plan.recipe)))
+        }
+
+        func index(_ beat: Int) -> Int { beat - first }
+    }
+
+    /// Two kicks at once are one, or it is a flam; and the drop comes where the outgoing's next kick would have.
+    private static func kicks(_ take: DJTake) -> [String] {
+        let plan = take.plan, clock = take.clock, ms = clock.rate / 1000
+        guard clock.before == nil else { return [] }
+        func at(_ beats: Range<Int>) -> [Double] { plan.kicks(in: beats).map { clock.sample($0) + Double(take.drop) } }
+        let meeting = plan.meeting, after = meeting.theirs.map { clock.sample(Double($0)) + Double(take.drop) }
+        let both: Range<Int>? = plan.recipe == .loopRide ? -plan.beats..<(-4) : plan.recipe == .doubleDrop ? 0..<28 : nil
+        for click in [false, true] {
+            let a = DJAttacks(take.outgoing, rate: clock.rate, click: click), b = DJAttacks(take.incoming, rate: clock.rate, click: click)
+            let reach = 0.02 * clock.rate, most = click ? 3.2 : 2.5
+            if !click, let ours = a.offset(at(meeting.ours), within: reach) {
+                // A third of them elsewhere: a kick with two attacks, or none that is sharp.
+                let near = at(meeting.ours).filter { beat in a.near(beat, within: reach).map { abs($0 - beat - ours) < 3 * ms } ?? false }
+                if near.count * 3 < at(meeting.ours).count * 2 { return ["the kicks wander"] }
+            }
+            if let ours = a.offset(at(meeting.ours), within: reach), let theirs = b.offset(after, within: reach), abs(ours - theirs) > most * ms {
+                return [String(format: "the beat jumps %.1f ms", (theirs - ours) / ms)]
+            }
+            guard let both, let ours = a.offset(at(both), within: reach), let theirs = b.offset(at(both), within: reach) else { continue }
+            let gaps = at(both).compactMap { beat -> Double? in
+                guard let x = a.near(beat + ours, within: 10 * ms), let y = b.near(beat + theirs, within: 10 * ms) else { return nil }
+                return abs(x - y) / ms
+            }.sorted()
+            if let middle = gaps.dropFirst(gaps.count / 2).first, middle > 1.8 || gaps[gaps.count * 9 / 10] > 5 {
+                return [String(format: "kicks %.1f ms apart, up to %.1f", middle, gaps[gaps.count * 9 / 10])]
+            }
+        }
+        return []
+    }
+
+    private static func drop(_ take: DJTake) -> [String] {
+        let found = DJAttacks(take.incoming, rate: take.clock.rate).near(Double(take.drop), within: 0.02 * take.clock.rate)
+        guard let found else { return ["no attack on the drop"] }
+        let late = (found - Double(take.drop)) / take.clock.rate * 1000
+        // After a silence the rise shows a little early.
+        return abs(late) > 6 ? [String(format: "drop %.1f ms off", late)] : []
+    }
+
+    /// One bass at a time.
+    private static func lows(_ take: DJTake, _ s: Sound) -> [String] {
+        var faults: [String] = [], both = 0
+        for i in s.outLow.indices {
+            both = s.outLow[i] > s.outGroove - 20 && s.inLow[i] > s.inGroove - 20 ? both + 1 : 0
+            if both == 2 { faults.append("two basses at beat \(i + s.first)") }
+        }
+        let most = max(s.outGroove, s.inGroove) + 3
+        // The outgoing alone may do what it likes.
+        if let i = s.mixLow.indices.first(where: { $0 >= s.index(-take.plan.beats) && s.mixLow[$0] > most && s.inLow[$0] > s.inGroove - 20 && $0 < s.index(0) }) {
+            faults.append("heavy bass at beat \(i + s.first)")
+        }
+        return faults
+    }
+
+    private static func levels(_ take: DJTake, _ s: Sound) -> [String] {
+        var faults: [String] = []
+        func mean(_ from: Int, _ to: Int) -> Double {
+            10 * log10(s.loud[max(0, s.index(from))..<s.index(to)].map { pow(10, $0 / 10) }.reduce(0, +) / Double(to - from))
+        }
+        let after = mean(0, 16), before = mean(-4, 0)
+        let lift = after - take.groove
+        if lift < -0.4 || lift > 1.1 { faults.append(String(format: "drop %+.1f LU against the outgoing", lift)) }
+        if after - before < 3.3 { faults.append(String(format: "no tension, only %.1f LU under the drop", after - before)) }
+        var silent = 0
+        let mono = s.mono, quarter = Int(take.clock.beat / 4)
+        for n in -take.plan.beats * 4..<0 {
+            let at = take.drop + Int(take.clock.sample(Double(n) / 4))
+            silent = DJEffects.dB(DJEffects.energy(mono, at, at + quarter)) < -30 ? silent + 1 : 0
+            if silent == 5 { faults.append("silence at beat \(n / 4)"); break }
+        }
+        return faults
+    }
+
+    /// Dancers lose the beat after two bars without one.
+    private static func pulse(_ take: DJTake, _ s: Sound) -> [String] {
+        // Two breaks at once are the point of a double drop.
+        guard take.plan.recipe != .doubleDrop else { return [] }
+        let attacks = DJAttacks(s.mono, rate: take.clock.rate)
+        let longest = take.plan.recipe == .fakeDrop ? 16 : 8
+        var missing = 0
+        for n in -take.plan.beats..<0 {
+            let at = take.clock.sample(Double(n)) + Double(take.drop)
+            missing = attacks.near(at, within: 0.02 * take.clock.rate) == nil ? missing + 1 : 0
+            if missing > longest { return ["no beat for \(missing) beats"] }
+        }
+        return []
+    }
+
+    private static func voices(_ take: DJTake, _ s: Sound) -> [String] {
+        let plan = take.plan, tempo = DJTempo(from: plan.outgoing, to: plan.incoming), clock = take.clock
+        func score(_ track: DJTrack, _ time: Double) -> Float {
+            let n = Int(track.beat(at: time).rounded(.down))
+            return track.vocal.indices.contains(n) ? track.vocal[n] : 0
+        }
+        var both = 0
+        for n in -plan.beats..<(plan.recipe == .doubleDrop ? 32 : 0) {
+            let a = Int(clock.sample(Double(n))) + take.drop, b = a + Int(clock.beat)
+            func heard(_ x: [Float], _ reference: Double) -> Bool { DJEffects.dB(DJEffects.energy(x, a, b)) > reference }
+            let ours = heard(take.outgoing, -30) && score(plan.outgoing, plan.target + (Double(n) + 0.5) * tempo.beat) >= DJPlanner.voiced
+            // Its loops and cues have no voice: only its own run counts.
+            let running = plan.recipe != .loopRide || n >= -16
+            let theirs = heard(take.voice, -30)
+                || (running && heard(take.incoming, -30) && score(plan.incoming, plan.drop + (Double(n) + 0.5) * plan.incoming.beat) >= DJPlanner.voiced)
+            both = ours && theirs ? both + 1 : 0
+            if both == 2 { return ["two voices at beat \(n)"] }
+        }
+        return []
+    }
+
+    private static func limiter(_ take: DJTake) -> [String] {
+        let g = take.limiter, step = DJCurve.step, quiet = Int(0.06 * take.clock.rate) / step + 1
+        guard let lowest = g.min(), lowest < 1 else { return [] }
+        var faults: [String] = []
+        if g.prefix(quiet).contains(where: { $0 < 1 }) { faults.append("limiter at the handover") }
+        let after = (take.drop + Int(take.clock.sample(Double(DJPlanner.tail(take.plan.recipe))))) / step
+        if after < g.count, g[after...].contains(where: { $0 < 1 }) { faults.append("limiter at the seam") }
+        let mean = g.map { 20 * log10(Double($0)) }.reduce(0, +) / Double(g.count)
+        if lowest < 0.7079 || mean < -1 { faults.append(String(format: "limiter %.1f dB", 20 * log10(Double(lowest)))) }
+        return faults
+    }
+
+    /// Nothing drags over the drop.
+    private static func tails(_ take: DJTake) -> [String] {
+        let from = take.drop + Int(0.1 * take.clock.beat)
+        var faults: [String] = []
+        if take.plan.recipe != .doubleDrop {
+            for (x, name) in [(take.effects, "echo"), (take.voice, "voice"), (take.outgoing, "outgoing")]
+            where DJEffects.dB(DJEffects.energy(x, from, take.seam)) > -50 { faults.append("\(name) over the drop") }
+        }
+        let end = take.drop + Int(take.clock.sample(Double(DJPlanner.tail(take.plan.recipe))))
+        if [take.effects, take.outgoing].contains(where: { DJEffects.dB(DJEffects.energy($0, end, take.seam)) > -80 }) { faults.append("something left at the seam") }
+        return faults
+    }
+}
