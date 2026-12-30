@@ -255,6 +255,87 @@ final class DJRendererTests: XCTestCase {
         }
     }
 
+    /// A bass held between the kicks, slowed down 13 % then sped up 20 %: every kick on the curve, the bass as loud all along.
+    func testSpliceKeepsKicksAndBassWhole() throws {
+        let rate = 44_100.0, beat = 18_000, count = 40 * beat
+        let bass = (0..<count).map { Float(0.3 * sin(2 * .pi * 55 * Double($0) / rate)) }
+        var x = bass
+        let places = (0..<40).map { $0 * beat + 2000 }
+        for place in places { for i in 0..<6000 where place + i < count { x[place + i] += Float(sin(Double(i) * 0.03) * exp(-Double(i) / 900)) } }
+        for speed in [0.87, 1.2] {
+            // From its own tempo to the other over 20 beats, then held.
+            let ramp = Double(20 * beat)
+            let source = { (t: Double) in 100 + (t < ramp ? t + (speed - 1) * t * t / (2 * ramp) : ramp * (1 + speed) / 2 + (t - ramp) * speed) }
+            let length = Int(32 * Double(beat) / max(1, speed))
+            let y = DJStretch.splice([DJSamples(x)], count: length, beats: places, rate: rate, source: source)[0]
+            func rise(_ x: [Float], near at: Int) -> Int? { (at - 600..<at + 600).first { abs(x[$0]) > 0.6 }.map { $0 - at } }
+            let heard = [Float](y), low = DJEffects.low(y, cutoff: 80, rate: rate)
+            XCTAssertEqual(Array(heard[..<2000]), Array(x[100..<2100]))
+            for place in places[1...] {
+                let at = (0..<length).first { source(Double($0)) >= Double(place) } ?? length
+                guard at + beat < length else { break }
+                let own = try XCTUnwrap(rise(x, near: place)), new = try XCTUnwrap(rise(heard, near: at))
+                // Half a millisecond, and one sample for each rounding.
+                XCTAssertEqual(new, own, accuracy: 24, "\(speed) at \(place)")
+                // In the second half of the beat, the bass alone: by pieces of two periods.
+                for from in stride(from: at + beat / 2, to: at + beat * 3 / 4, by: 1604) {
+                    XCTAssertEqual(DJEffects.dB(DJEffects.energy(low, from, from + 1604)), -13.5, accuracy: 1.2, "\(speed) at \(from)")
+                }
+            }
+        }
+    }
+
+    /// 13 % apart: one slide, no kick out of its place, then the two at one tempo.
+    func testAWideGapIsRenderedWithoutAJump() throws {
+        let folder = Self.tracks.appendingPathComponent("wide")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let out = try DJFixture(bpm: 150, beats: 440, kicks: [0..<32, 64..<440], drop: 64, note: 55, in: folder, name: "fast")
+        let inc = try DJFixture(bpm: 130, beats: 240, kicks: [64..<240], drop: 64, note: 65, in: folder, name: "slow")
+        let (plan, request) = try plan((out, inc), .echoOut)
+        XCTAssertGreaterThanOrEqual(plan.rampBeats, 96)
+        let made = try DJRenderer.mix(plan, request: request, outgoing: DJReader(request.outgoing), incoming: DJReader(request.incoming)), bridge = made.1
+        var take = made.0
+        XCTAssertEqual(DJCheck.faults(take), [])
+        XCTAssertNil(take.clock.before)
+        XCTAssertGreaterThan(take.slid.count, 90)
+
+        let rate = take.clock.rate, attacks = DJAttacks(take.outgoing, rate: rate)
+        let heard = try take.slid.map { try XCTUnwrap(attacks.near($0, within: 0.004 * rate)) }, gaps = zip(heard, heard.dropFirst()).map { $1 - $0 }
+        for (a, b) in zip(gaps, gaps.dropFirst()) { XCTAssertEqual(b / a, 1, accuracy: 0.01) }
+        XCTAssertEqual(try XCTUnwrap(gaps.first), out.track.beat * rate, accuracy: 0.01 * out.track.beat * rate)
+        XCTAssertEqual(try XCTUnwrap(gaps.last), take.clock.beat, accuracy: 0.01 * take.clock.beat)
+
+        // The times shown go on, slower and slower.
+        let shown = stride(from: 0, to: bridge.drop - 3, by: 5).map { bridge.outgoingTime(atItem: $0) }, speeds = zip(shown, shown.dropFirst()).map { ($1 - $0) / 5 }
+        XCTAssertEqual(try XCTUnwrap(speeds.last), 130 / 150.0, accuracy: 0.01)
+        XCTAssertTrue(zip(speeds, speeds.dropFirst()).allSatisfy { $1 <= $0 + 0.001 })
+        XCTAssertLessThanOrEqual(bridge.verbatim, plan.longestBridge)
+
+        // Half of it 12 ms late: heard.
+        let from = Int(take.slid[take.slid.count / 2]) - 2000, shift = Int(0.012 * rate)
+        for i in stride(from: take.outgoing.count - 1, through: from + shift, by: -1) { take.outgoing[i] = take.outgoing[i - shift] }
+        XCTAssertTrue(DJCheck.faults(take).contains { $0.contains("while the tempo changes") })
+    }
+
+    /// Too far for one tempo: it goes most of the way, its kicks still on the curve, its echo on its own beat.
+    func testBeyondTheWidestGapItGoesPartOfTheWay() throws {
+        let folder = Self.tracks.appendingPathComponent("far")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let out = try DJFixture(bpm: 165, beats: 460, kicks: [0..<32, 64..<460], drop: 64, note: 55, in: folder, name: "fast")
+        let inc = try DJFixture(bpm: 125, beats: 240, kicks: [64..<240], drop: 64, note: 65, in: folder, name: "slow")
+        let (plan, request) = try plan((out, inc), .echoOut)
+        let take = try DJRenderer.mix(plan, request: request, outgoing: DJReader(request.outgoing), incoming: DJReader(request.incoming)).0
+        // This made-up track has no build to fill the echo.
+        XCTAssertEqual(DJCheck.faults(take).filter { $0 != "nearly nothing for a second" }, [])
+        XCTAssertGreaterThan(take.slid.count, 90)
+        XCTAssertEqual(try XCTUnwrap(take.clock.before), out.track.beat * take.clock.rate / 0.79, accuracy: 0.01)
+        let attacks = DJAttacks(take.outgoing, rate: take.clock.rate)
+        for beat in stride(from: -24.0, to: -5, by: 1) {
+            let at = take.clock.sample(beat) + Double(take.drop)
+            XCTAssertEqual(try XCTUnwrap(attacks.near(at, within: 0.02 * take.clock.rate)), at, accuracy: 0.004 * take.clock.rate)
+        }
+    }
+
     // MARK: Helpers
 
     private func write(_ x: [Float], to url: URL, rate: Double, _ format: AudioFormatID) throws {

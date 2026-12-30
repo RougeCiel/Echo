@@ -107,7 +107,7 @@ enum DJScore {
             guard let phrase else { return [] }
             let kill = random.pick([4.0, 8, 16])
             // Counted on the outgoing's beats when it keeps its tempo: the words last as long as they do.
-            let tempo = DJTempo(from: plan.outgoing, to: plan.incoming), own = tempo.rate == nil ? plan.incoming.beat / tempo.beat : 1
+            let tempo = DJTempo(from: plan.outgoing, to: plan.incoming), own = tempo.rate == nil ? plan.incoming.beat * tempo.reached / tempo.beat : 1
             let second = n == 48 ? -32.0 : -24.0
             let whole = min(phrase.beats * own, 8)
             var cuts = [DJCut(at: -n, from: 0, beats: whole, release: 0.03), DJCut(at: second, from: 0, beats: whole, release: 0.03)]

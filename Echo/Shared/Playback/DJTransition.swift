@@ -313,7 +313,7 @@ final class DJTransition {
         guard let mixer, var request else { return false }
         guard !refusesHeat() else { return false }
         let free = (try? directory.resourceValues(forKeys: [.volumeAvailableCapacityKey]))?.volumeAvailableCapacity
-        if let free, Int64(free) < DJSchedule.bytes(incomingDuration: plan.incoming.duration, sampleRate: plan.incoming.sampleRate) + DJSchedule.spareBytes {
+        if let free, Int64(free) < DJSchedule.bytes(incomingDuration: plan.incoming.duration, bridge: plan.longestBridge, sampleRate: plan.incoming.sampleRate) + DJSchedule.spareBytes {
             refuse("not enough space", late: false)
             return false
         }

@@ -4,8 +4,10 @@ import Foundation
 struct DJTempo: Equatable {
     /// The outgoing's beat once counted like the incoming's (78 BPM against 156: half a beat of it), in seconds of its file.
     var beat: Double
-    /// Its speed during the transition; nil: too far, each keeps its own tempo and they never overlap.
+    /// Its speed during the transition; nil: too far, it only goes part of the way (`reached`) and they never overlap.
     var rate: Double?
+    /// The speed it is brought to, gradually, while it plays alone.
+    var reached: Double
     /// How much faster the incoming is (0.03: 3 %).
     var gap: Double
 
@@ -14,16 +16,25 @@ struct DJTempo: Equatable {
         beat = out.beat / fold
         gap = beat / inc.beat - 1
         rate = abs(gap) <= DJPlanner.widestGap ? 1 + gap : nil
+        reached = rate ?? 1 + (gap < 0 ? -DJPlanner.widestGap : DJPlanner.widestGap)
     }
+
+    /// Far apart: a longer ramp, a phrase at the new tempo before anything else, and `DJStretch.splice`.
+    var glides: Bool { abs(gap) > DJPlanner.nearGap }
 }
 
 /// Picks the recipe and its cues. Beats count from the incoming drop (0), at
 /// the incoming tempo; without a common tempo (`DJTempo.rate` nil), the ones
-/// before it are the outgoing's.
+/// before it are the outgoing's, as fast as it gets.
 enum DJPlanner {
-    static let widestGap = 0.08
+    /// How far the outgoing goes to meet the incoming's tempo: 160 BPM down to 128, 133 up to 160.
+    static let widestGap = 0.21
+    /// Up to there, a ramp of 32 or 64 beats is not noticed.
+    static let nearGap = 0.08
     /// Beats from the ramp's start to the seam, at most (43 s at 155 BPM).
     static let longest = 112
+    /// The same for a wide gap: over a minute, most of it the outgoing alone.
+    static let longestGlide = 208
     /// Untouched outgoing beats before the ramp, the search for a quiet handover included.
     static let lead = 6.0
     static let voiced: Float = 0.6
@@ -38,8 +49,17 @@ enum DJPlanner {
     /// Two kicks at once or in turn: theirs must be clear enough to be laid on each other. For the others, the two grids will do.
     static func isTight(_ recipe: DJRecipe) -> Bool { [.loopRide, .hotCueTrade, .doubleDrop].contains(recipe) }
 
-    /// Those that keep each track at its own tempo when they are too far apart.
-    static func crossesTempos(_ recipe: DJRecipe) -> Bool { [.rollSlam, .echoOut, .dropSwap, .vocalTease, .brake].contains(recipe) }
+    /// Those left when the tempos are too far apart even for a glide: the
+    /// outgoing's beat has already gone when the other tempo comes.
+    static func crossesTempos(_ recipe: DJRecipe) -> Bool { [.echoOut, .dropSwap, .brake].contains(recipe) }
+
+    /// Beats of tempo ramp to try, the best first: about a thousandth per beat
+    /// for a wide gap, three at the most where the track has no more room.
+    /// `rate`: at 88 or 96 kHz, only 64, or the render would hold over 300 MB.
+    static func ramps(_ tempo: DJTempo, room: Int, rate: Double) -> [Int] {
+        guard tempo.glides else { return [min(abs(tempo.gap) > 0.04 ? 64 : 32, room)] }
+        return [128, 96, 64].filter { $0 <= room && ($0 < 128 || abs(tempo.gap) > 0.12) && ($0 == 64 || rate < 50_000) }
+    }
 
     /// How often each comes when all suit.
     static func weight(_ recipe: DJRecipe) -> Double {
@@ -237,6 +257,13 @@ enum DJPlanner {
             return max(request.earliestExit, min(half, max(late, request.entered + 50)))
         }
 
+        /// A long ramp is still the outgoing alone, all of it: what it has over
+        /// the usual 64 beats counts as heard. Never sooner than 50 s after it came in.
+        func first(_ earliest: Double, ramp: Int) -> Double {
+            guard ramp > 64 else { return earliest }
+            return max(request.earliestExit, min(earliest, request.entered + 50), earliest - Double(ramp - 64) * tempo.beat)
+        }
+
         /// How much the outgoing must come down to meet that drop, by the analysis: the render measures it.
         func ride(_ drop: DJDrop) -> Double {
             // 1.6: what the sides of a stereo track add, usually; the analysis only has its middle.
@@ -258,16 +285,21 @@ enum DJPlanner {
                     for exit in exits {
                         // The echo at another tempo rings after the phrase, the others end on it.
                         let ringing = recipe == .echoOut && tempo.rate == nil
-                        var plan = DJPlan(recipe: recipe, drop: landing.drop.time, target: ringing ? exit.time + 4 * inc.beat : exit.time, beats: beats,
+                        var plan = DJPlan(recipe: recipe, drop: landing.drop.time, target: ringing ? exit.time + 4 * inc.beat * tempo.reached : exit.time, beats: beats,
                                           rampBeats: 0, exit: 0, outgoing: out, incoming: inc, seed: random.next(), hold: exit.hold)
-                        let steady = plan.steady, room = DJPlanner.longest - DJPlanner.tail(recipe) - beats - steady
+                        let steady = plan.steady, room = (tempo.glides ? DJPlanner.longestGlide : DJPlanner.longest) - DJPlanner.tail(recipe) - beats - steady
                         // The ramp also brings the outgoing to the incoming's level.
-                        plan.rampBeats = min(abs(tempo.gap) > 0.04 && tempo.rate != nil ? 64 : 32, room)
-                        guard plan.rampBeats >= 32 else { continue }
-                        plan.exit = exit.time - (Double((ringing ? beats - 4 : beats) + steady + plan.rampBeats) + DJPlanner.lead) * tempo.beat
-                        guard plan.exit >= first, let fit = fit(plan, exit, landing.drop) else { continue }
+                        let ramps = DJPlanner.ramps(tempo, room: room, rate: inc.sampleRate)
+                        guard let longest = ramps.first, let ramp = ramps.first(where: { ramp in
+                            guard ramp >= 32 else { return false }
+                            plan.rampBeats = ramp
+                            plan.exit = exit.time - (Double((ringing ? beats - 4 : beats) + steady + ramp) + DJPlanner.lead) * tempo.beat
+                            return plan.exit >= self.first(first, ramp: ramp)
+                        }), let fit = fit(plan, exit, landing.drop) else { continue }
                         let turn = wasShort.map { $0 != (beats <= 16) ? 0.4 : 0 } ?? 0
-                        all.append((plan, exit.score + level + turn + random.unit() * 0.5 + fit, fit))
+                        // A shorter slide is heard more: only where the track leaves no other place.
+                        let hurried = Double(longest - ramp) / 32
+                        all.append((plan, exit.score + level + turn + random.unit() * 0.5 + fit - hurried, fit))
                     }
                 }
             }
@@ -413,7 +445,27 @@ enum DJPlanner {
 
 extension DJPlan {
     /// Beats at the incoming's tempo before a short recipe or a loop starts: the dancers settle into it, and it can be checked.
-    var steady: Int { max([.rollSlam, .echoOut, .brake, .hotCueTrade].contains(recipe) ? 16 : 0, hold > 0 ? hold + 16 - beats : 0) }
+    var steady: Int {
+        let least = max([.rollSlam, .echoOut, .brake, .hotCueTrade].contains(recipe) ? 16 : 0, hold > 0 ? hold + 16 - beats : 0)
+        let tempo = DJTempo(from: outgoing, to: incoming)
+        guard tempo.glides else { return least }
+        // A whole phrase after a long ramp, which then ends on one too.
+        let played = recipe == .echoOut && tempo.rate == nil ? beats - 4 : beats
+        return (played + max(16, least) + 15) / 16 * 16 - played
+    }
+
+    /// Seconds from the bridge's start to the untouched incoming file, at most.
+    public var longestBridge: Double {
+        let beats = Double(self.beats + steady + rampBeats + DJPlanner.tail(recipe)) + DJPlanner.lead + 2
+        return beats * max(DJTempo(from: outgoing, to: incoming).beat, incoming.beat)
+    }
+
+    /// Where the outgoing's beats count from in its file: `target`, unless an
+    /// echo rings at the other tempo over the last four.
+    var origin: Double {
+        let tempo = DJTempo(from: outgoing, to: incoming)
+        return recipe == .echoOut && tempo.rate == nil ? target + 4 * (tempo.beat - incoming.beat * tempo.reached) : target
+    }
 
     /// Where on the timeline the outgoing heard at `beat` comes from: itself, unless its last bars are held.
     func source(_ beat: Double) -> Double {
@@ -425,7 +477,7 @@ extension DJPlan {
     private func beats(_ from: Double, _ to: Double) -> [Int] {
         let step = DJTempo(from: outgoing, to: incoming).beat
         // Twice a beat, for a track counted at half its tempo.
-        return stride(from: from, to: to - 0.01, by: 0.5).map { Int((outgoing.beat(at: target + source($0) * step) + 0.01).rounded(.down)) }
+        return stride(from: from, to: to - 0.01, by: 0.5).map { Int((outgoing.beat(at: origin + source($0) * step) + 0.01).rounded(.down)) }
     }
 
     /// Share of those beats with a kick of the outgoing.

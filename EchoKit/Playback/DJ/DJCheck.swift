@@ -6,7 +6,7 @@ import Foundation
 enum DJCheck {
     static func faults(_ take: DJTake) -> [String] {
         let sound = Sound(take)
-        return [kicks(take), loops(take), drop(take), lows(take, sound), levels(take, sound), pulse(take, sound), voices(take, sound), limiter(take), tails(take), DJClicks.faults(take)]
+        return [kicks(take), slide(take), loops(take), drop(take), lows(take, sound), levels(take, sound), pulse(take, sound), voices(take, sound), limiter(take), tails(take), DJClicks.faults(take)]
             .flatMap { $0 }
     }
 
@@ -89,6 +89,15 @@ enum DJCheck {
         }
         // Two kicks at once that cannot be told apart cannot be passed either.
         return compared ? [] : ["kicks not clear enough to compare"]
+    }
+
+    /// While its tempo changes a lot, each kick strikes where the curve puts it: a stray one would be a stumble.
+    private static func slide(_ take: DJTake) -> [String] {
+        guard take.slid.count >= 8 else { return [] }
+        let attacks = DJAttacks(take.outgoing, rate: take.clock.rate), ms = take.clock.rate / 1000
+        // One in ten may be hidden by something else.
+        let strays = take.slid.count { attacks.near($0, within: 5 * ms) == nil }
+        return strays * 10 > take.slid.count ? ["\(strays) kicks of \(take.slid.count) out of place while the tempo changes"] : []
     }
 
     /// A loop taken from elsewhere strikes where the beats before it did.
@@ -203,7 +212,7 @@ enum DJCheck {
         for n in -plan.beats..<(plan.recipe == .doubleDrop ? 32 : 0) {
             let a = Int(clock.sample(Double(n))) + take.drop, b = a + Int(clock.beat)
             func heard(_ x: DJSamples, _ reference: Double) -> Bool { DJEffects.dB(DJEffects.energy(x, a, b)) > reference }
-            let ours = heard(take.outgoing, -30) && score(plan.outgoing, plan.target + plan.source(Double(n) + 0.5) * tempo.beat) >= DJPlanner.voiced
+            let ours = heard(take.outgoing, -30) && score(plan.outgoing, plan.origin + plan.source(Double(n) + 0.5) * tempo.beat) >= DJPlanner.voiced
             // Its loops and cues have no voice: only its own run counts.
             let running = plan.recipe != .loopRide || n >= -16
             let theirs = heard(take.voice, -30)
