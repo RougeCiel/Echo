@@ -179,8 +179,10 @@ enum DJScore {
             let out = DJLane(deck: .outgoing, cuts: running(28), gain: DJCurve([(-8, 0), (0, -5), (16, -5), (28, -10)]), low: killed(from: -kill),
                              mid: DJCurve([(0, 0), (0, -4)]), highPass: DJCurve([(-kill, 20), (0, 200), (0, 300), (16, 300), (28, 900)]),
                              sends: [DJSend(from: 27, to: 28, until: 32, delay: 0.5, feedback: 0.5, level: -3, lowCut: 500)])
+            // Heard as much as the other from the first bars.
+            let rise = rise(plan, from: -n, [(-n, -12), (-n * 3 / 4, -3), (-n / 4, 0), (0, 0)]) { _ in 0 }
             let build = DJLane(deck: .incoming, cuts: [DJCut(at: -n, from: -n, beats: n + tail)],
-                               gain: DJCurve([(-n, -12), (-8, -4), (0, -4), (0, 0)]), low: killed(until: 0), highPass: DJCurve([(-n, 250), (0, 250), (0, 20)]))
+                               gain: DJCurve(rise + [(-4, min(rise.last!.1, -4)), (0, -4), (0, 0)]), low: killed(until: 0), highPass: DJCurve([(-n, 250), (0, 250), (0, 20)]))
             return [out, build]
 
         // Hands up for a drop that has no bass, chopped to pieces: the real one is worth twice as much.
@@ -216,7 +218,78 @@ enum DJScore {
             guard !knocks.isEmpty else { return [out, slam] }
             return [out, DJLane(deck: .cue, cuts: knocks, gain: silent ? DJCurve([(-8, -6), (-1, -1)]) : DJCurve([(0, lost ? -1 : -5)]), low: DJCurve([(0, off)]),
                                 highPass: DJCurve([(0, 180)])), slam]
+
+        // Nobody knows where the next track starts: its melody grows out of the other's under the same kick, and one voice ties them.
+        case .longBlend:
+            let kill = random.pick([4.0, 8, 8, 16]), entry = -Double(plan.entry), top = plan.pickup > -7 ? -4.0 : 0
+            // The outgoing's melody gives way little by little, and is never gone.
+            let away = { (b: Double) in b < -n / 2 ? -4 * (b + n) / (n / 2) : -4 - 4 * min(1, (b + n / 2) / (n / 4)) }
+            // Without a voice its own beat comes back whole now and then, a bar long.
+            let returns = phrase == nil ? [min(-32, -n / 2), -24, -12].filter { $0 > -n && $0 + 4 <= -kill } : []
+            var mid = DJCurve([(-n, 0)]), cuts: [DJCut] = [], at = open
+            for back in returns {
+                mid.points += [(back, away(back)), (back, -1), (back + 4, -1), (back + 4, away(back + 4))].map { (beat: $0.0, value: $0.1) }
+                guard let hook = plan.reminder, plan.hold == 0 else { continue }
+                cuts += [DJCut(at: at, from: at, beats: back - at), DJCut(at: back, from: hook, beats: 4)]
+                at = back + 4
+            }
+            mid.points += [-n / 2, -n / 4, -4].filter { b in !returns.contains { $0 <= b && b <= $0 + 4 } }.map { (beat: $0, value: away($0)) }
+            mid.points = mid.points.enumerated().sorted { ($0.element.beat, $0.offset) < ($1.element.beat, $1.offset) }.map(\.element)
+            cuts += Self.running(plan, from: at, to: -4)
+            let out = DJLane(deck: .outgoing, cuts: cuts + roll(from: -4, to: -1, source: plan.source(-4), steps: random.pick([[(1.0, 3)], [(2, 1), (1, 1)]])),
+                             gain: DJCurve([(-4, 0), (-1, -5)]), low: killed(from: -kill), mid: mid, high: DJCurve([(-n / 2, 0), (-8, -4)]),
+                             highPass: thinner(from: -kill, to: -1, 500),
+                             // Its last bar rings on into the drop: their notes agree.
+                             sends: [DJSend(from: -3, to: -1, until: 8, delay: 1, feedback: 0.6, level: -5, lowCut: 500, highCut: 4000)])
+            let rise = rise(plan, from: entry, [(entry, -18), (entry * 7 / 8, -9), (entry * 3 / 4, -5), (entry / 2, -1), (entry / 4, 1), (0, 3)], under: away)
+            let build = DJLane(deck: .incoming, cuts: [DJCut(at: entry, from: entry, beats: tail - entry)],
+                               gain: DJCurve(rise + [(-4, min(rise.last!.1, top)), (0, top), (0, 0)]), low: killed(until: 0),
+                               highPass: DJCurve([(entry, 350), (entry / 2, 150), (0, 150), (0, 20)]))
+            guard let phrase, let singer = plan.singer else { return [out, build] }
+            let words = words(plan, phrase)
+            guard let first = words.first?.at else { return [out, build] }
+            // A reminder goes away into its echo, an announcement comes nearer.
+            let leaves = singer == .outgoing
+            return [out, build, DJLane(deck: .voice, cuts: words, gain: DJCurve(leaves ? [(first, -4), (-16, -6), (-4, -11)] : [(first, -6), (-n / 2, -4), (-8, -3)]),
+                                       highPass: DJCurve(leaves ? [(first, 200), (-16, 300), (-4, 600)] : [(first, 350), (-n / 2, 200)]),
+                                       sends: [DJSend(from: first, to: -1, until: 0, delay: 0.75, feedback: leaves ? 0.6 : 0.5, level: leaves ? -5 : -8, lowCut: 300)])]
         }
+    }
+
+    /// When the words of `longBlend` are heard, from the beats where nobody else
+    /// sings: a reminder further and further apart, an announcement closer and closer.
+    static func words(_ plan: DJPlan, _ phrase: DJPhrase) -> [DJCut] {
+        let n = Double(plan.beats), leaves = plan.singer == .outgoing, zero = plan.incoming.beat(at: plan.drop)
+        let lines = leaves ? [-40, -24] : Array(stride(from: -n, through: -32, by: 16)) + [-24, -16], hits = leaves ? [-12.0, -4] : [-n + 8, -12, -8, -6, -4]
+        func sung(_ b: Double) -> Bool {
+            let theirs = Int((zero + b + 0.01).rounded(.down))
+            guard plan.voice(b, b + 1) < 0.3, b >= -Double(plan.entry), plan.incoming.vocal.indices.contains(theirs) else { return plan.voice(b, b + 1) >= 0.3 }
+            // Its build is hardly heard at first.
+            return plan.incoming.vocal[theirs] >= (b < -Double(plan.entry) * 7 / 8 ? Float(0.5) : 0.3)
+        }
+        // The next track is not announced while the other still sings.
+        let last = leaves ? nil : stride(from: -1, through: -n, by: -1).first { plan.voice($0, $0 + 1) >= DJPlanner.voiced }
+        let start = leaves ? -n * 3 / 4 : -n
+        return (lines.map { ($0, 0, min(phrase.beats, 7.5), leaves ? 0.12 : 0.03) } + hits.map { ($0, phrase.word, min(phrase.wordBeats, 1), leaves ? 0.12 : 0.05) }).compactMap { at, from, beats, release in
+            guard at >= start, at > last ?? -.infinity, !stride(from: at, to: at + beats, by: 1).contains(where: sung) else { return nil }
+            return DJCut(at: at, from: from, beats: beats, release: release)
+        }
+    }
+
+    /// The faders of a build that must be heard beside the outgoing: its
+    /// melodies `wanted` dB over the other's, whatever each has there, phrase
+    /// by half phrase. `under`: what the outgoing's are turned down by.
+    private static func rise(_ plan: DJPlan, from: Double, _ wanted: [(Double, Double)], under: (Double) -> Double) -> [(Double, Double)] {
+        func over(_ b: Double) -> Double {
+            guard let next = wanted.firstIndex(where: { $0.0 > b }), next > 0 else { return wanted[b <= from ? 0 : wanted.count - 1].1 }
+            let a = wanted[next - 1], z = wanted[next]
+            return a.1 + (z.1 - a.1) * (b - a.0) / (z.0 - a.0)
+        }
+        let halves = stride(from: from, to: -7, by: 8).map { b -> (Double, Double) in
+            let level = plan.bodies(b, b + 8), middle = b + 4
+            return (middle, min(4, max(-24, over(middle) + level.outgoing + under(middle) - level.incoming)))
+        }
+        return [(from, min(halves[0].1, max(-24, halves[0].1 - 8)))] + halves.dropLast() + [(-6, halves[halves.count - 1].1)]
     }
 
     /// The outgoing as it runs, its last 16 beats over again once its beat has stopped (`DJPlan.hold`).

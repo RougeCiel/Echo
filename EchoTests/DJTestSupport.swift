@@ -12,7 +12,8 @@ struct DJFixture {
     var url: URL
 
     /// `drop`: the beat its kick comes back on. `note`: its bass, in Hz.
-    init(bpm: Double, beats: Int, kicks: [Range<Int>], drop: Int, note: Double, in directory: URL, name: String) throws {
+    /// `key`: the one it is said to be in, its chord being the same everywhere.
+    init(bpm: Double, beats: Int, kicks: [Range<Int>], drop: Int, note: Double, key: DJKey? = nil, in directory: URL, name: String) throws {
         let rate = Self.rate, beat = 60 / bpm * rate, count = Int(Double(beats) * beat)
         let pattern = Self.pattern(note: note, count: Int(beat) - 8)
         var x = (0..<2205).map { i in
@@ -37,7 +38,7 @@ struct DJFixture {
                         drops: [DJDrop(time: Double(drop) * beat / rate, breakBeats: silent, kickBeats: after, level: 0)],
                         kick: played, bands: level.map { [Float](repeating: $0, count: 5) }, level: level,
                         vocal: [Float](repeating: 0, count: beats), groove: level.sorted()[beats * 8 / 10], peak: vDSP.maximumMagnitude(x),
-                        hooks: [DJClip(start: Double(drop) * beat / rate, beats: 4, score: 0.9)])
+                        hooks: [DJClip(start: Double(drop) * beat / rate, beats: 4, score: 0.9)], key: key)
         url = directory.appendingPathComponent(name + ".caf")
         let settings: [String: Any] = [AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: rate, AVNumberOfChannelsKey: 2,
                                        AVLinearPCMBitDepthKey: 32, AVLinearPCMIsFloatKey: true]

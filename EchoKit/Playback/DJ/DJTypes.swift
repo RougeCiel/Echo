@@ -190,6 +190,8 @@ public enum DJRecipe: String, Codable, CaseIterable, Sendable {
     case dropSwap
     /// The outgoing record stopped by hand, its pitch falling, then the drop: any tempo gap.
     case brake
+    /// Both tracks together for 48 beats or more under the outgoing's kick, one of the two voices going from one to the other.
+    case longBlend
 }
 
 /// A transition ready to play: one file, the bridge then the rest of the
@@ -318,9 +320,13 @@ public struct DJPlan: Equatable, Sendable {
     public var seed: UInt64
     /// Beats before the drop filled by the outgoing's last 16 over again, where its beat stops too early.
     public var hold: Int
+    /// Whose words are heard in `longBlend`: the outgoing's as a reminder, the incoming's as an announcement; nil: no one's.
+    public var singer: Singer?
+
+    public enum Singer: Equatable, Sendable { case outgoing, incoming }
 
     public init(recipe: DJRecipe, drop: Double, target: Double, beats: Int, rampBeats: Int, exit: Double,
-                outgoing: DJTrack, incoming: DJTrack, seed: UInt64, hold: Int = 0) {
+                outgoing: DJTrack, incoming: DJTrack, seed: UInt64, hold: Int = 0, singer: Singer? = nil) {
         self.recipe = recipe
         self.drop = drop
         self.target = target
@@ -331,5 +337,6 @@ public struct DJPlan: Equatable, Sendable {
         self.incoming = incoming
         self.seed = seed
         self.hold = hold
+        self.singer = singer
     }
 }
