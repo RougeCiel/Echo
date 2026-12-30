@@ -6,7 +6,7 @@ import Foundation
 enum DJCheck {
     static func faults(_ take: DJTake) -> [String] {
         let sound = Sound(take)
-        return [kicks(take), slide(take), loops(take), drop(take), lows(take, sound), levels(take, sound), pulse(take, sound), voices(take, sound), mingled(take), notes(take), limiter(take), tails(take), DJClicks.faults(take)]
+        return [kicks(take), slide(take), loops(take), drop(take), lows(take, sound), levels(take, sound), pulse(take, sound), voices(take, sound), mingled(take), met(take, sound), notes(take), limiter(take), tails(take), DJClicks.faults(take)]
             .flatMap { $0 }
     }
 
@@ -59,7 +59,9 @@ enum DJCheck {
         guard clock.before == nil, plan.recipe != .dropSwap else { return [] }
         func at(_ beats: Range<Int>) -> [Double] { plan.kicks(in: beats).map { clock.sample($0) + Double(take.drop) } }
         let meeting = plan.meeting, after = meeting.theirs.map { clock.sample(Double($0)) + Double(take.drop) }
-        let both: Range<Int>? = plan.recipe == .loopRide ? -plan.beats..<(-4) : plan.recipe == .doubleDrop ? 0..<28 : nil
+        let both: Range<Int>? = plan.recipe == .loopRide ? -plan.beats..<(-4) : plan.recipe == .doubleDrop ? 0..<28 : plan.match.map { -plan.beats..<$0.ride * 3 / 4 }
+        // Where they meet, the incoming may still be in a break of its own.
+        let shared = { (beats: Range<Int>) in plan.match == nil ? at(beats) : plan.strikes(in: beats).map { clock.sample($0) + Double(take.drop) } }
         var doubled = 0, compared = both == nil
         for click in [false, true] {
             let a = DJAttacks(take.outgoing, rate: clock.rate, click: click), b = DJAttacks(take.incoming, rate: clock.rate, click: click)
@@ -75,10 +77,10 @@ enum DJCheck {
             if let ours = a.offset(at(meeting.ours), within: reach), let theirs = b.offset(after, within: reach), abs(ours - theirs) > most * ms {
                 return [String(format: "the beat jumps %.1f ms", (theirs - ours) / ms)]
             }
-            guard let both, let ours = a.offset(at(both), within: reach), let theirs = b.offset(at(both), within: reach) else { continue }
+            guard let both, let ours = a.offset(shared(both), within: reach), let theirs = b.offset(shared(both), within: reach) else { continue }
             compared = true
             // A beat where either is missing, or far from its place, is one where they do not meet.
-            let gaps = at(both).map { beat -> Double in
+            let gaps = shared(both).map { beat -> Double in
                 guard let x = a.near(beat + ours, within: 10 * ms), let y = b.near(beat + theirs, within: 10 * ms) else { return 20 }
                 return abs(x - y) / ms
             }.sorted()
@@ -157,11 +159,13 @@ enum DJCheck {
         }
         let after = mean(0, 16), before = mean(-4, 0)
         let lift = after - take.groove
-        if lift < -0.4 || lift > 1.1 { faults.append(String(format: "drop %+.1f LU against the outgoing", lift)) }
+        // Two tracks at their fullest are a little louder than one: it is the peak.
+        if lift < -0.4 || lift > (take.plan.match == nil ? 1.1 : 2) { faults.append(String(format: "drop %+.1f LU against the outgoing", lift)) }
         // Turned down to meet it, the outgoing must not hide a drop weaker than what was danced to.
         // 2 LU would show; the level of a whole track is known within half of one.
         if after - take.usual < -1.5 { faults.append(String(format: "drop %.1f LU under what was heard", take.usual - after)) }
-        if after - before < 3.3 { faults.append(String(format: "no tension, only %.1f LU under the drop", after - before)) }
+        // Where two tracks meet nothing gets smaller before (`met`).
+        if after - before < 3.3, take.plan.match == nil { faults.append(String(format: "no tension, only %.1f LU under the drop", after - before)) }
         // Its first bar as full as the rest, bass included: an average hides a drop that comes in small.
         let small = mean(0, 4) - after
         func bass(_ to: Int) -> Double { 10 * log10(s.inLow[s.index(0)..<s.index(to)].map { pow(10, $0 / 10) }.reduce(0, +) / Double(to)) }
@@ -169,14 +173,14 @@ enum DJCheck {
         if bass(4) - bass(16) < -2 { faults.append(String(format: "first bar %.1f dB short of bass", bass(16) - bass(4))) }
         var silent = 0
         let mono = s.mono
-        for n in -take.plan.beats * 4..<0 {
+        for n in -take.plan.length * 4..<0 {
             let from = take.drop + Int(take.clock.sample(Double(n) / 4)), to = take.drop + Int(take.clock.sample(Double(n + 1) / 4))
             silent = DJEffects.dB(DJEffects.energy(mono, from, to)) < -29 ? silent + 1 : 0
             if silent == 5 { faults.append("silence at beat \(n / 4)"); break }
         }
         // Next to nothing for over a second, against that track's own level: a hole, not a tension.
         // What the outgoing's own break does before anyone touches it is its music.
-        let touched = take.plan.recipe == .dropSwap ? 8 : take.plan.beats
+        let touched = take.plan.recipe == .dropSwap ? 8 : take.plan.length
         let from = max(0, take.drop + Int(take.clock.sample(-Double(touched)))), step = Int(take.clock.beat / 4)
         let sides = take.mix.map { DJEffects.weighted(DJSamples($0[from..<take.drop]), rate: take.clock.rate) }
         var hole = 0
@@ -194,7 +198,7 @@ enum DJCheck {
         let attacks = DJAttacks(s.mono, rate: take.clock.rate)
         let longest = 8
         var missing = 0
-        for n in -take.plan.beats..<0 {
+        for n in -take.plan.length..<0 {
             let at = take.clock.sample(Double(n)) + Double(take.drop)
             missing = attacks.near(at, within: 0.02 * take.clock.rate) == nil ? missing + 1 : 0
             if missing > longest { return ["no beat for \(missing) beats"] }
@@ -209,12 +213,12 @@ enum DJCheck {
             return track.vocal.indices.contains(n) ? track.vocal[n] : 0
         }
         var both = 0
-        for n in -plan.beats..<(plan.recipe == .doubleDrop ? 32 : 0) {
+        for n in -plan.length..<(plan.recipe == .doubleDrop ? 32 : plan.match?.ride ?? 0) {
             let a = Int(clock.sample(Double(n))) + take.drop, b = a + Int(clock.beat)
             func heard(_ x: DJSamples, _ reference: Double) -> Bool { DJEffects.dB(DJEffects.energy(x, a, b)) > reference }
-            let ours = heard(take.outgoing, -30) && score(plan.outgoing, plan.origin + plan.source(Double(n) + 0.5) * tempo.beat) >= DJPlanner.voiced
+            let ours = heard(take.outgoing, -30) && score(plan.outgoing, plan.target + plan.source(Double(n) + 0.5) * tempo.beat) >= DJPlanner.voiced
             // Its loops and cues have no voice: only its own run counts.
-            let running = plan.recipe != .loopRide || n >= -16
+            let running = plan.recipe != .loopRide && plan.match?.loop == nil || n >= (plan.match == nil ? -16 : 0)
             let sung = running && heard(take.incoming, -30) && score(plan.incoming, plan.drop + (Double(n) + 0.5) * plan.incoming.beat) >= DJPlanner.voiced
             // Taken out of either track in a long blend: over neither.
             let words = heard(take.voice, -30), alone = plan.recipe != .longBlend || !(words && sung)
@@ -243,20 +247,55 @@ enum DJCheck {
         return together * 2 >= beats ? [] : ["together for \(together) beats of \(beats) only"]
     }
 
+    /// A meeting is one when nobody comes from nowhere, nobody is bent alone,
+    /// both are there once the bass has changed hands, and nothing falls on the way.
+    private static func met(_ take: DJTake, _ s: Sound) -> [String] {
+        let plan = take.plan, clock = take.clock
+        guard let match = plan.match else { return [] }
+        let first = -match.entry, last = match.ride + 8, from = max(0, take.drop + Int(clock.sample(Double(first)))), to = min(take.mix[0].count, take.drop + Int(clock.sample(Double(last))))
+        let body = DJEffects.section(highPass: true, cutoff: 400, q: 0.7071, rate: clock.rate) + DJEffects.section(highPass: false, cutoff: 6000, q: 0.7071, rate: clock.rate)
+        let sides = [take.outgoing, take.incoming].map { x -> [Double] in
+            let y = DJEffects.filter(x[from..<to], body)
+            return (first..<last).map { n in
+                let a = take.drop + Int(clock.sample(Double(n))) - from, b = take.drop + Int(clock.sample(Double(n + 1))) - from
+                return DJEffects.dB(DJEffects.energy(y, max(0, a), b))
+            }
+        }
+        func beside(_ beats: Range<Int>, _ most: Double) -> Int { beats.count { n in sides.allSatisfy { $0[n - first] > -50 } && abs(sides[0][n - first] - sides[1][n - first]) <= most } }
+        var faults: [String] = []
+        let heard = beside(-24..<0, 10), after = beside(0..<match.ride, 12)
+        if heard < 16 { faults.append("the incoming heard for \(heard) beats only before it leads") }
+        if after * 2 < match.ride { faults.append("the outgoing gone \(after) beats after") }
+        // Bent by more than a hair, never alone for more than two bars.
+        let sliding = first..<(-plan.beats), alone = sliding.count - beside(sliding, 18)
+        if DJTempo(from: plan.outgoing, to: plan.incoming).glides, alone > 8 { faults.append("\(alone) beats bent alone") }
+        func mean(_ from: Int, _ to: Int) -> Double { 10 * log10(s.loud[max(0, s.index(from))..<s.index(to)].map { pow(10, $0 / 10) }.reduce(0, +) / Double(to - from)) }
+        for bar in stride(from: first, to: match.ride, by: 4) where mean(bar, bar + 4) < take.groove - 2.5 { faults.append(String(format: "%.1f LU under the beat at %d", take.groove - mean(bar, bar + 4), bar)); break }
+        // The peak: as full as what came before it, and as what stays after it.
+        let peak = mean(0, match.ride / 2), least = max(mean(first, -plan.beats), mean(match.ride, last)) - 0.7
+        if peak < least { faults.append(String(format: "the meeting %.1f LU under one track alone", least + 0.7 - peak)) }
+        return faults
+    }
+
     /// Two melodies together for long play mostly the same notes. By the keys
     /// when they are near, though a passage may say otherwise; else by ear alone.
     private static func notes(_ take: DJTake) -> [String] {
         let plan = take.plan, clock = take.clock, apart = DJPlanner.keysApart(plan.outgoing.key, plan.incoming.key)
-        guard plan.recipe == .longBlend || plan.recipe == .doubleDrop else { return [] }
+        guard plan.recipe == .longBlend || plan.recipe == .doubleDrop || plan.match != nil else { return [] }
         let beats = plan.recipe == .longBlend ? plan.entry : plan.beats, every = max(1, Int(clock.rate / 5500))
         // Once the incoming is well heard, without the outgoing's bass.
-        let from = max(0, take.drop + Int(clock.sample(-Double(beats) * 0.8))), to = take.drop + Int(clock.sample(-4))
+        let from = max(0, take.drop + Int(clock.sample(-Double(beats) * 0.8))), to = take.drop + Int(clock.sample(plan.match.map { Double($0.ride * 3 / 4) } ?? -4))
         let sides = [take.outgoing, take.incoming].map { x -> [Double]? in
             let low = DJEffects.low(x[from..<to], cutoff: 2000, rate: clock.rate)
-            return DJCues.notes(DJSamples(stride(from: 0, to: low.count, by: every).map { low[$0] }), rate: clock.rate / Double(every), lowest: 160, step: 1024)
+            return DJCues.notes(DJSamples(stride(from: 0, to: low.count, by: every).map { low[$0] }), rate: clock.rate / Double(every), lowest: 160, step: 1024, held: plan.match != nil)
         }
         guard let ours = sides[0], let theirs = sides[1] else { return [] }
         // The same key: 0.5 in the middle, one in three under 0.4; six steps apart: 0.1.
+        // Where they meet, by ear alone too: in common, and more than with either track a semitone off.
+        if plan.match != nil {
+            let turned = [0, 1, 11].map { up in DJCues.correlation(ours, (0..<12).map { theirs[($0 + up) % 12] }) }
+            return turned[0] < DJMeeting.agreeing || turned[0] < max(turned[1], turned[2]) + 0.1 ? [String(format: "melodies that do not go together (%.2f, a semitone off %.2f)", turned[0], max(turned[1], turned[2]))] : []
+        }
         let alike = DJCues.correlation(ours, theirs), least = apart.map { $0 <= 1 } ?? false ? 0.1 : 0.4
         return alike < least ? [String(format: "melodies that do not go together (%.2f)", alike)] : []
     }
@@ -277,7 +316,7 @@ enum DJCheck {
     private static func tails(_ take: DJTake) -> [String] {
         let from = take.drop + Int(0.1 * take.clock.beat)
         var faults: [String] = []
-        if take.plan.recipe != .doubleDrop {
+        if take.plan.recipe != .doubleDrop, take.plan.match == nil {
             // A long blend rings on for two bars, well under what comes in.
             let rings = take.plan.recipe == .longBlend, still = rings ? take.drop + Int(8.1 * take.clock.beat) : from
             for (x, name, from) in [(take.effects, "echo", still), (take.voice, "voice", from), (take.outgoing, "outgoing", from)]

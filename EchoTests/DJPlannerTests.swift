@@ -10,65 +10,63 @@ final class DJPlannerTests: XCTestCase {
         XCTAssertEqual(half.rate ?? 0, 1, accuracy: 1e-9)
         XCTAssertEqual(half.beat, 60 / 156, accuracy: 1e-9)
         XCTAssertEqual(DJTempo(from: out, to: inc).rate ?? 0, 156 / 154.0, accuracy: 1e-9)
-        // Too far: it only goes part of the way.
-        let far = DJTempo(from: Self.track(bpm: 128, kicks: [0..<200], drops: [(64, 32)]), to: inc)
-        XCTAssertNil(far.rate)
-        XCTAssertEqual(far.reached, 1.21, accuracy: 1e-9)
-        XCTAssertEqual(DJTempo(from: inc, to: Self.track(bpm: 120, kicks: [0..<200], drops: [(64, 32)])).reached, 0.79, accuracy: 1e-9)
+        // Too far to meet; a little nearer, only together.
+        XCTAssertNil(DJTempo(from: Self.track(bpm: 128, kicks: [0..<200], drops: [(64, 32)]), to: inc).rate)
+        let wide = DJTempo(from: Self.track(bpm: 145, kicks: [0..<200], drops: [(64, 32)]), to: Self.track(bpm: 126, kicks: [0..<200], drops: [(64, 32)]))
+        XCTAssertEqual(try XCTUnwrap(wide.rate), 126 / 145.0, accuracy: 1e-9)
+        XCTAssertTrue(wide.glides)
     }
 
-    /// 13 % slower or 15 % faster: brought to the other's tempo over whole phrases, and held there for one.
-    func testAWideGapIsClosedGradually() throws {
-        for (from, to) in [(145.0, 126.0), (130, 150)] {
-            let out = Self.track(bpm: from, kicks: [0..<32, 64..<760], drops: [(64, 32)]), inc = Self.track(bpm: to, kicks: [64..<560], drops: [(64, 64)])
-            XCTAssertEqual(try XCTUnwrap(DJTempo(from: out, to: inc).rate), to / from, accuracy: 1e-9)
-            var recipes: Set<DJRecipe> = []
-            for seed in 0..<30 as Range<UInt64> {
-                for plan in try DJPlanner.plans(from: out, to: inc, request: request(seed: seed)) {
-                    recipes.insert(plan.recipe)
-                    // A transition of 64 beats leaves room for less.
-                    XCTAssertEqual(plan.rampBeats, plan.beats == 64 ? 96 : 128, "\(plan.recipe)")
-                    XCTAssertGreaterThanOrEqual(plan.steady, 16)
-                    XCTAssertEqual((plan.beats + plan.steady) % 16, 0)
-                    XCTAssertLessThanOrEqual(plan.beats + plan.steady + plan.rampBeats + DJPlanner.tail(plan.recipe), DJPlanner.longestGlide)
-                    // Half of the file heard when the usual ramp would have started.
-                    XCTAssertGreaterThanOrEqual(plan.exit + 64 * out.beat, out.duration / 2 - 0.001)
-                    XCTAssertGreaterThanOrEqual(plan.exit, 50)
-                }
+    /// 13 % apart: the two meet or nothing. No track slows down or speeds up on its own.
+    func testFarTemposMeetOrAreLeftToAutoMix() throws {
+        var fast = Self.track(bpm: 145, kicks: [0..<32, 64..<560], drops: [(64, 32)]), slow = Self.track(bpm: 126, kicks: [64..<560], drops: [(64, 64)])
+        XCTAssertThrowsError(try DJPlanner.plan(from: fast, to: slow, request: request(seed: 1)))
+        (fast, slow) = (Self.played(fast), Self.played(slow))
+        for seed in 0..<10 as Range<UInt64> {
+            for plan in try DJPlanner.plans(from: fast, to: slow, request: request(seed: seed, earliest: 60)) {
+                let match = try XCTUnwrap(plan.match)
+                XCTAssertEqual(plan.recipe, .meeting)
+                // The incoming is there before anything slows down, and it all holds in half a minute or so.
+                XCTAssertGreaterThan(match.entry, plan.beats + plan.rampBeats)
+                XCTAssertLessThanOrEqual(Double(match.entry + match.ride) * fast.beat, DJMeeting.longest)
+                XCTAssertGreaterThanOrEqual(plan.exit, 60)
+                XCTAssertEqual(fast.beat(at: plan.target).truncatingRemainder(dividingBy: 4), 0, accuracy: 0.001)
             }
-            // One tempo: those that lay the two tracks on each other are possible, but for the two that stop at 6 %.
-            XCTAssertTrue(recipes.isSuperset(of: [.bassSwap, .loopRide, .rollSlam, .vocalTease]), "\(recipes)")
-            XCTAssertTrue(recipes.isDisjoint(with: [.doubleDrop, .hotCueTrade]))
         }
+        // 128 up to 156, 126 up to 150: no.
+        XCTAssertThrowsError(try DJPlanner.plan(from: slow, to: Self.played(Self.track(bpm: 150, kicks: [64..<560], drops: [(64, 64)])), request: request(seed: 1)))
     }
 
-    /// Shorter where the track has no room for more, and at high rates; never under 64 beats.
-    func testTheSlideIsAsLongAsThereIsRoom() throws {
-        let inc = Self.track(bpm: 126, kicks: [64..<560], drops: [(64, 64)])
-        func ramps(_ beats: Int, rate: Double = 44_100, earliest: Double = 0) -> Set<Int> {
-            let out = Self.track(bpm: 145, kicks: [0..<32, 64..<beats], drops: [(64, 32)])
-            var high = inc
-            high.sampleRate = rate
-            return Set((0..<10 as Range<UInt64>).flatMap { (try? DJPlanner.plans(from: out, to: high, request: request(seed: $0, earliest: earliest))) ?? [] }.map(\.rampBeats))
+    /// The same notes, and one voice at a time.
+    func testAMeetingNeedsTwoTracksThatFit() throws {
+        let ours = Self.played(out), theirs = Self.played(inc), tempo = DJTempo(from: ours, to: theirs)
+        func places(_ a: DJTrack, _ b: DJTrack) -> [DJMeeting.Place] { DJMeeting(from: a, to: b, tempo: tempo)?.places(from: 200) ?? [] }
+        let found = places(ours, theirs)
+        XCTAssertGreaterThan(try XCTUnwrap(found.first).match.fit, DJMeeting.least)
+        for place in found {
+            XCTAssertGreaterThanOrEqual(place.ours, 200 + 32 + Int(DJPlanner.lead))
+            XCTAssertTrue(theirs.kick[place.theirs..<place.theirs + 16].allSatisfy { $0 })
         }
-        XCTAssertEqual(ramps(760), [96, 128])
-        XCTAssertEqual(ramps(760, rate: 96_000), [64])
-        let short = ramps(400, earliest: 120)
-        XCTAssertFalse(short.isEmpty)
-        XCTAssertTrue(short.isSubset(of: [64, 96]), "\(short)")
+        XCTAssertEqual(places(ours, Self.played(inc, up: 1)).count, 0)
+        XCTAssertEqual(places(ours, Self.played(inc, up: 6)).count, 0)
+        var sung = ours, answered = theirs
+        sung.vocal = sung.vocal.map { _ in 1 }
+        XCTAssertFalse(places(sung, theirs).isEmpty)
+        answered.vocal = answered.vocal.map { _ in 1 }
+        XCTAssertEqual(places(sung, answered).count, 0)
+        // An analysis without notes: no meeting, the others as before.
+        XCTAssertNil(DJMeeting(from: out, to: theirs, tempo: tempo))
     }
 
-    /// Too far even so: only where the beat has gone before the other tempo comes.
-    func testBeyondTheWidestGapOnlyTheSoftRecipes() throws {
-        let slow = Self.track(bpm: 110, kicks: [0..<32, 64..<560], drops: [(64, 32)])
-        let plans = try (0..<20 as Range<UInt64>).flatMap { try DJPlanner.plans(from: slow, to: inc, request: request(seed: $0)) }
-        XCTAssertFalse(plans.isEmpty)
-        for plan in plans {
-            XCTAssertTrue([.echoOut, .brake, .dropSwap].contains(plan.recipe), "\(plan.recipe)")
-            XCTAssertGreaterThanOrEqual(plan.rampBeats, 64)
-            // Its beats are counted from one of its own, wherever the echo ends.
-            XCTAssertEqual(slow.beat(at: plan.origin), slow.beat(at: plan.origin).rounded(), accuracy: 0.001)
+    /// When two tracks fit, that comes first most of the time, but not for ever.
+    func testAMeetingComesFirst() throws {
+        let ours = Self.played(out), theirs = Self.played(inc)
+        func meetings(after recent: [DJRecipe]) throws -> Int {
+            try (0..<60 as Range<UInt64>).count { try DJPlanner.plan(from: ours, to: theirs, request: request(seed: $0, recent: recent)).recipe == .meeting }
         }
+        let fresh = try meetings(after: [.bassSwap])
+        XCTAssertGreaterThan(fresh, 30)
+        XCTAssertLessThan(try meetings(after: [.meeting, .meeting]), fresh)
     }
 
     func testSameSeedSamePlanAndOtherSeedsOtherRecipes() throws {
@@ -106,13 +104,6 @@ final class DJPlannerTests: XCTestCase {
         XCTAssertLessThanOrEqual(most, 16)
     }
 
-    func testFarTemposNeverOverlap() throws {
-        let slow = Self.track(bpm: 128, kicks: [0..<32, 64..<460], drops: [(64, 32)])
-        for plan in try DJPlanner.plans(from: slow, to: inc, request: request(seed: 3)) {
-            XCTAssertTrue(DJPlanner.crossesTempos(plan.recipe), "\(plan.recipe)")
-        }
-    }
-
     func testTwoVoicesNeverMeet() throws {
         var sung = out, answered = inc
         sung.vocal = sung.vocal.map { _ in 1 }
@@ -137,7 +128,8 @@ final class DJPlannerTests: XCTestCase {
         for recipe in DJRecipe.allCases {
             for seed in 0..<12 as Range<UInt64> {
                 let plan = DJPlan(recipe: recipe, drop: inc.drops[0].time, target: out.time(ofBeat: 384), beats: recipe == .rollSlam ? 16 : 32,
-                                  rampBeats: 32, exit: 100, outgoing: out, incoming: inc, seed: seed)
+                                  rampBeats: 32, exit: 100, outgoing: out, incoming: inc, seed: seed,
+                                  match: recipe == .meeting ? DJMatch(entry: 32, ride: 16, loop: seed % 2 == 0 ? 0 : nil, fit: 1) : nil)
                 let lanes = DJScore.lanes(plan, open: -80, roll: -32, phrase: DJPhrase(beats: 4, word: 0, wordBeats: 0.8))
                 XCTAssertFalse(lanes.isEmpty)
                 for beat in stride(from: -40.0, to: 16, by: 1) {
@@ -354,6 +346,15 @@ final class DJPlannerTests: XCTestCase {
     }
 
     /// 600 beats at most, a phrase and a loop just after its first drop. `drops`: beat, and beats of break before it.
+    /// The same, with a chord of A minor turned `up` semitones, a hat, and something new on each phrase.
+    private static func played(_ track: DJTrack, up: Int = 0) -> DJTrack {
+        var track = track
+        track.bands = track.kick.enumerated().map { n, kick in [kick ? -10 : -40, -16, -18, n / 16 % 2 == 0 ? -20 : -23, -26] }
+        track.notes = Data(track.kick.flatMap { _ in (0..<12).map { [9, 0, 4].contains(($0 - up + 12) % 12) ? UInt8(90) : 0 } })
+        track.rhythm = Data(track.kick.flatMap { _ in [20, 0, 80, 0] as [UInt8] })
+        return track
+    }
+
     private static func track(bpm: Double, kicks: [Range<Int>], drops: [(Int, Int)]) -> DJTrack {
         let beats = (kicks.last?.upperBound ?? 0) + 8, beat = 60 / bpm
         let kick = (0..<beats).map { n in kicks.contains { $0.contains(n) } }

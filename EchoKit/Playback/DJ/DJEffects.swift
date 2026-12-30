@@ -42,16 +42,36 @@ struct DJClock: Equatable {
     /// Before the beat `pivot`, those of the outgoing track when it keeps its own tempo.
     var before: Double?
     var pivot = 0.0
+    /// Both tracks go together from the outgoing's tempo to the incoming's (`meeting`).
+    var slide: Slide?
+
+    struct Slide: Equatable {
+        /// The beat it ends on, and how many it lasts.
+        var end: Double, beats: Double
+        /// Samples per beat of the outgoing before it.
+        var from: Double
+    }
+
     /// Cuts end this much before the beat, so that a kick's attack is always whole.
     var lead: Double { 0.002 * rate }
     var fade: Double { 0.003 * rate }
 
     func sample(_ beats: Double) -> Double {
+        if let slide, beats < slide.end {
+            // The outgoing's speed goes from 1 to `rate` in a straight line, as in `DJRenderer.Warp`.
+            let rate = slide.from / beat, length = 2 * slide.beats * slide.from / (1 + rate), left = min(slide.end - beats, slide.beats), a = (rate - 1) / (2 * length)
+            let back = abs(a) < 1e-12 ? left * beat : 2 * left * slide.from / (rate + max(0, rate * rate - 4 * a * left * slide.from).squareRoot())
+            return slide.end * beat - back - max(0, slide.end - beats - slide.beats) * slide.from
+        }
         guard let before, beats < pivot else { return beats * beat }
         return pivot * beat + (beats - pivot) * before
     }
 
     func beats(at sample: Double) -> Double {
+        if let slide, sample < slide.end * beat {
+            let rate = slide.from / beat, length = 2 * slide.beats * slide.from / (1 + rate), back = slide.end * beat - sample, t = min(back, length)
+            return slide.end - (rate * t - (rate - 1) * t * t / (2 * length) + max(0, back - length)) / slide.from
+        }
         guard let before, sample < pivot * beat else { return sample / beat }
         return pivot + (sample - pivot * beat) / before
     }

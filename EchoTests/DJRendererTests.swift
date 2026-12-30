@@ -335,55 +335,47 @@ final class DJRendererTests: XCTestCase {
         }
     }
 
-    /// 13 % apart: one slide, no kick out of its place, then the two at one tempo.
-    func testAWideGapIsRenderedWithoutAJump() throws {
-        let folder = Self.tracks.appendingPathComponent("wide")
+    /// 13 % apart: the two change tempo together, kick on kick, then play as one, and the outgoing leaves.
+    func testTwoTracksMeetAcrossAWideGap() throws {
+        let folder = Self.tracks.appendingPathComponent("meeting")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        let out = try DJFixture(bpm: 150, beats: 440, kicks: [0..<32, 64..<440], drop: 64, note: 55, in: folder, name: "fast")
-        let inc = try DJFixture(bpm: 130, beats: 240, kicks: [64..<240], drop: 64, note: 65, in: folder, name: "slow")
-        let (plan, request) = try plan((out, inc), .echoOut)
-        XCTAssertGreaterThanOrEqual(plan.rampBeats, 96)
-        let made = try DJRenderer.mix(plan, request: request, outgoing: DJReader(request.outgoing), incoming: DJReader(request.incoming)), bridge = made.1
-        var take = made.0
+        let out = try DJFixture(bpm: 150, beats: 360, kicks: [0..<32, 64..<360], drop: 64, note: 55, isKnown: true, in: folder, name: "fast")
+        let inc = try DJFixture(bpm: 130, beats: 280, kicks: [0..<280], drop: 64, note: 55, isKnown: true, in: folder, name: "slow")
+        let (plan, request) = try plan((out, inc), .meeting), match = try XCTUnwrap(plan.match)
+        let made = try DJRenderer.mix(plan, request: request, outgoing: DJReader(request.outgoing), incoming: DJReader(request.incoming)), bridge = made.1, take = made.0
         XCTAssertEqual(DJCheck.faults(take), [])
-        XCTAssertNil(take.clock.before)
-        XCTAssertGreaterThan(take.slid.count, 90)
-
-        let rate = take.clock.rate, attacks = DJAttacks(take.outgoing, rate: rate)
-        let heard = try take.slid.map { try XCTUnwrap(attacks.near($0, within: 0.004 * rate)) }, gaps = zip(heard, heard.dropFirst()).map { $1 - $0 }
-        for (a, b) in zip(gaps, gaps.dropFirst()) { XCTAssertEqual(b / a, 1, accuracy: 0.01) }
-        XCTAssertEqual(try XCTUnwrap(gaps.first), out.track.beat * rate, accuracy: 0.01 * out.track.beat * rate)
-        XCTAssertEqual(try XCTUnwrap(gaps.last), take.clock.beat, accuracy: 0.01 * take.clock.beat)
-
-        // The times shown go on, slower and slower.
-        let shown = stride(from: 0, to: bridge.drop - 3, by: 5).map { bridge.outgoingTime(atItem: $0) }, speeds = zip(shown, shown.dropFirst()).map { ($1 - $0) / 5 }
-        XCTAssertEqual(try XCTUnwrap(speeds.last), 130 / 150.0, accuracy: 0.01)
-        XCTAssertTrue(zip(speeds, speeds.dropFirst()).allSatisfy { $1 <= $0 + 0.001 })
-        XCTAssertLessThanOrEqual(bridge.verbatim, plan.longestBridge)
-
-        // Half of it 12 ms late: heard.
-        let from = Int(take.slid[take.slid.count / 2]) - 2000, shift = Int(0.012 * rate)
-        for i in stride(from: take.outgoing.count - 1, through: from + shift, by: -1) { take.outgoing[i] = take.outgoing[i - shift] }
-        XCTAssertTrue(DJCheck.faults(take).contains { $0.contains("while the tempo changes") })
-    }
-
-    /// Too far for one tempo: it goes most of the way, its kicks still on the curve, its echo on its own beat.
-    func testBeyondTheWidestGapItGoesPartOfTheWay() throws {
-        let folder = Self.tracks.appendingPathComponent("far")
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        let out = try DJFixture(bpm: 165, beats: 460, kicks: [0..<32, 64..<460], drop: 64, note: 55, in: folder, name: "fast")
-        let inc = try DJFixture(bpm: 125, beats: 240, kicks: [64..<240], drop: 64, note: 65, in: folder, name: "slow")
-        let (plan, request) = try plan((out, inc), .echoOut)
-        let take = try DJRenderer.mix(plan, request: request, outgoing: DJReader(request.outgoing), incoming: DJReader(request.incoming)).0
-        // This made-up track has no build to fill the echo.
-        XCTAssertEqual(DJCheck.faults(take).filter { $0 != "nearly nothing for a second" }, [])
-        XCTAssertGreaterThan(take.slid.count, 90)
-        XCTAssertEqual(try XCTUnwrap(take.clock.before), out.track.beat * take.clock.rate / 0.79, accuracy: 0.01)
-        let attacks = DJAttacks(take.outgoing, rate: take.clock.rate)
-        for beat in stride(from: -24.0, to: -5, by: 1) {
-            let at = take.clock.sample(beat) + Double(take.drop)
-            XCTAssertEqual(try XCTUnwrap(attacks.near(at, within: 0.02 * take.clock.rate)), at, accuracy: 0.004 * take.clock.rate)
+        let clock = take.clock, rate = clock.rate, sides = [take.outgoing, take.incoming].map { DJAttacks($0, rate: rate) }
+        XCTAssertGreaterThan(take.slid.count, 20)
+        // On each beat of the slide, both of them, as soon as more than the click of the incoming is let through.
+        for beat in stride(from: -Double(match.entry) + 16, to: 0, by: 1) {
+            let at = clock.sample(beat) + Double(take.drop), a = try XCTUnwrap(sides[0].near(at, within: 0.02 * rate)), b = try XCTUnwrap(sides[1].near(at, within: 0.02 * rate))
+            XCTAssertEqual(a, b, accuracy: 0.004 * rate, "\(beat)")
         }
+        // From one tempo to the other, there and back.
+        XCTAssertEqual(clock.sample(-45) - clock.sample(-46), out.track.beat * rate, accuracy: 2)
+        XCTAssertEqual(clock.sample(-1) - clock.sample(-2), inc.track.beat * rate, accuracy: 0.01)
+        for beat in stride(from: -60.0, to: 20, by: 0.7) { XCTAssertEqual(clock.beats(at: clock.sample(beat)), beat, accuracy: 1e-6) }
+        // The title changes on the drop; the incoming's own file goes on from there, and the time shown never goes back.
+        XCTAssertEqual(bridge.drop + bridge.shift, plan.drop, accuracy: 0.0001)
+        let shown = stride(from: 0, to: bridge.drop, by: 0.5).map { bridge.outgoingTime(atItem: $0) }
+        XCTAssertTrue(zip(shown, shown.dropFirst()).allSatisfy { $0 <= $1 })
+        XCTAssertLessThanOrEqual(bridge.verbatim, plan.longestBridge)
+        func level(_ x: DJSamples, _ from: Double, _ to: Double) -> Double {
+            DJEffects.dB(DJEffects.energy(x, take.drop + Int(clock.sample(from)), take.drop + Int(clock.sample(to))))
+        }
+        XCTAssertGreaterThan(level(take.outgoing, 0, Double(match.ride) / 2), -50)
+        XCTAssertLessThan(level(take.outgoing, Double(match.ride) + 1, 38), -80)
+
+        // One that lands from nowhere, one that has already gone, and a kick beside the other: heard.
+        let entry = take.drop + Int(clock.sample(-10)), ride = take.drop + Int(clock.sample(2))
+        var sudden = take, gone = take, late = take
+        vDSP.clear(&sudden.incoming[..<entry])
+        XCTAssertTrue(DJCheck.faults(sudden).contains { $0.contains("only before it leads") }, "\(DJCheck.faults(sudden))")
+        vDSP.clear(&gone.outgoing[ride...])
+        XCTAssertTrue(DJCheck.faults(gone).contains { $0.contains("the outgoing gone") }, "\(DJCheck.faults(gone))")
+        let shift = Int(0.012 * rate)
+        for i in stride(from: take.drop - 1, through: shift, by: -1) { late.incoming[i] = late.incoming[i - shift] }
+        XCTAssertTrue(DJCheck.faults(late).contains { $0.contains("ms apart") }, "\(DJCheck.faults(late))")
     }
 
     // MARK: Helpers

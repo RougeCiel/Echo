@@ -34,14 +34,14 @@ public enum DJAnalyzer {
             bands: (0..<cues.count).map { n in cues.bands.map { rounded(djDecibels($0[n])) } },
             level: cues.level.map { rounded(djDecibels($0)) }, vocal: cues.vocal.map(rounded), groove: rounded(djDecibels(cues.groove)),
             peak: e.peak, phrases: cues.phrases(), hooks: cues.hooks(drops), key: cues.key(),
-            anchors: grid.anchors, voiceless: heard == nil)
+            anchors: grid.anchors, voiceless: heard == nil, notes: cues.notes(), rhythm: cues.rhythm())
     }
 
     private static func rounded(_ x: Float) -> Float { (x * 100).rounded() / 100 }
 
     // MARK: Cache
 
-    /// How many analyses are kept, about 40 KB each.
+    /// How many analyses are kept, about 55 KB each.
     static let kept = 100
 
     /// The analysis kept in `directory`, or a new one, then kept.

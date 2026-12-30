@@ -9,7 +9,7 @@ import Foundation
 /// (sample 0 is 0 s, for AVAudioFile as for AVPlayer).
 public struct DJTrack: Codable, Equatable, Sendable {
     /// Raised when the analysis changes: older ones are worked out again.
-    public static let version = 3
+    public static let version = 4
 
     public var version = DJTrack.version
     public var sampleRate: Double
@@ -49,11 +49,15 @@ public struct DJTrack: Codable, Equatable, Sendable {
     public var anchors: [DJAnchor]
     /// The voice detector was refused (it may be in the background): to be heard again.
     public var voiceless: Bool
+    /// Twelve bytes per beat: how much each note, C to B, stands out in it. Empty: not known.
+    public var notes: Data
+    /// Four bytes per beat: how sharply something above 600 Hz strikes on each of its sixteenths. Empty: not known.
+    public var rhythm: Data
 
     public init(sampleRate: Double, duration: Double, musicStart: Double, musicEnd: Double, bpm: Double, firstBeat: Double,
                 refusal: String? = nil, drops: [DJDrop] = [], kick: [Bool] = [], bands: [[Float]] = [], level: [Float] = [],
                 vocal: [Float] = [], groove: Float = 0, peak: Float = 1, phrases: [DJClip] = [], hooks: [DJClip] = [], key: DJKey? = nil,
-                anchors: [DJAnchor] = [], voiceless: Bool = false) {
+                anchors: [DJAnchor] = [], voiceless: Bool = false, notes: Data = Data(), rhythm: Data = Data()) {
         self.sampleRate = sampleRate
         self.duration = duration
         self.musicStart = musicStart
@@ -73,6 +77,8 @@ public struct DJTrack: Codable, Equatable, Sendable {
         self.key = key
         self.anchors = anchors
         self.voiceless = voiceless
+        self.notes = notes
+        self.rhythm = rhythm
     }
 
     /// Seconds per beat, on average when the tempo sways.
@@ -192,6 +198,8 @@ public enum DJRecipe: String, Codable, CaseIterable, Sendable {
     case brake
     /// Both tracks together for 48 beats or more under the outgoing's kick, one of the two voices going from one to the other.
     case longBlend
+    /// The passages of the two tracks that fit best, laid on each other: the incoming's beat under the outgoing, then the outgoing riding on it.
+    case meeting
 }
 
 /// A transition ready to play: one file, the bridge then the rest of the
@@ -323,10 +331,13 @@ public struct DJPlan: Equatable, Sendable {
     /// Whose words are heard in `longBlend`: the outgoing's as a reminder, the incoming's as an announcement; nil: no one's.
     public var singer: Singer?
 
+    /// What `meeting` is made of.
+    public var match: DJMatch?
+
     public enum Singer: Equatable, Sendable { case outgoing, incoming }
 
     public init(recipe: DJRecipe, drop: Double, target: Double, beats: Int, rampBeats: Int, exit: Double,
-                outgoing: DJTrack, incoming: DJTrack, seed: UInt64, hold: Int = 0, singer: Singer? = nil) {
+                outgoing: DJTrack, incoming: DJTrack, seed: UInt64, hold: Int = 0, singer: Singer? = nil, match: DJMatch? = nil) {
         self.recipe = recipe
         self.drop = drop
         self.target = target
@@ -338,5 +349,6 @@ public struct DJPlan: Equatable, Sendable {
         self.seed = seed
         self.hold = hold
         self.singer = singer
+        self.match = match
     }
 }

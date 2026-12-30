@@ -205,6 +205,10 @@ final class DJAnalyzerTests: XCTestCase {
         }
         // A, C, E: A minor.
         XCTAssertEqual(track.key, DJKey(tonic: 9, minor: true))
+        XCTAssertEqual(track.notes.count, 12 * track.kick.count)
+        XCTAssertEqual(track.rhythm.count, 4 * track.kick.count)
+        let notes = (0..<12).map { k in (64..<song.beats - 8).reduce(0) { $0 + Int(track.notes[12 * $1 + k]) } }
+        XCTAssertEqual(Set(notes.indices.sorted { notes[$0] > notes[$1] }.prefix(3)), [9, 0, 4], "\(notes)")
         XCTAssertTrue(track.phrases.isEmpty)
     }
 

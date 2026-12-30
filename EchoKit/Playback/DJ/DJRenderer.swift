@@ -126,9 +126,10 @@ enum DJRenderer {
         let rate = incoming.rate, plan = try steady(plan), tempo = DJTempo(from: plan.outgoing, to: plan.incoming)
         var clock = DJClock(rate: rate, beat: plan.incoming.beat * rate)
         if tempo.rate == nil {
-            clock.before = tempo.beat * rate / tempo.reached
+            clock.before = tempo.beat * rate
             clock.pivot = plan.recipe == .echoOut ? -4 : 0
         }
+        if plan.match != nil { clock.slide = DJClock.Slide(end: -Double(plan.beats), beats: Double(plan.rampBeats), from: tempo.beat * rate) }
         let tail = Double(DJPlanner.tail(plan.recipe))
         // Half a beat later: between two kicks.
         let seam = Int(clock.sample(tail + 0.5)), source = Int((plan.drop * rate).rounded())
@@ -138,7 +139,7 @@ enum DJRenderer {
         guard plan.outgoing.peak * base < 1.99 else { throw DJRefusal("outgoing too loud beside the incoming") }
 
         // The incoming around its drop.
-        let ahead = Int(-clock.sample(-Double(max(16, plan.beats)))) + 4096
+        let ahead = plan.match.map { Int(Double($0.loop == nil ? $0.entry : 16) * clock.beat) + 4096 } ?? Int(-clock.sample(-Double(max(16, plan.beats)))) + 4096
         let inWindow = try incoming.read(source - ahead, ahead + max(seam, Int(33 * clock.beat)) + 4096)
 
         // Its beat as loud as the outgoing's or a hair over: the outgoing is ridden to it, then what is too much is taken off the incoming.
@@ -153,7 +154,7 @@ enum DJRenderer {
         var warp = Warp(plan: plan, tempo: tempo, clock: clock)
         let open = Int(warp.source(warp.rampStart) - (DJPlanner.lead - 0.2) * tempo.beat * rate)
         // `dropSwap` is laid on the kicks of the drop it takes the place of.
-        let last = plan.recipe == .doubleDrop ? 30.0 : plan.recipe == .dropSwap ? 17 : 0.5
+        let last = plan.recipe == .doubleDrop ? 30.0 : plan.recipe == .dropSwap ? 17 : Double(plan.match?.ride ?? 0) + 0.5
         var raw = try outgoing.read(open - 1024, Int(warp.source(clock.sample(last))) - open + 4096, at: rate)
 
         // Both files' kicks, by the same measure: a beat may sit some milliseconds before its kick, on either side.
@@ -285,13 +286,15 @@ enum DJRenderer {
             }
         }
         let ceiling = min(1.98, max(plan.outgoing.peak * base, plan.incoming.peak * trim))
-        let busy = ceiling * 0.79, meet = Int(clock.sample(-Double(plan.beats))) - start, quietUntil = rampStart - start
-        settle(&mix, &stems, under: busy, before: -start, beats: plan.beats, clock: clock)
-        tighten(&mix, &stems, before: -start, clock: clock)
+        let together = plan.match?.entry ?? plan.beats, after = plan.recipe == .doubleDrop || plan.match != nil
+        let busy = ceiling * (plan.match == nil ? 0.79 : 0.92), meet = Int(clock.sample(-Double(together))) - start, quietUntil = rampStart - start
+        settle(&mix, &stems, under: busy, before: -start, beats: together, clock: clock)
+        // Where the two meet nothing gets smaller: nobody should tell when.
+        if plan.match == nil { tighten(&mix, &stems, before: -start, clock: clock) }
         let limiter = DJEffects.limit(&mix, rate: rate, top: ceiling) { at in
             // Untouched at both ends: each file's own peaks pass.
-            if at < quietUntil || at >= -512 - start && plan.recipe != .doubleDrop || at >= Int(32 * clock.beat) - start { return ceiling }
-            return at < meet ? ceiling * 0.92 : at >= -512 - start ? ceiling * 0.85 : busy
+            if at < quietUntil || at >= -512 - start && !after || at >= Int(32 * clock.beat) - start { return ceiling }
+            return at < meet ? ceiling * 0.92 : at >= -512 - start ? ceiling * (plan.match == nil ? 0.85 : 0.96) : busy
         }
         for c in 0..<2 { for i in 0..<min(hand, count) { mix[c][i] *= (Float(i) + 0.5) / Float(hand) } }
 
@@ -314,8 +317,8 @@ enum DJRenderer {
         guard !plan.outgoing.anchors.isEmpty || !plan.incoming.anchors.isEmpty else { return plan }
         let tail = Double(DJPlanner.tail(plan.recipe)), tempo = DJTempo(from: plan.outgoing, to: plan.incoming)
         let head = Double(plan.beats + plan.steady + plan.rampBeats) + DJPlanner.lead
-        let out = plan.outgoing.straight(from: plan.target - head * tempo.beat, to: plan.target + (plan.recipe == .doubleDrop ? 30 : plan.recipe == .dropSwap ? 17 : 1) * tempo.beat)
-        let inc = plan.incoming.straight(from: plan.drop - Double(max(16, plan.beats)) * plan.incoming.beat, to: plan.drop + tail * plan.incoming.beat)
+        let out = plan.outgoing.straight(from: plan.target - head * tempo.beat, to: plan.target + (plan.recipe == .doubleDrop ? 30 : plan.recipe == .dropSwap ? 17 : Double(plan.match?.ride ?? 0) + 1) * tempo.beat)
+        let inc = plan.incoming.straight(from: plan.drop - Double(max(16, plan.length)) * plan.incoming.beat, to: plan.drop + tail * plan.incoming.beat)
         guard max(out.apart, inc.apart) <= 0.004 else { throw DJRefusal(String(format: "the beat sways by %.1f ms there", max(out.apart, inc.apart) * 1000)) }
         var plan = plan
         // Its own beat again: the planner counted from a drop at the usual tempo.
@@ -458,7 +461,7 @@ enum DJRenderer {
     /// The same for a wide gap, `beats` for all of them: where nothing strikes, or something else
     /// than the kick, the beat with the kicks' usual delay.
     private static func pulse(_ heard: DJAttacks, warp: Warp, raw: DJWindow, clock: DJClock, last: Double) -> (beats: [Int], kicks: [Int]) {
-        let zero = warp.origin(clock), first = ((warp.source(warp.rampStart) - zero) / warp.beat).rounded(.down) - 1
+        let zero = warp.source(0), first = ((warp.source(warp.rampStart) - zero) / warp.beat).rounded(.down) - 1
         let grid = stride(from: first, through: last, by: 1).map { zero + $0 * warp.beat - Double(raw.start) }
         let late = grid.map { beat in heard.near(beat, within: 0.02 * clock.rate).map { $0 - beat } }, known = late.compactMap { $0 }.sorted()
         let usual = known.isEmpty ? 0 : known[known.count / 2]
@@ -486,7 +489,7 @@ enum DJRenderer {
         let held: Double = switch plan.recipe {
         case .rollSlam: -Double(plan.beats)
         case .fakeDrop: -16
-        case .doubleDrop, .dropSwap: 0
+        case .doubleDrop, .dropSwap, .meeting: 0
         default: -4
         }
         let from = warp.rampStart, to = warp.overlap, stop = clock.sample(plan.hold > 0 ? min(held, -Double(plan.hold)) : max(held, -Double(plan.beats)))
@@ -518,7 +521,7 @@ enum DJRenderer {
         let isWide: Bool
 
         init(plan: DJPlan, tempo: DJTempo, clock: DJClock) {
-            rate = tempo.reached
+            rate = tempo.rate ?? 1
             isWide = tempo.glides
             hz = clock.rate
             beat = tempo.beat * clock.rate
@@ -527,8 +530,8 @@ enum DJRenderer {
             // As many of its beats as planned go by while its speed changes.
             ramp = 2 * Double(plan.rampBeats) * beat / (1 + rate)
             // Not under another melody for long: a tenth of a semitone at most.
-            let together = plan.recipe == .longBlend || plan.recipe == .doubleDrop
-            isPitched = together ? abs(rate - 1) <= 0.006 : rate >= 0.98 && rate <= 1.03
+            let together = plan.recipe == .longBlend || plan.recipe == .doubleDrop || plan.match != nil
+            isPitched = plan.match?.pitched == true ? true : together ? abs(rate - 1) <= 0.006 : rate >= 0.98 && rate <= 1.03
             settle()
         }
 
@@ -547,12 +550,6 @@ enum DJRenderer {
             return t + Double(whole) + rest * (2 * u / ramp - u * u / ramp / ramp) + (rate - 1) * u * u / (2 * ramp)
         }
 
-        /// Where its beats count from. Not what falls on the drop when the echo
-        /// rings at the other tempo: that is not one of its beats.
-        func origin(_ clock: DJClock) -> Double {
-            clock.before == nil ? source(0) : source(clock.sample(-16)) + 16 * beat
-        }
-
         /// The output sample at which that one plays.
         func time(of sample: Double) -> Double {
             var a = min(rampStart, sample - Double(whole)) - beat, b = max(overlap, (sample - zero) / rate) + beat
@@ -563,13 +560,9 @@ enum DJRenderer {
         func bend(_ raw: DJWindow, from: Int, count: Int, attacks: [Int]) -> [DJSamples] {
             let shift = Double(raw.start)
             if rate == 1, rest == 0 { return raw.channels.map { DJSamples($0[from + whole - raw.start..<from + whole - raw.start + count]) } }
-            return stretch(raw.channels, count: count, attacks: attacks) { source(Double(from) + $0) - shift }
-        }
-
-        func stretch(_ channels: [DJSamples], count: Int, attacks: [Int], source: (Double) -> Double) -> [DJSamples] {
-            if isWide { return DJStretch.splice(channels, count: count, beats: attacks, rate: hz, source: source) }
-            if isPitched || attacks.isEmpty { return DJStretch.varispeed(channels, count: count, source: source) }
-            return DJStretch.wsola(channels, count: count, attacks: attacks, source: source)
+            if isWide, !attacks.isEmpty { return DJStretch.splice(raw.channels, count: count, beats: attacks, rate: hz) { source(Double(from) + $0) - shift } }
+            if isPitched || attacks.isEmpty { return DJStretch.varispeed(raw.channels, count: count) { source(Double(from) + $0) - shift } }
+            return DJStretch.wsola(raw.channels, count: count, attacks: attacks) { source(Double(from) + $0) - shift }
         }
     }
 
@@ -636,12 +629,15 @@ enum DJRenderer {
             case .voice:
                 guard let voice else { throw DJRefusal("no voice") }
                 return (DJWindow(start: 0, channels: voice.channels), voice.head + Int((cut.from * clock.beat).rounded()) - at)
+            case .incoming where clock.slide.map { cut.at < $0.end } ?? false:
+                return bent(incoming, from: source - incoming.start + Int((cut.from * clock.beat).rounded()), cut: cut, at: at)
             case .incoming:
                 return (incoming, source - incoming.start + Int((cut.from * clock.beat).rounded()) - Int((cut.at * clock.beat).rounded()))
             case .cue:
                 let from = source + Int((cut.from * clock.beat).rounded())
                 // Its first bar, as it is.
-                if cut.from >= 0, cut.from < 4 { return (incoming, from - incoming.start - at) }
+                let slides = clock.slide.map { cut.at < $0.end } ?? false
+                if cut.from >= 0, cut.from < 4 { return slides ? bent(incoming, from: from - incoming.start, cut: cut, at: at) : (incoming, from - incoming.start - at) }
                 let window = try loop("cue \(cut.from)") {
                     let raw = try readers.incoming.read(from - 2048, Int(8 * clock.beat) + 4096), kicks = DJAttacks(raw.mono, rate: clock.rate, click: click)
                     // Laid by its kicks on the outgoing's: unheard, they could be a flam away.
@@ -651,6 +647,7 @@ enum DJRenderer {
                     let off = Int(max(-1024, min(1024, own - (late.incoming ?? own))))
                     return DJWindow(start: 0, channels: raw.channels.map { DJSamples($0[(1536 + off)...]) })
                 }
+                if slides { return bent(window, from: 512, cut: cut, at: at) }
                 return (window, 512 - at)
             case .outgoing:
                 let from = Int(clock.sample(cut.from).rounded())
@@ -660,21 +657,34 @@ enum DJRenderer {
                 }
                 let beats = max(4, cut.beats.rounded(.up)), step = clock.before ?? clock.beat
                 let window = try loop("out \(cut.from) \(beats)") {
-                    let origin = warp.origin(clock), first = Int(origin + cut.from * warp.beat), count = Int(beats * step) + 1024
+                    let first = Int(warp.source(0) + cut.from * warp.beat), count = Int(beats * step) + 1024
                     let raw = try readers.outgoing.read(first - 4096, Int(Double(count) * warp.rate) + 8192, at: clock.rate)
-                    let heard = DJAttacks(raw.mono, rate: clock.rate, click: click), lead = origin + cut.from * warp.beat - Double(raw.start)
+                    let heard = DJAttacks(raw.mono, rate: clock.rate, click: click), lead = self.warp.source(0) + cut.from * warp.beat - Double(raw.start)
                     let own = heard.offset((0..<Int(beats)).map { lead + Double($0) * warp.beat }, within: 0.02 * clock.rate)
                     // On its own kicks when both can be told, else on the grid.
                     let off = own.flatMap { own in late.outgoing.map { own - $0 } } ?? 0
-                    let kicks = (0...Int(beats)).compactMap { n -> Int? in
-                        let beat = 4096 + Double(n) * warp.beat
-                        return (heard.near(beat, within: 0.02 * clock.rate) ?? (warp.isWide ? beat : nil)).map { Int($0) }
-                    }
+                    let kicks = (0...Int(beats)).compactMap { heard.near(4096 + Double($0) * warp.beat, within: 0.02 * clock.rate).map { Int($0) } }
                     let place = { (t: Double) in (t - 512) * self.warp.rate + lead + off }
-                    return DJWindow(start: 0, channels: warp.stretch(raw.channels, count: count, attacks: kicks, source: place))
+                    let channels = warp.isPitched || kicks.isEmpty ? DJStretch.varispeed(raw.channels, count: count, source: place)
+                        : DJStretch.wsola(raw.channels, count: count, attacks: kicks, source: place)
+                    return DJWindow(start: 0, channels: channels)
                 }
                 return (window, 512 - at)
             }
+        }
+
+        /// The incoming while the tempo is not its own yet: its beats fall on the
+        /// outgoing's, at the same pitch. `first`: the sample of the cut's first beat in `x`.
+        private func bent(_ x: DJWindow, from first: Int, cut: DJCut, at: Int) -> (DJWindow, Int) {
+            let margin = Int(clock.lead + clock.fade) + 64, start = at - margin, count = Int(clock.sample(cut.at + cut.beats)) + margin - start
+            let place = { (t: Double) in Double(first) + (self.clock.beats(at: Double(start) + t) - cut.at) * self.clock.beat }
+            let window = loop("bent \(first) \(cut.at)") {
+                let kicks = stride(from: -1, through: cut.beats + 1, by: 1).map { first + Int($0 * clock.beat + (late.incoming ?? 0)) }.filter { $0 > 0 }
+                let slight = clock.slide.map { abs($0.from / clock.beat - 1) <= 0.006 } ?? true
+                return DJWindow(start: 0, channels: slight ? DJStretch.varispeed(x.channels, count: count, source: place)
+                    : DJStretch.wsola(x.channels, count: count, attacks: kicks, source: place))
+            }
+            return (window, -start)
         }
 
         private func loop(_ name: String, _ make: () throws -> DJWindow) rethrows -> DJWindow {
@@ -738,11 +748,22 @@ extension DJPlan {
     /// Whether the outgoing has a kick on a beat of the timeline, nothing moved.
     func kicks(at beat: Double) -> Bool {
         let tempo = DJTempo(from: outgoing, to: incoming)
-        let n = Int(outgoing.beat(at: origin + source(beat) * tempo.beat).rounded())
+        let n = Int(outgoing.beat(at: target + source(beat) * tempo.beat).rounded())
         return outgoing.kick.indices.contains(n) && outgoing.kick[n]
     }
 
     func kicks(in beats: Range<Int>) -> [Double] { beats.map(Double.init).filter { kicks(at: $0) } }
+
+    /// Those where both have one, where they meet: before the drop, the incoming's loop has one on each beat.
+    func strikes(in beats: Range<Int>) -> [Double] {
+        kicks(in: beats).filter { $0 < 0 && match?.loop != nil || answers($0) }
+    }
+
+    /// Whether the incoming has a kick on a beat of the timeline.
+    func answers(_ beat: Double) -> Bool {
+        let n = Int((incoming.beat(at: drop) + beat).rounded())
+        return incoming.kick.indices.contains(n) && incoming.kick[n]
+    }
 
     /// The beats where a cut taken from elsewhere brings a kick of the outgoing.
     func looped(_ cut: DJCut) -> [Double] {
@@ -767,6 +788,7 @@ extension DJPlan {
         // While its mids are still whole, or nearly.
         case .longBlend: (-beats..<(-beats / 2), 0..<16)
         case .doubleDrop: (0..<28, 0..<28)
+        case .meeting: (-beats..<0, 0..<16)
         }
     }
 

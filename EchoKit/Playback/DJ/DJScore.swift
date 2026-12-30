@@ -107,7 +107,7 @@ enum DJScore {
             guard let phrase else { return [] }
             let kill = random.pick([4.0, 8, 16])
             // Counted on the outgoing's beats when it keeps its tempo: the words last as long as they do.
-            let tempo = DJTempo(from: plan.outgoing, to: plan.incoming), own = tempo.rate == nil ? plan.incoming.beat * tempo.reached / tempo.beat : 1
+            let tempo = DJTempo(from: plan.outgoing, to: plan.incoming), own = tempo.rate == nil ? plan.incoming.beat / tempo.beat : 1
             let second = n == 48 ? -32.0 : -24.0
             let whole = min(phrase.beats * own, 8)
             var cuts = [DJCut(at: -n, from: 0, beats: whole, release: 0.03), DJCut(at: second, from: 0, beats: whole, release: 0.03)]
@@ -253,6 +253,42 @@ enum DJScore {
             return [out, build, DJLane(deck: .voice, cuts: words, gain: DJCurve(leaves ? [(first, -4), (-16, -6), (-4, -11)] : [(first, -6), (-n / 2, -4), (-8, -3)]),
                                        highPass: DJCurve(leaves ? [(first, 200), (-16, 300), (-4, 600)] : [(first, 350), (-n / 2, 200)]),
                                        sends: [DJSend(from: first, to: -1, until: 0, delay: 0.75, feedback: leaves ? 0.6 : 0.5, level: leaves ? -5 : -8, lowCut: 300)])]
+
+        // Two tracks that turn out to be one: the next one's beat slips under the kick they know, takes the bass
+        // at the turn of the phrase, and what they knew rides on it, then goes away piece by piece.
+        case .meeting:
+            guard let match = plan.match else { return [] }
+            let entry = -Double(match.entry), ride = Double(match.ride), own = { (b: Double) in match.loop.map { plan.body(Double($0), 8) } ?? plan.body(b, 8) }
+            let struck = plan.kicks(in: -match.entry..<0) + (0..<match.ride).map(Double.init).filter(plan.answers)
+            // Who is not leading makes way for each kick of the other, as under a compressor: they breathe together.
+            func under(_ points: [(Double, Double)], from: Double = -.infinity, to: Double = .infinity) -> DJCurve {
+                func level(_ b: Double) -> Double {
+                    guard let next = points.firstIndex(where: { $0.0 > b }), next > 0 else { return points[b < points[0].0 ? 0 : points.count - 1].1 }
+                    let a = points[next - 1], z = points[next]
+                    return a.1 + (z.1 - a.1) * (b - a.0) / (z.0 - a.0)
+                }
+                let dips = struck.filter { $0 >= from && $0 < to }
+                    .flatMap { b in [(-0.05, 0.0), (0, -5), (0.12, -5), (0.35, 0)].map { (b + $0.0, level(max(from, b + $0.0)) + $0.1) } }
+                let kept = points.filter { p in !struck.contains { $0 >= from && $0 < to && $0 - 0.05 < p.0 && p.0 < $0 + 0.35 } || p.0 == from || p.0 == to }
+                return DJCurve((kept + dips).enumerated().sorted { ($0.element.0, $0.offset) < ($1.element.0, $1.offset) }.map(\.element))
+            }
+            // The incoming's melodies against the outgoing's, whatever each has there: from a hint to as much.
+            func over(_ b: Double) -> Double { let x = 1 - b / entry; return x < 0.25 ? -14 + 32 * x : x < 0.6 ? -6 + 12 * (x - 0.25) : -1.8 + 2 * (x - 0.6) }
+            let rise = stride(from: entry, to: -1, by: 8).map { b -> (Double, Double) in
+                let wanted = over(b + 4) + plan.bodies(b, b + 8).outgoing - own(b)
+                return (b + 4, min(6, max(-24, wanted)))
+            }
+            var cuts = [DJCut(at: entry, from: entry, beats: -n - entry), DJCut(at: -n, from: -n, beats: n + tail)]
+            if let loop = match.loop { cuts = stride(from: entry, to: 0, by: 8).map { DJCut(at: $0, from: Double(loop), beats: 8) } }
+            let lead = DJLane(deck: match.loop == nil ? .incoming : .cue, cuts: cuts, gain: under([(entry, rise[0].1 - 6)] + rise + [(0, rise.last!.1), (0, 0)], to: 0),
+                              low: killed(until: 0), highPass: DJCurve([(entry, 350), (-n, 180), (0, 150), (0, 20)]))
+            let half = plan.bodies(0, ride / 2), riding = min(0, max(-8, half.incoming - half.outgoing - 3))
+            let out = DJLane(deck: .outgoing, cuts: [DJCut(at: open, from: open, beats: ride - open)],
+                             gain: under([(0, 0), (ride - 4, 0), (ride, -8)], from: 0), low: killed(from: 0),
+                             mid: DJCurve([(-8, 0), (0, riding), (ride / 2, riding), (ride * 3 / 4, riding - 7), (ride, riding - 14)]),
+                             high: DJCurve([(-8, 0), (0, riding / 2), (ride * 3 / 4, riding / 2), (ride, riding / 2 - 8)]),
+                             highPass: DJCurve([(0, 20), (0, 150), (ride / 2, 250), (ride * 3 / 4, 500), (ride, 1200)]))
+            return match.loop == nil ? [out, lead] : [out, lead, slam]
         }
     }
 

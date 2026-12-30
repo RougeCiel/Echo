@@ -42,7 +42,7 @@ public struct DJMixer: DJMixing {
                 try Task.checkCancellation()
                 do {
                     var bridge = try autoreleasepool { try DJRenderer.render(candidate, request: request, into: directory) }
-                    bridge.beats = candidate.beats
+                    bridge.beats = candidate.length
                     return bridge
                 } catch let refusal as DJRefusal {
                     refusals.append(refusal.description)
@@ -60,7 +60,7 @@ public struct DJMixer: DJMixing {
         var later = request
         later.earliestExit = max(request.earliestExit, plan.exit)
         let others = (try? DJPlanner.plans(from: plan.outgoing, to: plan.incoming, request: later)) ?? []
-        return [plan] + others.filter { $0.recipe != plan.recipe || abs($0.target - plan.target) > 1 || $0.drop != plan.drop }.prefix(5)
+        return [plan] + others.filter { $0.recipe != plan.recipe || abs($0.target - plan.target) > 1 || $0.drop != plan.drop || $0.match?.loop != plan.match?.loop }.prefix(5)
     }
 
 }
