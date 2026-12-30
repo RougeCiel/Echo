@@ -42,23 +42,25 @@ enum DJVoice {
         words.removeAll { $0.from < margin - 25 || $0.from > level.count - margin }
         guard let first = words.first else { throw DJRefusal("no word in the phrase") }
         let head = Int(0.02 * rate), zero = max(0, (first.from + 1) * hop - Int(0.01 * rate)), longest = Int(min(8, clip.beats + 1.5) * beat)
-        // Whole words only.
-        let last = words.last { ($0.to + 5) * hop - zero <= longest } ?? first
+        // Cut where the voice has gone down, all of it as it will be heard.
+        let heard = DJEffects.filter(mono, DJEffects.section(highPass: true, cutoff: 200, q: 0.7071, rate: rate))
+        func loudness(_ at: Int) -> Double { DJEffects.dB(DJEffects.energy(heard, at, at + 3 * hop)) }
+        let top = words.map { loudness(($0.from + $0.to) / 2 * hop) }.max() ?? 0
+        // Whole words only, up to the last one that dies away.
+        let whole = words.filter { ($0.to + 5) * hop - zero <= longest }
+        let last = whole.last { loudness(min(n, ($0.to + 5) * hop) - 2 * hop) < top - 11 } ?? whole.last ?? first
         let end = min(n, (last.to + 5) * hop)
         guard end - zero <= longest, end < n else { throw DJRefusal("the phrase runs on") }
         // The word to hammer: short enough to be whole within a beat, and strong.
         func energy(_ w: (from: Int, to: Int)) -> Double { level[w.from...w.to].reduce(0, +) / Double(w.to - w.from + 1) }
-        let short = words.filter { ($0.to - $0.from + 4) * hop <= Int(beat) && $0.to <= last.to }
+        let fitting = words.filter { ($0.to - $0.from + 4) * hop <= Int(beat) && $0.to <= last.to }, clear = fitting.filter { loudness(($0.to + 2) * hop) < top - 11 }
+        let short = clear.isEmpty ? fitting : clear
         let word = short.max { energy($0) + Double($0.to - $0.from) * 0.2 < energy($1) + Double($1.to - $1.from) * 0.2 } ?? first
         let from = max(0, (word.from + 1) * hop - Int(0.01 * rate) - zero)
         // None short enough: cut where that one is the quietest.
         let least = word.from + Int(0.4 * beat) / hop, most = min(level.count - 1, word.from + Int(beat) / hop - 4)
         let stop = short.isEmpty && most > least ? (least...most).min { level[$0] < level[$1] }! : word.to
         guard Double(end - zero) > 0.5 * beat else { throw DJRefusal("no word in the phrase") }
-        // Cut where the voice has gone down, all of it as it will be heard.
-        let heard = DJEffects.filter(mono, DJEffects.section(highPass: true, cutoff: 200, q: 0.7071, rate: rate))
-        func loudness(_ at: Int) -> Double { DJEffects.dB(DJEffects.energy(heard, at, at + 3 * hop)) }
-        let top = words.map { loudness(($0.from + $0.to) / 2 * hop) }.max() ?? 0
         guard max(loudness((stop + 2) * hop), loudness(end - 2 * hop)) < top - 11 else { throw DJRefusal("no word short enough in the phrase") }
         let phrase = DJPhrase(beats: Double(end - zero) / beat, word: Double(from) / beat,
                               wordBeats: min(1, Double((stop - word.from + 4) * hop) / beat))
