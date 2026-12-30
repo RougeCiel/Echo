@@ -91,9 +91,44 @@ final class DJRendererTests: XCTestCase {
         hidden.usual = take.usual + 5
         XCTAssertTrue(DJCheck.faults(hidden).contains { $0.contains("under what was heard") })
 
+        // Its first bar small, the average hardly moved.
+        var small = take
+        let bar = take.drop..<take.drop + Int(4 * take.clock.beat)
+        for c in 0..<2 { vDSP.multiply(0.6, small.mix[c][bar], result: &small.mix[c][bar]) }
+        XCTAssertTrue(DJCheck.faults(small).contains { $0.contains("first bar") })
+
         var heavy = take
         vDSP.add(take.outgoing, take.incoming, result: &heavy.outgoing)
         XCTAssertTrue(DJCheck.faults(heavy).contains { $0.contains("two basses") })
+    }
+
+    /// A loop known from earlier in the track, where its tempo is still changing: on the beat all the same.
+    func testLoopFromTheRampStaysOnTheBeat() throws {
+        let pair = try Self.pair.get()
+        var (plan, request) = try plan(pair, .rollSlam)
+        // While its beat still plays; the short one, that loops what is known.
+        plan.hold = 0
+        plan.beats = 16
+        plan.target = plan.outgoing.time(ofBeat: 240)
+        // Halfway up the ramp.
+        let bar = -Double(plan.beats + plan.steady + 16)
+        plan.outgoing.hooks = [DJClip(start: plan.target + bar * plan.outgoing.beat, beats: 4, score: 0.9)]
+        XCTAssertEqual(plan.roll, bar)
+        XCTAssertGreaterThan(plan.rampBeats, 16)
+        var take = try DJRenderer.mix(plan, request: request, outgoing: DJReader(request.outgoing), incoming: DJReader(request.incoming)).0
+        XCTAssertGreaterThanOrEqual(take.looped.count, 8)
+        XCTAssertEqual(DJCheck.faults(take), [])
+        let clock = take.clock, attacks = DJAttacks(take.outgoing, rate: clock.rate)
+        func late(_ beats: [Double]) throws -> Double {
+            try XCTUnwrap(attacks.offset(beats.map { clock.sample($0) + Double(take.drop) }, within: 0.03 * clock.rate)) / clock.rate
+        }
+        let first = -Double(plan.beats)
+        XCTAssertEqual(try late((0..<8).map { first + Double($0) }), try late((1...12).map { first - Double($0) }), accuracy: 0.0015)
+
+        // The loop 12 ms late, as from a grid that is not its own: heard.
+        let from = take.drop + Int(clock.sample(first)) - 512, shift = Int(0.012 * clock.rate)
+        for i in stride(from: take.drop - 1, through: from + shift, by: -1) { take.outgoing[i] = take.outgoing[i - shift] }
+        XCTAssertTrue(DJCheck.faults(take).contains { $0.contains("off the beat") })
     }
 
     func testMixerPlansRendersAndPassesRefusalsOn() async throws {

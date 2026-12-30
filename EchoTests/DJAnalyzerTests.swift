@@ -12,6 +12,8 @@ final class DJAnalyzerTests: XCTestCase {
         var rate = 44_100.0
         /// Beats without kick nor bass.
         var breaks = [32..<64, 160..<192]
+        /// Beats whose kick has hardly any lows.
+        var thin = 0..<0
         /// Off-beat bass, 1 as loud as the kick.
         var bass: Float = 0.4
         /// The tempo from the middle on, or from the beat `turn`.
@@ -57,6 +59,10 @@ final class DJAnalyzerTests: XCTestCase {
                 if n % 4 == 0 { add(pad, at: t, 1) }
                 add(hat, at: t + step / 2, 1)
                 guard !breaks.contains(where: { $0.contains(n) }) else { continue }
+                if thin.contains(n) {
+                    add(kick, at: t, 0.4)
+                    continue
+                }
                 add(kick, at: t, 1)
                 add(low, at: t + step / 2, bass * 0.8)
                 // Rumble on the sixteenths in between.
@@ -117,6 +123,25 @@ final class DJAnalyzerTests: XCTestCase {
         let track = try analyse(song)
         let last = try XCTUnwrap(track.drops.last)
         XCTAssertEqual(track.beat(at: last.time) - track.beat(at: song.time(352)), 0, accuracy: 0.05)
+    }
+
+    /// One bar of break tells the phrase as well as a long one: a drop they agree with is not moved to match one odd stop.
+    func testShortBreaksTellThePhrase() throws {
+        // Four beats out every 32 from the drop on; the kick stopped once three beats off that count.
+        let fills = [252..<256, 284..<288, 316..<320, 348..<352]
+        let song = Song(beats: 400, breaks: [99..<115, 184..<224] + fills), track = try analyse(song)
+        XCTAssertTrue(track.drops.contains { abs($0.time - song.time(224)) < 0.002 }, "\(track.drops.map { track.beat(at: $0.time) })")
+        // A pickup one beat long before the phrase they mark.
+        let early = Song(beats: 400, breaks: [184..<223] + fills), moved = try analyse(early)
+        XCTAssertTrue(moved.drops.contains { abs($0.time - early.time(224)) < 0.002 }, "\(moved.drops.map { moved.beat(at: $0.time) })")
+        XCTAssertFalse(moved.drops.contains { abs($0.time - early.time(223)) < 0.002 })
+    }
+
+    /// Kicks without their lows open some drops: it is where the full sound comes that counts.
+    func testDropIsWhereTheFullSoundStarts() throws {
+        let song = Song(beats: 320, breaks: [32..<64, 160..<192], thin: 192..<196), track = try analyse(song)
+        XCTAssertTrue(track.drops.contains { abs($0.time - song.time(196)) < 0.002 }, "\(track.drops.map { track.beat(at: $0.time) })")
+        XCTAssertFalse(track.drops.contains { abs($0.time - song.time(192)) < 0.002 })
     }
 
     func testFortyEightKilohertz() throws {

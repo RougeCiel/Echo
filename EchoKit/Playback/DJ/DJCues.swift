@@ -65,10 +65,9 @@ struct DJCues {
             starts.append(n)
             n += 8
         }
-        return onPhrase(starts).compactMap { n in
-            var before = n, after = n
+        return onPhrase(starts.map { ($0, full($0)) }).compactMap { first, n in
             // Moved to its phrase: the kicks of the pickup are not the end of the break.
-            while before > n - 4, before > 0, kick[before - 1] { before -= 1 }
+            var before = first, after = n
             while before > 0, kicks((before - 4)..<before) < 3 { before -= 1 }
             while before > 0, !kick[before - 1] { before -= 1 }
             // The bar without a kick that ends a phrase does not end the run.
@@ -82,23 +81,48 @@ struct DJCues {
         }
     }
 
-    /// Music goes by 16 beats. A start out of step with the track's other
-    /// starts and ends of the kick is the pickup of the phrase that opens
-    /// within a bar, or a fill.
-    private func onPhrase(_ starts: [Int]) -> [Int] {
-        let edges = (8..<max(8, count - 8)).filter { n in
-            let before = kicks((n - 8)..<n), after = kicks(n..<(n + 8))
-            return (before <= 1 && after >= 7 && kick[n]) || (before >= 7 && after <= 1 && kick[n - 1])
+    /// Where the full sound comes in, within two bars of the first kick: some
+    /// tracks open the drop with a bar or two of filtered kicks.
+    private func full(_ start: Int) -> Int {
+        (start...(start + 8)).first { n in
+            guard n + 16 <= count, kick[n], kicks(n..<(n + 4)) >= 3, kicks(n..<(n + 16)) >= 13 else { return false }
+            // No beat of the first bar 3 dB under the sixteen, its lows neither.
+            return [level, bands[0]].allSatisfy { x in vDSP.minimum(x[n..<(n + 4)]) >= 0.5 * vDSP.mean(x[n..<(n + 16)]) }
+        } ?? start
+    }
+
+    /// Music goes by 16 beats. A start out of step with the places where the
+    /// track's kick comes back after a fill or a break, or stops, is the pickup of the
+    /// phrase that opens within a bar. One such place proves nothing: two at least.
+    private func onPhrase(_ starts: [(first: Int, full: Int)]) -> [(first: Int, full: Int)] {
+        let loud = bands[0].djPercentile(0.8) * 0.25
+        // A kick with all its lows: those of a pickup or a fill are thinner.
+        let solid = (0..<count).map { kick[$0] && bands[0][$0] > loud }
+        var marks: [(beat: Int, weight: Double)] = []
+        for n in 1..<max(1, count - 7) {
+            if solid[n], !solid[n - 1], solid[n..<(n + 8)].count(where: { $0 }) >= 7 {
+                // A single hole may be in any bar.
+                marks.append((n, n > 1 && !solid[n - 2] ? 1 : 0.5))
+            }
+            if n >= 8, kick[n - 1], !kick[n], kicks((n - 8)..<n) >= 7, kicks(n..<(n + 8)) <= 1 { marks.append((n, 0.5)) }
         }
-        // An exported track opens on a phrase too: worth one more.
-        func support(_ n: Int) -> Int { edges.count { $0 != n && ($0 - n) % 16 == 0 } + (grid.opens && n % 16 == 0 ? 1 : 0) }
-        // Many tracks turn on half phrases: a start in step with those is no pickup.
-        func halves(_ n: Int) -> Int { edges.count { $0 != n && ($0 - n) % 8 == 0 } + (grid.opens && n % 8 == 0 ? 1 : 0) }
-        let best = starts.map(support).max() ?? 0
-        return starts.compactMap { n in
-            if support(n) >= 1 || halves(n) >= 2 { return n }
-            if let next = ((n + 1)...(n + 4)).first(where: { support($0) >= 1 && $0 < count && kick[$0] }) { return next }
-            return best < 2 ? n : nil
+        /// Marks in step with `beat`, the one made by the start itself aside.
+        func support(_ beat: Int, but own: Int, every step: Int, within reach: Int = .max) -> Double {
+            marks.filter { $0.beat != own && ($0.beat - beat) % step == 0 && abs($0.beat - beat) <= reach }.reduce(0) { $0 + $1.weight }
+        }
+        // The marks around it come first: a track may turn by half phrases, or lose a beat in a long break.
+        func near(_ beat: Int, but own: Int) -> Double { support(beat, but: own, every: 8, within: 160) }
+        // An exported track opens on a phrase too.
+        func phrase(_ beat: Int, but own: Int) -> Double { support(beat, but: own, every: 16) + (grid.opens && beat % 16 == 0 ? 1 : 0) }
+        let best = starts.map { phrase($0.full, but: $0.full) }.max() ?? 0
+        return starts.compactMap { first, n in
+            let later = ((n + 1)...(n + 4)).filter { $0 < count && kick[$0] }
+            let agreeing = near(n, but: n)
+            if agreeing < 1, let next = later.max(by: { near($0, but: n) < near($1, but: n) }), near(next, but: n) >= 2 { return (first, next) }
+            // Many tracks turn on half phrases: a start in step with those is no pickup.
+            if agreeing >= 2 || phrase(n, but: n) >= 1 || support(n, but: n, every: 8) + (grid.opens && n % 8 == 0 ? 1 : 0) >= 2 { return (first, n) }
+            if let next = later.first(where: { phrase($0, but: n) >= 2 || support($0, but: n, every: 8) >= 3 }) { return (first, next) }
+            return best < 2 ? (first, n) : nil
         }
     }
 

@@ -165,8 +165,7 @@ enum DJScore {
             var cuts = running(turns[0].0)
             for (i, turn) in turns.enumerated() where i + 1 < turns.count {
                 // The outgoing ran on meanwhile, unheard: its phrase stays whole.
-                let at = turn.0 + turn.1
-                cuts.append(DJCut(at: at, from: plan.source(at), beats: turns[i + 1].0 - at))
+                cuts += Self.running(plan, from: turn.0 + turn.1, to: turns[i + 1].0)
             }
             let stabs = stride(from: -2.0, to: -0.6, by: 0.5).map { DJCut(at: $0, from: 0, beats: 0.5) }
             let thin = thinner(from: -kill, to: -0.5, 400), down = DJCurve([(-4, 0), (-2, -2)])
@@ -224,9 +223,14 @@ enum DJScore {
     private static func running(_ plan: DJPlan, from open: Double, to end: Double) -> [DJCut] {
         let held = -Double(plan.hold)
         guard plan.hold > 0, end > held else { return [DJCut(at: open, from: open, beats: end - open)] }
-        return [DJCut(at: open, from: open, beats: held - open)] + stride(from: held, to: end, by: 16).map {
-            DJCut(at: $0, from: held - 16, beats: min(16, end - $0))
+        var cuts = open < held ? [DJCut(at: open, from: open, beats: held - open)] : [], at = max(open, held)
+        while at < end {
+            // Up to where the 16 start over.
+            let into = (at - held).truncatingRemainder(dividingBy: 16), beats = min(16 - into, end - at)
+            cuts.append(DJCut(at: at, from: held - 16 + into, beats: beats))
+            at += beats
         }
+        return cuts
     }
 
     /// The filter knob, turned up from the beat the bass goes.

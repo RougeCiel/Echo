@@ -86,6 +86,8 @@ struct DJTake {
     var untouched: Int
     /// The beats two pieces of a deck are joined on, in samples.
     var edits: [Int] = []
+    /// Beats where the outgoing's kick comes from elsewhere in it: a loop, a held ending.
+    var looped: [Double] = []
 }
 
 /// Makes a plan heard: the lanes of `DJScore`, mixed in one file.
@@ -143,6 +145,7 @@ enum DJRenderer {
         let heard = DJAttacks(raw.mono, rate: rate), coming = DJAttacks(inWindow.mono, rate: rate)
         let reach = 0.02 * rate
         let entering = { (beats: Int) in (0..<beats).map { Double($0) * clock.beat - Double(inWindow.start - source) } }
+        var click = false
         // A crash over the first bars: more of them.
         var theirs = coming.offset(entering(16), within: reach) ?? coming.offset(entering(32), within: reach)
         // Where they will be heard with the incoming's: before the drop, or after a double one.
@@ -151,8 +154,9 @@ enum DJRenderer {
         var ours = heard.offset(leaving, within: reach)
         if ours == nil || theirs == nil {
             // A thump blurred by its bass: the click alone, on both sides.
-            let click = DJAttacks(inWindow.mono, rate: rate, click: true)
-            theirs = click.offset(entering(16), within: reach) ?? click.offset(entering(32), within: reach)
+            click = true
+            let coming = DJAttacks(inWindow.mono, rate: rate, click: true)
+            theirs = coming.offset(entering(16), within: reach) ?? coming.offset(entering(32), within: reach)
             ours = DJAttacks(raw.mono, rate: rate, click: true).offset(leaving, within: reach)
         }
         if tempo.rate != nil {
@@ -209,7 +213,9 @@ enum DJRenderer {
             if voice == nil { throw refusal }
         }
         let deck = Deck(plan: plan, clock: clock, main: DJWindow(start: start, channels: main), incoming: inWindow, source: source,
-                        voice: voice, warp: warp, readers: (outgoing, incoming), late: (ours ?? 0, theirs ?? 0))
+                        voice: voice, warp: warp, readers: (outgoing, incoming),
+                        // Its beats may have been moved since: what is left of the delay.
+                        late: (ours.map { $0 - (warp.zero - plan.target * rate) }, theirs), click: click)
         main = []
 
         var mix = (0..<2).map { _ in DJSamples(zeros: count) }
@@ -269,7 +275,8 @@ enum DJRenderer {
         let take = DJTake(plan: plan, clock: clock, drop: -start, seam: count, source: source, mix: mix, outgoing: stems[0], incoming: stems[1],
                           voice: stems[2], effects: stems[3], limiter: limiter, outgoingGain: base, incomingGain: trim, ride: settled, groove: ourLevel + settled, usual: ourLevel,
                           untouched: rampStart - start,
-                          edits: Set(lanes.flatMap { $0.cuts.flatMap { [$0.at, $0.at + $0.beats] } }.map { Int(clock.sample($0).rounded()) - start }).sorted())
+                          edits: Set(lanes.flatMap { $0.cuts.flatMap { [$0.at, $0.at + $0.beats] } }.map { Int(clock.sample($0).rounded()) - start }).sorted(),
+                          looped: lanes.filter { $0.deck == .outgoing }.flatMap(\.cuts).flatMap { plan.looped($0) })
         let bridge = DJBridge(recipe: plan.recipe, file: request.incoming, exit: Double(quiet) / rate, drop: Double(-start) / rate,
                               verbatim: Double(count) / rate, shift: Double(source + start) / rate, trimDB: Float(trimDB),
                               outgoingTimes: times(plan, warp: warp, start: start, clock: clock))
@@ -492,12 +499,14 @@ enum DJRenderer {
         let plan: DJPlan, clock: DJClock, main: DJWindow, incoming: DJWindow, source: Int, voice: DJVoice.Take?, warp: Warp
         let readers: (outgoing: DJReader, incoming: DJReader)
         /// The usual delay of each side's kicks after its beats, in samples: a loop from elsewhere may have another.
-        let late: (outgoing: Double, incoming: Double)
+        let late: (outgoing: Double?, incoming: Double?)
+        /// Measured on the click of the kicks alone.
+        let click: Bool
         /// Loops taken elsewhere than in what is already decoded, by their first beat.
         private var loops: [String: DJWindow] = [:]
 
         init(plan: DJPlan, clock: DJClock, main: DJWindow, incoming: DJWindow, source: Int, voice: DJVoice.Take?, warp: Warp,
-             readers: (outgoing: DJReader, incoming: DJReader), late: (outgoing: Double, incoming: Double)) {
+             readers: (outgoing: DJReader, incoming: DJReader), late: (outgoing: Double?, incoming: Double?), click: Bool) {
             self.plan = plan
             self.clock = clock
             self.main = main
@@ -507,6 +516,7 @@ enum DJRenderer {
             self.warp = warp
             self.readers = readers
             self.late = late
+            self.click = click
         }
 
         /// The cuts of a lane one after the other, joined over 3 ms just before each beat.
@@ -553,28 +563,31 @@ enum DJRenderer {
                 // Its first bar, as it is.
                 if cut.from >= 0, cut.from < 4 { return (incoming, from - incoming.start - at) }
                 let window = try loop("cue \(cut.from)") {
-                    let raw = try readers.incoming.read(from - 2048, Int(8 * clock.beat) + 4096), kicks = DJAttacks(raw.mono, rate: clock.rate)
+                    let raw = try readers.incoming.read(from - 2048, Int(8 * clock.beat) + 4096), kicks = DJAttacks(raw.mono, rate: clock.rate, click: click)
                     // Laid by its kicks on the outgoing's: unheard, they could be a flam away.
                     guard let own = kicks.offset((0..<8).map { 2048 + Double($0) * clock.beat }, within: 0.02 * clock.rate) else {
                         throw DJRefusal("the loop's kicks are not clear")
                     }
-                    let off = Int(max(-1024, min(1024, own - late.incoming)))
+                    let off = Int(max(-1024, min(1024, own - (late.incoming ?? own))))
                     return DJWindow(start: 0, channels: raw.channels.map { DJSamples($0[(1536 + off)...]) })
                 }
                 return (window, 512 - at)
             case .outgoing:
                 let from = Int(clock.sample(cut.from).rounded())
-                // Running on, or a loop of what has just been heard.
-                if cut.from == cut.at || (from - 512 >= main.start && from + Int(cut.beats * clock.beat) <= main.start + main.count) {
+                // Running on, or a loop of what has just been heard at this tempo: in the ramp, its beats are not where the clock says.
+                if cut.from == cut.at || (cut.from >= -Double(plan.beats + plan.steady) && from + Int(cut.beats * clock.beat) <= main.start + main.count) {
                     return (main, from - main.start - at)
                 }
-                let window = try loop("out \(cut.from)") {
-                    let first = Int(warp.source(0) + cut.from * warp.beat), count = Int(4 * clock.beat) + 1024
+                let beats = max(4, cut.beats.rounded(.up)), step = clock.before ?? clock.beat
+                let window = try loop("out \(cut.from) \(beats)") {
+                    let first = Int(warp.source(0) + cut.from * warp.beat), count = Int(beats * step) + 1024
                     let raw = try readers.outgoing.read(first - 4096, Int(Double(count) * warp.rate) + 8192, at: clock.rate)
-                    let heard = DJAttacks(raw.mono, rate: clock.rate), lead = self.warp.source(0) + cut.from * warp.beat - Double(raw.start)
-                    let own = heard.offset((0..<4).map { lead + Double($0) * warp.beat }, within: 0.02 * clock.rate) ?? late.outgoing
-                    let kicks = (0..<5).compactMap { heard.near(4096 + Double($0) * warp.beat, within: 0.02 * clock.rate).map { Int($0) } }
-                    let place = { (t: Double) in (t - 512) * self.warp.rate + lead + own - self.late.outgoing }
+                    let heard = DJAttacks(raw.mono, rate: clock.rate, click: click), lead = self.warp.source(0) + cut.from * warp.beat - Double(raw.start)
+                    let own = heard.offset((0..<Int(beats)).map { lead + Double($0) * warp.beat }, within: 0.02 * clock.rate)
+                    // On its own kicks when both can be told, else on the grid.
+                    let off = own.flatMap { own in late.outgoing.map { own - $0 } } ?? 0
+                    let kicks = (0...Int(beats)).compactMap { heard.near(4096 + Double($0) * warp.beat, within: 0.02 * clock.rate).map { Int($0) } }
+                    let place = { (t: Double) in (t - 512) * self.warp.rate + lead + off }
                     let channels = warp.isPitched || kicks.isEmpty ? DJStretch.varispeed(raw.channels, count: count, source: place)
                         : DJStretch.wsola(raw.channels, count: count, attacks: kicks, source: place)
                     return DJWindow(start: 0, channels: channels)
@@ -644,6 +657,12 @@ extension DJPlan {
     }
 
     func kicks(in beats: Range<Int>) -> [Double] { beats.map(Double.init).filter { kicks(at: $0) } }
+
+    /// The beats where a cut taken from elsewhere brings a kick of the outgoing.
+    func looped(_ cut: DJCut) -> [Double] {
+        guard cut.from != cut.at, !cut.brake, cut.from == cut.from.rounded() else { return [] }
+        return stride(from: 0, to: cut.beats - 0.4, by: 1).filter { cut.at + $0 == (cut.at + $0).rounded() && kicks(at: cut.from + $0) }.map { cut.at + $0 }
+    }
 
     /// The beats that must agree: the outgoing's while it plays alone and
     /// unfiltered (a filter moves what is taken for the attack), the incoming's from its drop.
