@@ -16,6 +16,8 @@ final class TempoStore {
     private let url: URL
     private var saveTask: Task<Void, Never>?
     private var warmTask: Task<Void, Never>?
+    /// Excerpts that could not be fetched or read since launch: they would keep the others waiting.
+    private var missed = Set<String>()
 
     init(url: URL = TempoStore.defaultURL) {
         self.url = url
@@ -30,7 +32,7 @@ final class TempoStore {
     /// Asked this many at a time: what was learned is kept if the page closes.
     private static let warmChunk = 8
     /// Excerpts heard for the keys per page of tracks, and in 24 hours, at
-    /// most: some 20 MB and 55 MB.
+    /// most: some 20 MB and 60 MB.
     static let keyLimit = 40
     static let dailyKeys = 120
 
@@ -69,7 +71,7 @@ final class TempoStore {
                 start += chunk.count
             }
             guard let self, !Task.isCancelled else { return }
-            _ = await self.hear(self.cache.keysToLearn(all, limit: Self.keyLimit, daily: Self.dailyKeys, now: Date()), limit: .seconds(120))
+            _ = await self.hear(self.cache.keysToLearn(all.filter { !self.missed.contains($0) }, limit: Self.keyLimit, daily: Self.dailyKeys, now: Date()), limit: .seconds(120))
         }
     }
 
@@ -110,7 +112,11 @@ final class TempoStore {
                         return (id, heard?.sound, heard?.key, heard != nil)
                     }
                 }
-                for await (id, sound, key, done) in group where done {
+                for await (id, sound, key, done) in group {
+                    guard done else {
+                        if !Task.isCancelled { missed.insert(id) }
+                        continue
+                    }
                     cache.record(excerpt: sound, key: key, for: id, at: Date())
                     learned = learned || sound != nil
                 }
