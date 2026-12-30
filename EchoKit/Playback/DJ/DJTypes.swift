@@ -75,10 +75,11 @@ public struct DJTrack: Codable, Equatable, Sendable {
 public struct DJDrop: Codable, Equatable, Sendable {
     /// The kick's attack, in seconds.
     public var time: Double
-    /// Beats without a kick just before, and with one after.
+    /// Beats without a kick just before (a stray one or two aside), and with
+    /// one after (holes of less than 8 beats included).
     public var breakBeats: Int
     public var kickBeats: Int
-    /// Against the track's groove, in dB.
+    /// Its first 16 beats against the track's groove, in dB: under -1.5, not its full power.
     public var level: Float
 
     public init(time: Double, breakBeats: Int, kickBeats: Int, level: Float) {

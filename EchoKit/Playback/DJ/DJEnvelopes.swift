@@ -48,6 +48,12 @@ struct DJEnvelopes {
             voiceHigh = DJLowPass(3400, rate), to6k = DJLowPass(6000, rate)
         var out = DJEnvelopes(sampleRate: rate, hop: hop, duration: 0, peak: 0, bands: Array(repeating: [], count: 5), full: [], voice: [],
                               wave: [])
+        // At their final size at once: growing arrays would hold up to twice that.
+        let expected = Int(min(source.announced, 3600) * rate) + 2 * body
+        for i in out.bands.indices { out.bands[i].reserveCapacity(expected / hop) }
+        out.full.reserveCapacity(expected / hop)
+        out.voice.reserveCapacity(expected / hop)
+        out.wave.reserveCapacity(expected / decimation)
         var held = [Float](repeating: 0, count: margin), total = 0, ended = false
         while true {
             try Task.checkCancellation()

@@ -22,7 +22,8 @@ public enum DJAnalyzer {
         let finder = DJGridFinder(e)
         guard let grid = try finder.grid(source) else { throw DJRefusal("no steady beat") }
         try Task.checkCancellation()
-        let cues = DJCues(finder, grid, voice: voice ? try DJVoice.windows(url) : [])
+        var cues = DJCues(finder, grid)
+        if voice { cues.hear(try DJVoice.windows(url)) }
         try Task.checkCancellation()
         let drops = cues.drops(source)
         let floor = cues.groove * 1e-4, heard = stride(from: 0, to: e.count, by: 50).filter {
@@ -31,7 +32,7 @@ public enum DJAnalyzer {
         return DJTrack(
             sampleRate: e.sampleRate, duration: e.duration, musicStart: Double(heard.first ?? 0) / e.rate,
             musicEnd: min(e.duration, Double((heard.last ?? e.count) + 50) / e.rate), bpm: grid.bpm, firstBeat: grid.first,
-            refusal: grid.refusal, drops: drops, kick: cues.kick,
+            refusal: grid.refusal ?? (cues.kick.contains(true) ? nil : "no kick"), drops: drops, kick: cues.kick,
             bands: (0..<cues.count).map { n in cues.bands.map { rounded(djDecibels($0[n])) } },
             level: cues.level.map { rounded(djDecibels($0)) }, vocal: cues.vocal.map(rounded), groove: rounded(djDecibels(cues.groove)),
             peak: e.peak, phrases: cues.phrases(), hooks: cues.hooks(drops), key: cues.key())
@@ -62,12 +63,13 @@ public enum DJAnalyzer {
     /// By path, size and version. The path from the home folder: iOS moves the app's own at each update.
     static func name(of url: URL) -> String {
         let path = url.standardizedFileURL.path, home = NSHomeDirectory()
-        let size = (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0
+        // Not the URL's resource values: it remembers the old size of a replaced file.
+        let size = (try? FileManager.default.attributesOfItem(atPath: path))?[.size] as? Int ?? 0
         let key = "\(path.hasPrefix(home) ? String(path.dropFirst(home.count)) : path)|\(size)|\(DJTrack.version)"
         return "track-" + SHA256.hash(data: Data(key.utf8)).prefix(12).map { String(format: "%02x", $0) }.joined() + ".json"
     }
 
-    private static func prune(_ directory: URL) {
+    static func prune(_ directory: URL) {
         let files = ((try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: [.contentModificationDateKey])) ?? [])
             .filter { $0.lastPathComponent.hasPrefix("track-") }
         guard files.count > kept else { return }

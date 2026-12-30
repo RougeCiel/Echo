@@ -14,9 +14,9 @@ struct DJCues {
     let groove: Float
     let kick: [Bool]
     /// Voice per beat, 0…1.
-    var vocal: [Float]
+    private(set) var vocal: [Float]
 
-    init(_ finder: DJGridFinder, _ grid: DJGrid, voice: [DJVoice.Window]) {
+    init(_ finder: DJGridFinder, _ grid: DJGrid) {
         let e = finder.e, period = grid.period
         self.e = e
         self.grid = grid
@@ -35,9 +35,16 @@ struct DJCues {
             return z > a ? vDSP.maximum(finder.attack[a..<z]) : 0
         }
         let usual = (0..<count).filter { lows[$0] > loud * 2 }.map { hits[$0] }.djPercentile(0.5)
-        kick = (0..<count).map { lows[$0] > loud && hits[$0] > 0.35 * usual }
+        // Lows 14 dB under the music are not a kick's: hats alone also make a steady beat.
+        let deep = lows.djPercentile(0.8) > groove * 0.04
+        kick = (0..<count).map { deep && lows[$0] > loud && hits[$0] > 0.35 * usual }
+        vocal = [Float](repeating: 0, count: count)
+    }
+
+    /// Lays what the voice detector heard on the beats.
+    mutating func hear(_ voice: [DJVoice.Window]) {
         vocal = (0..<count).map { n in
-            let t = grid.first + (Double(n) + 0.5) * period
+            let t = time(Double(n) + 0.5)
             let over = voice.filter { $0.start <= t && t < $0.start + $0.duration }.map(\.score)
             return over.isEmpty ? 0 : over.reduce(0, +) / Float(over.count)
         }
@@ -49,35 +56,46 @@ struct DJCues {
 
     private func kicks(_ range: Range<Int>) -> Int { range.clamped(to: 0..<count).count { kick[$0] } }
 
-    /// The kick back for 16 beats after 14 or more without, on the grid and at full level.
+    /// The kick back for good after a break of 8 beats or more, on the grid.
     func drops(_ source: DJAudioSource) -> [DJDrop] {
-        var found: [(beat: Int, drop: DJDrop)] = [], n = 16
+        // A break can have a few stray kicks, a groove a hole or two.
+        var starts: [Int] = [], n = 8
         while n + 16 <= count {
-            guard kick[n], kicks(n..<(n + 16)) >= 15, kicks((n - 16)..<n) <= 2 else { n += 1; continue }
+            guard kick[n], kicks(n..<(n + 4)) >= 3, kicks(n..<(n + 16)) >= 13, kicks((n - 8)..<n) <= 3, kicks((n - 16)..<n) <= 8 else { n += 1; continue }
+            starts.append(n)
+            n += 8
+        }
+        return onPhrase(starts).compactMap { n in
             var before = n, after = n
             while before > 0, kicks((before - 4)..<before) < 3 { before -= 1 }
-            while after < count, kicks(after..<(after + 4)) > 1 { after += 1 }
-            let power = vDSP.mean(level[n..<(n + 16)]), against = djDecibels(power) - djDecibels(groove)
+            while before > 0, !kick[before - 1] { before -= 1 }
+            // The bar without a kick that ends a phrase does not end the run.
+            while after < count, kicks(after..<(after + 8)) > 1 { after += 1 }
+            guard n + 16 <= count else { return nil }
+            let against = djDecibels(vDSP.mean(level[n..<(n + 16)])) - djDecibels(groove)
             // Its attack, on four kicks: the first alone may have a crash on it.
-            let late = DJAttack.offset(source, (0..<4).map { time(Double(n + $0)) }, reach: 0.02)
-            if let late, abs(late) <= 0.012, against > -1.5 {
-                found.append((n, DJDrop(time: time(Double(n)) + late, breakBeats: n - before, kickBeats: after - n, level: against)))
-            }
-            n += 16
+            guard let late = DJAttack.offset(source, (0..<4).map { time(Double(n + $0)) }, reach: 0.02), abs(late) <= 0.012, against > -3 else { return nil }
+            // A grid that hundreds of kicks agree on is surer than these four.
+            return DJDrop(time: time(Double(n)) + (grid.spread < 0.001 ? 0 : late), breakBeats: n - before, kickBeats: after - n, level: against)
         }
-        return onPhrase(found).map(\.drop)
     }
 
-    /// Music goes by 16 beats: a drop out of step with the track's other
-    /// starts and ends of the kick is a fill, not the first beat of a phrase.
-    private func onPhrase(_ drops: [(beat: Int, drop: DJDrop)]) -> [(beat: Int, drop: DJDrop)] {
+    /// Music goes by 16 beats. A start out of step with the track's other
+    /// starts and ends of the kick is the pickup of the phrase that opens
+    /// within a bar, or a fill.
+    private func onPhrase(_ starts: [Int]) -> [Int] {
         let edges = (8..<max(8, count - 8)).filter { n in
             let before = kicks((n - 8)..<n), after = kicks(n..<(n + 8))
             return (before <= 1 && after >= 7 && kick[n]) || (before >= 7 && after <= 1 && kick[n - 1])
         }
-        func support(_ n: Int) -> Int { edges.count { $0 != n && ($0 - n) % 16 == 0 } }
-        let best = drops.map { support($0.beat) }.max() ?? 0
-        return best < 2 ? drops : drops.filter { support($0.beat) >= 1 }
+        // An exported track opens on a phrase too: worth one more.
+        func support(_ n: Int) -> Int { edges.count { $0 != n && ($0 - n) % 16 == 0 } + (grid.opens && n % 16 == 0 ? 1 : 0) }
+        let best = starts.map(support).max() ?? 0
+        return starts.compactMap { n in
+            if support(n) >= 1 { return n }
+            if let next = ((n + 1)...(n + 4)).first(where: { support($0) >= 1 && $0 < count && kick[$0] }) { return next }
+            return best < 2 ? n : nil
+        }
     }
 
     // MARK: Voice
@@ -123,7 +141,7 @@ struct DJCues {
                 }
             }
         }
-        return best(found, 8)
+        return best(found.filter { $0.score > 0.25 }, 8)
     }
 
     /// The best clips, none over another.

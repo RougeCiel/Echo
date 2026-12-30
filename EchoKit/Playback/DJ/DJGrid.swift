@@ -8,6 +8,8 @@ struct DJGrid {
     var first: Double
     /// How far the kicks of each loud passage of 16 beats strike from it, in seconds.
     var offsets: [Double]
+    /// Loud passages, those without a kick anywhere near the grid included.
+    var passages: Int
     /// The share of the loud beats with a kick on the grid.
     var kicked: Double
     /// The share of the loud passages whose most kick-like moment is on it.
@@ -19,20 +21,23 @@ struct DJGrid {
     var opens: Bool
 
     var period: Double { 60 / bpm }
-    /// The typical offset, and the worst that lasts (the middle one of five
-    /// passages): a clap or a crash hides the kick of one now and then.
+    /// The typical offset, and the worst that three passages in a row agree
+    /// on: a clap or a crash hides the kick of one now and then.
     var spread: Double { offsets.isEmpty ? 1 : offsets.map { abs($0) }.median }
     var drift: Double {
-        guard offsets.count >= 5 else { return offsets.map { abs($0) }.max() ?? 1 }
-        return (0...(offsets.count - 5)).map { abs(Array(offsets[$0..<($0 + 5)]).median) }.max() ?? 1
+        guard offsets.count >= 3 else { return offsets.map { abs($0) }.max() ?? 1 }
+        return (0...(offsets.count - 3)).map { i in
+            let three = offsets[i..<(i + 3)].sorted()
+            return three[2] - three[0] < 0.003 ? abs(three[1]) : 0
+        }.max() ?? 0
     }
 
     /// Why cuts made on this grid would not be safe, nil when they would.
     var refusal: String? {
-        let placed = Double(offsets.count { abs($0) <= 0.004 }) / Double(max(1, offsets.count))
+        let placed = Double(offsets.count { abs($0) <= 0.004 }) / Double(max(1, passages))
         if spread > 0.003 { return String(format: "loose beat (%.1f ms)", spread * 1000) }
         if drift > 0.006 { return String(format: "the beat moves (%.1f ms)", drift * 1000) }
-        if placed < 0.75 || kicked < 0.6 { return String(format: "kick off the beat (%.0f %% on it)", min(placed, kicked) * 100) }
+        if placed < 0.75 || kicked < 0.8 { return String(format: "kick off the beat (%.0f %% on it)", min(placed, kicked) * 100) }
         // On the beat, or on the off-beat? Three witnesses, two are enough,
         // or one without a doubt.
         let against = returns - agreeing
@@ -58,7 +63,7 @@ struct DJGridFinder {
     /// The low end's level in its loud moments.
     let loud: Float
     private let strong: Float
-    /// The audio under 600 Hz, to compare passages.
+    /// The audio under 600 Hz, one sample in two of `wave`, to compare passages.
     private let body: [Float]
 
     init(_ envelopes: DJEnvelopes) {
@@ -68,7 +73,8 @@ struct DJGridFinder {
         attack = vDSP.add(mid, vDSP.multiply(Float(0.7), Self.rise(e.bands[3], 3)))
         levels = [0, 1, 3].map { Self.level(envelopes.bands[$0]) }
         strong = 0.3 * attack.djPercentile(0.99)
-        body = DJLowPass(600, e.waveRate).both(e.wave)
+        let under600 = DJLowPass(600, e.waveRate).both(e.wave)
+        body = stride(from: 0, to: under600.count, by: 2).map { under600[$0] }
         loud = e.bands[0].djPercentile(0.95) + 1e-12
     }
 
@@ -300,7 +306,9 @@ struct DJGridFinder {
             }
         }
         t0.formTruncatingRemainder(dividingBy: period)
-        if t0 < -2 { t0 += period }
+        if t0 < 0 { t0 += period }
+        // A beat the file cuts into by a few milliseconds is still its first.
+        if period - t0 < 15 { t0 -= period }
         return judge(period, t0, back, source)
     }
 
@@ -316,23 +324,25 @@ struct DJGridFinder {
         let level = beatLevels(period, t0), groove = level.djPercentile(0.8)
         let loudBeats = level.indices.filter { level[$0] > groove * 0.25 }
         let kicks = loudBeats.count { onset(near: t0 + Double($0) * period, within: 12) != nil }
-        var offsets: [Double] = [], right = 0
+        var offsets: [Double] = [], right = 0, passages = 0
         for s in stride(from: 0, to: level.count - 15, by: 16) where vDSP.mean(level[s..<(s + 16)]) > groove * 0.3 {
+            passages += 1
             if let o = DJAttack.offset(source, (4..<12).map { (t0 + Double(s + $0) * period) / e.rate }, reach: 0.03) { offsets.append(o) }
             let a = max(0, Int(t0 + Double(s) * period)), k = shape(period, from: a, to: min(e.count, a + Int(16.5 * period)))
             let top = Int(vDSP.indexOfMaximum(k).0)
             // The body can come up to 50 ms after the click.
             if top <= 50 || k.count - top <= 15 { right += 1 }
         }
-        return DJGrid(bpm: 60 * e.rate / period, first: t0 / e.rate, offsets: offsets, kicked: Double(kicks) / Double(max(1, loudBeats.count)),
-                      sections: Double(right) / Double(max(1, offsets.count)), agreeing: back.count { follows($0, t0, period) },
-                      returns: back.count, opens: t0 < 5 || period - t0 < 15)
+        // To the millionth: 160, not 159.99999999999997.
+        return DJGrid(bpm: (60 * e.rate / period * 1e6).rounded() / 1e6, first: t0 / e.rate, offsets: offsets, passages: passages, kicked: Double(kicks) / Double(max(1, loudBeats.count)),
+                      sections: Double(right) / Double(max(1, passages)), agreeing: back.count { follows($0, t0, period) },
+                      returns: back.count, opens: t0 < 5)
     }
 
     /// The share of 8-beat passages whose very waveform comes back 64 beats
     /// later: at a wrong tempo, nothing does.
     private func repeats(_ period: Double) -> Double {
-        let x = body, p = period / e.rate * e.waveRate, n = Int(8 * p), reach = Int(0.03 * e.waveRate)
+        let x = body, rate = e.waveRate / 2, p = period / e.rate * rate, n = Int(8 * p), reach = Int(0.03 * rate)
         var tried = 0, same = 0
         for a in stride(from: reach, to: x.count - Int(72 * p) - 2 * reach - 2, by: max(1, Int(32 * p))) {
             let b = a + Int((64 * p).rounded()) - reach
