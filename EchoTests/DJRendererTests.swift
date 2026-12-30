@@ -25,6 +25,24 @@ final class DJRendererTests: XCTestCase {
     }
 
     /// The file handed to the player: the outgoing untouched, the drop in place, then the incoming untouched to its end.
+    /// Two attacks on each kick are found whichever of them is the stronger.
+    func testDoubledKicksEitherWay() {
+        let rate = 44_100.0, beat = 0.4
+        func kicks(_ early: Float, _ late: Float) -> Bool {
+            var x = DJSamples(zeros: Int(10 * rate)), seed = DJRandom(3)
+            let beats = (1..<20).map { Double($0) * beat * rate }
+            for at in beats {
+                for (offset, gain) in [(-0.014, early), (0.0, late)] where gain > 0 {
+                    for i in 0..<Int(0.06 * rate) { x[Int(at + offset * rate) + i] += gain * Float(seed.unit() - 0.5) * exp(-Float(i) / Float(0.006 * rate)) }
+                }
+            }
+            return DJAttacks(x, rate: rate).doubled(beats, within: 0.02 * rate)
+        }
+        XCTAssertFalse(kicks(0, 1))
+        XCTAssertTrue(kicks(0.5, 1))
+        XCTAssertTrue(kicks(1, 1.5))
+    }
+
     func testBridgeStartsAndEndsWithTheFilesThemselves() throws {
         let pair = try Self.pair.get()
         let (plan, request) = try plan(pair, .rollSlam)

@@ -282,8 +282,8 @@ enum DJRenderer {
     private static func steady(_ plan: DJPlan) throws -> DJPlan {
         guard !plan.outgoing.anchors.isEmpty || !plan.incoming.anchors.isEmpty else { return plan }
         let tail = Double(DJPlanner.tail(plan.recipe)), tempo = DJTempo(from: plan.outgoing, to: plan.incoming)
-        let head = Double(plan.beats + DJPlanner.steady(plan.recipe) + plan.rampBeats) + DJPlanner.lead
-        let out = plan.outgoing.straight(from: plan.target - head * tempo.beat, to: plan.target + (plan.recipe == .doubleDrop ? 30 : 1) * tempo.beat)
+        let head = Double(plan.beats + plan.steady + plan.rampBeats) + DJPlanner.lead
+        let out = plan.outgoing.straight(from: plan.target - head * tempo.beat, to: plan.target + (plan.recipe == .doubleDrop ? 30 : plan.recipe == .dropSwap ? 17 : 1) * tempo.beat)
         let inc = plan.incoming.straight(from: plan.drop - Double(max(16, plan.beats)) * plan.incoming.beat, to: plan.drop + tail * plan.incoming.beat)
         guard max(out.apart, inc.apart) <= 0.004 else { throw DJRefusal(String(format: "the beat sways by %.1f ms there", max(out.apart, inc.apart) * 1000)) }
         var plan = plan
@@ -307,15 +307,20 @@ enum DJRenderer {
         return found.isEmpty ? nil : found.reduce(0, +) / Double(found.count)
     }
 
-    /// Loudness of a track's groove, in LU: three of its phrases that are as loud
-    /// as the analysis says it usually is, for where it leaves may be quieter or louder.
+    /// Loudness of a track's groove, in LU: three phrases as loud as the
+    /// analysis says it usually is, for where it leaves may be quieter or
+    /// louder, set right by how far they are from its loud beats: a beat with
+    /// holes in it is heard as loud as its kicks.
     private static func groove(_ track: DJTrack, _ reader: DJReader, rate: Double) throws -> Double {
-        let levels = try track.usualPhrases.map { first in
+        let phrases = track.usualPhrases, powers = try phrases.flatMap { first -> [Float] in
             let from = max(0, Int((track.firstBeat + Double(first) * track.beat) * rate))
-            return pow(10, loudness(try reader.read(from, Int(17 * track.beat * rate), at: rate), zero: from, step: track.beat * rate,
-                                    beats: (0..<16).map(Double.init), rate: rate) / 10)
+            return Self.powers(try reader.read(from, Int(17 * track.beat * rate), at: rate), zero: from, step: track.beat * rate,
+                               beats: (0..<16).map(Double.init), rate: rate)
         }
-        return levels.isEmpty ? Double(track.groove) : 10 * log10(levels.reduce(0, +) / Double(levels.count))
+        guard !powers.isEmpty else { return Double(track.groove) }
+        let loud = track.level.indices.map { track.loudness($0..<$0 + 1) }.sorted()[track.level.count * 8 / 10]
+        let theirs = phrases.map { pow(10, track.loudness($0..<$0 + 16) / 10) }.reduce(0, +) / Double(phrases.count)
+        return DJEffects.dB(powers.reduce(0, +) / Float(powers.count)) + loud - 10 * log10(theirs + 1e-9)
     }
 
     /// The outgoing is never turned up more than that before the drop, nor the incoming down more for its whole file, in dB.
@@ -339,17 +344,23 @@ enum DJRenderer {
     }
 
     /// Loudness of the beats given, in LU.
-    private static func loudness(_ x: DJWindow, zero: Int, step: Double, beats: [Double], rate: Double, clock: DJClock? = nil) -> Double {
-        guard let first = beats.first, let last = beats.last else { return -10 }
-        let place = { (beat: Double) in max(0, Int(clock?.sample(beat) ?? beat * step) + zero - x.start) }
+    private static func loudness(_ x: DJWindow, zero: Int, step: Double, beats: [Double], rate: Double) -> Double {
+        let sum = powers(x, zero: zero, step: step, beats: beats, rate: rate)
+        return sum.isEmpty ? -10 : DJEffects.dB(sum.reduce(0, +) / Float(sum.count))
+    }
+
+    /// Weighted power of each of them; none when they are out of `x`.
+    private static func powers(_ x: DJWindow, zero: Int, step: Double, beats: [Double], rate: Double) -> [Float] {
+        guard let first = beats.first, let last = beats.last else { return [] }
+        let place = { (beat: Double) in max(0, Int(beat * step) + zero - x.start) }
         let from = place(first), to = min(x.count, place(last + 1))
-        guard to > from else { return -10 }
+        guard to > from else { return [] }
         var sum = [Float](repeating: 0, count: beats.count)
         for channel in x.channels {
             let y = DJEffects.weighted(channel[from..<to], rate: rate)
             for (i, beat) in beats.enumerated() { sum[i] += DJEffects.energy(y, place(beat) - from, place(beat + 1) - from) / 2 }
         }
-        return DJEffects.dB(sum.reduce(0, +) / Float(sum.count))
+        return sum
     }
 
     /// Two tracks and their effects add up: the faders come down beat by beat
@@ -372,9 +383,9 @@ enum DJRenderer {
 
     /// A drop is only as big as what comes just before it is small: the last
     /// bar's faders come down by what is missing, whatever the two tracks have in it.
-    private static func tighten(_ mix: inout [[Float]], _ stems: inout [[Float]], before drop: Int, clock: DJClock) {
+    private static func tighten(_ mix: inout [DJSamples], _ stems: inout [DJSamples], before drop: Int, clock: DJClock) {
         let bar = max(0, drop + Int(clock.sample(-4))), end = min(mix[0].count, drop + Int(clock.sample(16)))
-        let sides = mix.map { DJEffects.weighted(Array($0[bar..<end]), rate: clock.rate) }
+        let sides = mix.map { DJEffects.weighted(DJSamples($0[bar..<end]), rate: clock.rate) }
         func level(_ a: Int, _ b: Int) -> Double { DJEffects.dB((DJEffects.energy(sides[0], a - bar, b - bar) + DJEffects.energy(sides[1], a - bar, b - bar)) / 2) }
         let missing = max(-5, level(drop, end) - 4.3 - level(bar, drop))
         guard missing < 0 else { return }
@@ -543,7 +554,10 @@ enum DJRenderer {
                 if cut.from >= 0, cut.from < 4 { return (incoming, from - incoming.start - at) }
                 let window = try loop("cue \(cut.from)") {
                     let raw = try readers.incoming.read(from - 2048, Int(8 * clock.beat) + 4096), kicks = DJAttacks(raw.mono, rate: clock.rate)
-                    let own = kicks.offset((0..<8).map { 2048 + Double($0) * clock.beat }, within: 0.02 * clock.rate) ?? late.incoming
+                    // Laid by its kicks on the outgoing's: unheard, they could be a flam away.
+                    guard let own = kicks.offset((0..<8).map { 2048 + Double($0) * clock.beat }, within: 0.02 * clock.rate) else {
+                        throw DJRefusal("the loop's kicks are not clear")
+                    }
                     let off = Int(max(-1024, min(1024, own - late.incoming)))
                     return DJWindow(start: 0, channels: raw.channels.map { DJSamples($0[(1536 + off)...]) })
                 }

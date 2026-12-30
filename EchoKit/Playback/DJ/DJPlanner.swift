@@ -47,7 +47,8 @@ enum DJPlanner {
         case .bassSwap: 26
         case .vocalTease: 20
         case .dropSwap: 18
-        case .rollSlam: 14
+        // Suits nearly any pair: its weight keeps it from being heard all the time.
+        case .rollSlam: 11
         case .loopRide: 14
         case .hotCueTrade: 10
         // Seldom possible: taken when it is.
@@ -184,7 +185,7 @@ enum DJPlanner {
         /// Exit times on a count of 16 beats from the outgoing's nearest drop, half of the file heard before them.
         func exits(from earliest: Double) -> [Exit] {
             let anchors = out.drops.filter { $0.kickBeats >= 16 }.map { drop in
-                (time: out.time(ofBeat: out.beat(at: drop.time).rounded()), drop: drop)
+                (time: out.time(ofBeat: out.beat(at: drop.time).rounded()), beat: out.beat(at: drop.time).rounded())
             }
             // What it gives after a real wait: not to be taken back at once.
             let payoffs = out.drops.filter { $0.breakBeats >= 12 && $0.kickBeats >= 16 }.map(\.time)
@@ -194,7 +195,7 @@ enum DJPlanner {
                 let to = i + 1 < anchors.count ? (anchor.time + anchors[i + 1].time) / 2 : out.musicEnd + 32 * out.beat
                 var n = -Int((anchor.time - from) / out.beat / 16)
                 while anchor.time + Double(n * 16) * out.beat <= to {
-                    let time = anchor.time + Double(n * 16) * out.beat, phrases = n
+                    let time = out.time(ofBeat: anchor.beat + Double(n * 16)), phrases = n
                     n += 1
                     guard time >= earliest else { continue }
                     let b = Int(out.beat(at: time).rounded())
@@ -212,7 +213,7 @@ enum DJPlanner {
                     // Its beat stopped a phrase or two too early: held by a loop of its last bars.
                     for hold in [16, 32] {
                         let end = b - hold
-                        guard end >= 16, Double(end) * out.beat + out.firstBeat <= out.musicEnd - 0.2, share(end - 16..<end) >= 0.9, share(end..<end + 8) <= 0.5,
+                        guard end >= 16, out.time(ofBeat: Double(end)) <= out.musicEnd - 0.2, share(end - 16..<end) >= 0.9, share(end..<end + 8) <= 0.5,
                               out.loudness(end - 16..<end) >= out.usualLoudness - 2,
                               out.vocal.highest(end - 16..<end) < DJPlanner.voiced else { continue }
                         found.append(Exit(time: time, score: late + 1.2 - Double(hold) / 40, hold: hold, since: since))

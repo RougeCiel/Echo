@@ -192,8 +192,11 @@ struct DJAttacks {
     /// Whether something else strikes 4 to 10 ms before each kick, over half
     /// as hard: the ear follows one or the other, no telling which.
     func doubled(_ beats: [Double], within reach: Double) -> Bool {
-        let laid = laid(beats, Int(reach / Double(hop))).sum
-        guard let best = laid.indices.max(by: { laid[$0] < laid[$1] }), best > 8 else { return false }
+        let r = Int(reach / Double(hop)), laid = laid(beats, r).sum
+        guard let best = laid.indices.max(by: { laid[$0] < laid[$1] }) else { return false }
+        // Well before the beat, the strongest is the one too many: the kick is after it.
+        if best < r - 16 { return laid[(best + 8)...].contains { $0 > 0.55 * laid[best] } }
+        guard best > 8 else { return false }
         return laid[max(0, best - 20)...(best - 8)].contains { $0 > 0.55 * laid[best] }
     }
 

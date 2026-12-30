@@ -92,9 +92,11 @@ struct DJCues {
         }
         // An exported track opens on a phrase too: worth one more.
         func support(_ n: Int) -> Int { edges.count { $0 != n && ($0 - n) % 16 == 0 } + (grid.opens && n % 16 == 0 ? 1 : 0) }
+        // Many tracks turn on half phrases: a start in step with those is no pickup.
+        func halves(_ n: Int) -> Int { edges.count { $0 != n && ($0 - n) % 8 == 0 } + (grid.opens && n % 8 == 0 ? 1 : 0) }
         let best = starts.map(support).max() ?? 0
         return starts.compactMap { n in
-            if support(n) >= 1 { return n }
+            if support(n) >= 1 || halves(n) >= 2 { return n }
             if let next = ((n + 1)...(n + 4)).first(where: { support($0) >= 1 && $0 < count && kick[$0] }) { return next }
             return best < 2 ? n : nil
         }

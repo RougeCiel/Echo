@@ -111,6 +111,14 @@ final class DJAnalyzerTests: XCTestCase {
         _ = try check(Song(bpm: 150, first: 0.31, bass: 1.3))
     }
 
+    /// A drop in step with the half phrases around it is not moved to match an odd fill.
+    func testDropStaysOnItsHalfPhrase() throws {
+        let song = Song(beats: 552, breaks: [184..<211, 275..<352, 536..<552])
+        let track = try analyse(song)
+        let last = try XCTUnwrap(track.drops.last)
+        XCTAssertEqual(track.beat(at: last.time) - track.beat(at: song.time(352)), 0, accuracy: 0.05)
+    }
+
     func testFortyEightKilohertz() throws {
         let track = try check(Song(bpm: 160, first: 0.25, rate: 48_000))
         XCTAssertEqual(track.sampleRate, 48_000)

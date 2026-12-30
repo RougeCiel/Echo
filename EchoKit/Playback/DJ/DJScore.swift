@@ -204,16 +204,18 @@ enum DJScore {
         // The wait and the riser are the track they know, the drop is another's: all the energy of its own build, and a surprise.
         case .dropSwap:
             let gap = random.pick([0, 0.5, 1.0])
-            // One time in two, the next track's first kick knocks through the
-            // end of the build; and its beat rolls up to the drop when that end is nearly silent.
+            // One time in two, and always when no kick is left to count on, the
+            // next track's first kick knocks through the end of the build; its
+            // beat rolls up to the drop when that end is nearly silent.
             let usual = plan.outgoing.usualLoudness, silent = stride(from: -8.0, to: -1, by: 1).contains { plan.loudness($0, $0 + 1) < usual - 12 }
+            let lost = plan.kicks(-16, 0) < 0.25
             let knocks = silent ? roll(from: -8, to: -gap, source: 0, steps: [(2, 2), (1, 2), (0.5, 4)])
-                : random.unit() < 0.5 ? [-8.0, -4, -2].map { DJCut(at: $0, from: 0, beats: 0.5, release: 0.05) } : []
+                : random.unit() < 0.5 || lost ? [-8.0, -4, -2].map { DJCut(at: $0, from: 0, beats: 0.5, release: 0.05) } : []
             let out = DJLane(deck: .outgoing, cuts: running(-gap), gain: DJCurve([(-4, 0), (-1, -2)]), low: killed(from: -4),
                              highPass: thinner(from: -4, to: -gap, 350),
                              sends: gap > 0 ? [DJSend(from: -gap - 0.5, to: -gap, until: -0.1, delay: 0.25, feedback: 0.4, level: -4, lowCut: 400)] : [])
             guard !knocks.isEmpty else { return [out, slam] }
-            return [out, DJLane(deck: .cue, cuts: knocks, gain: silent ? DJCurve([(-8, -6), (-1, -1)]) : DJCurve([(0, -5)]), low: DJCurve([(0, off)]),
+            return [out, DJLane(deck: .cue, cuts: knocks, gain: silent ? DJCurve([(-8, -6), (-1, -1)]) : DJCurve([(0, lost ? -1 : -5)]), low: DJCurve([(0, off)]),
                                 highPass: DJCurve([(0, 180)])), slam]
         }
     }

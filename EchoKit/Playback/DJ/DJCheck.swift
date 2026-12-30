@@ -60,7 +60,7 @@ enum DJCheck {
         func at(_ beats: Range<Int>) -> [Double] { plan.kicks(in: beats).map { clock.sample($0) + Double(take.drop) } }
         let meeting = plan.meeting, after = meeting.theirs.map { clock.sample(Double($0)) + Double(take.drop) }
         let both: Range<Int>? = plan.recipe == .loopRide ? -plan.beats..<(-4) : plan.recipe == .doubleDrop ? 0..<28 : nil
-        var doubled = 0
+        var doubled = 0, compared = both == nil
         for click in [false, true] {
             let a = DJAttacks(take.outgoing, rate: clock.rate, click: click), b = DJAttacks(take.incoming, rate: clock.rate, click: click)
             let reach = 0.02 * clock.rate, most = click ? 3.2 : 2.5
@@ -76,6 +76,7 @@ enum DJCheck {
                 return [String(format: "the beat jumps %.1f ms", (theirs - ours) / ms)]
             }
             guard let both, let ours = a.offset(at(both), within: reach), let theirs = b.offset(at(both), within: reach) else { continue }
+            compared = true
             let gaps = at(both).compactMap { beat -> Double? in
                 guard let x = a.near(beat + ours, within: 10 * ms), let y = b.near(beat + theirs, within: 10 * ms) else { return nil }
                 return abs(x - y) / ms
@@ -84,7 +85,8 @@ enum DJCheck {
                 return [String(format: "kicks %.1f ms apart, up to %.1f", middle, gaps[gaps.count * 9 / 10])]
             }
         }
-        return []
+        // Two kicks at once that cannot be told apart cannot be passed either.
+        return compared ? [] : ["kicks not clear enough to compare"]
     }
 
     private static func drop(_ take: DJTake) -> [String] {
@@ -122,7 +124,8 @@ enum DJCheck {
         let lift = after - take.groove
         if lift < -0.4 || lift > 1.1 { faults.append(String(format: "drop %+.1f LU against the outgoing", lift)) }
         // Turned down to meet it, the outgoing must not hide a drop weaker than what was danced to.
-        if after - take.usual < -1.8 { faults.append(String(format: "drop %.1f LU under what was heard", take.usual - after)) }
+        // 2 LU would show; the level of a whole track is known within half of one.
+        if after - take.usual < -1.5 { faults.append(String(format: "drop %.1f LU under what was heard", take.usual - after)) }
         if after - before < 3.3 { faults.append(String(format: "no tension, only %.1f LU under the drop", after - before)) }
         var silent = 0
         let mono = s.mono
@@ -135,7 +138,7 @@ enum DJCheck {
         // What the outgoing's own break does before anyone touches it is its music.
         let touched = take.plan.recipe == .dropSwap ? 8 : take.plan.beats
         let from = max(0, take.drop + Int(take.clock.sample(-Double(touched)))), step = Int(take.clock.beat / 4)
-        let sides = take.mix.map { DJEffects.weighted(Array($0[from..<take.drop]), rate: take.clock.rate) }
+        let sides = take.mix.map { DJEffects.weighted(DJSamples($0[from..<take.drop]), rate: take.clock.rate) }
         var hole = 0
         for a in stride(from: 0, to: take.drop - from - step, by: step) {
             hole = DJEffects.dB((DJEffects.energy(sides[0], a, a + step) + DJEffects.energy(sides[1], a, a + step)) / 2) < take.usual - 12 ? hole + step : 0
