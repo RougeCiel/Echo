@@ -107,9 +107,15 @@ struct SettingsView: View {
                     Task { await SourceResolver.shared.setPreferences(new) }
                 }
                 Section {
-                    Toggle("AutoMix", isOn: Bindable(player).automix)
-                        .monoRow()
-                    SettingsPicker(player.automix ? "Sinon, fondu enchaîné" : "Fondu enchaîné",
+                    SettingsPicker("Transitions", selection: Bindable(player).transitionMode, choices: TransitionMode.allCases) {
+                        switch $0 {
+                        case .fade: "Fondu"
+                        case .automix: "AutoMix"
+                        case .dj: "AutoMix DJ"
+                        }
+                    }
+                    .monoRow()
+                    SettingsPicker(player.transitionMode == .fade ? "Durée du fondu" : "Sinon, fondu enchaîné",
                                    selection: Bindable(player).crossfade, choices: TransitionPolicy.crossfadeChoices) { seconds in
                         seconds == 0 ? "Désactivé" : "\(Int(seconds)) s"
                     }
@@ -309,7 +315,7 @@ struct SettingsView: View {
     #endif
 
     private static let cacheFooter = "Les albums écoutés restent sur l'appareil et redémarrent sans réseau. Les titres lus depuis YouTube y sont gardés aussi (au plus un dixième de la taille maximale) : réécoutés, ils repartent sans nouveau téléchargement. Au-delà, les moins récemment écoutés sont supprimés. Rien n'est partagé en dehors de la lecture."
-    private static let playbackFooter = "Avec la lecture automatique, des titres proches de ceux écoutés suivent quand la file se termine. AutoMix enchaîne les titres comme un DJ : tempo calé, entrée sur un temps fort, échange des basses ; entre deux titres sans rythme commun, un fondu saute les silences. Sans AutoMix ni fondu, les titres s'enchaînent sans blanc. Le titre suivant démarre depuis l'appareil une fois téléchargé en entier, ce qui arrive presque toujours pendant le titre en cours."
+    private static let playbackFooter = "Avec la lecture automatique, des titres proches de ceux écoutés suivent quand la file se termine. AutoMix enchaîne les titres comme un DJ : tempo calé, entrée sur un temps fort, échange des basses ; entre deux titres sans rythme commun, un fondu saute les silences. AutoMix DJ ajoute boucles, filtres et drops, pour la techno. Sans AutoMix ni fondu, les titres s'enchaînent sans blanc. Le titre suivant démarre depuis l'appareil une fois téléchargé en entier, ce qui arrive presque toujours pendant le titre en cours."
     private static let outputFooter = "La normalisation lit les valeurs ReplayGain des fichiers (FLAC, MP3, M4A ; pour un titre lu depuis YouTube, d'après le volume mesuré par YouTube) pour lisser le volume d'un titre à l'autre, sans jamais saturer ; un fichier sans ces valeurs est lu tel quel. Le crossfeed mélange un peu chaque canal dans l'autre oreille pour une écoute au casque moins fatigante."
     private static let sharingFooter = "Par défaut, l'app n'envoie rien aux autres pairs : les seeders servent quand même, seuls les autres téléchargeurs peuvent la ralentir. Avec le partage, elle renvoie une partie de ce qu'elle reçoit, dans la limite choisie ; jamais en mode données réduites, ni sur réseau mobile sauf si vous l'autorisez. Un torrent terminé n'est jamais partagé."
     private static let privacyFooter = "L'adresse IP publique est celle que voient les autres pairs pendant la lecture et les téléchargements : avec un VPN actif, l'opérateur affiché doit être celui du VPN, pas votre fournisseur d'accès. Le Relais privé iCloud ne couvre pas les connexions BitTorrent : seul un VPN masque votre adresse IP aux autres pairs."

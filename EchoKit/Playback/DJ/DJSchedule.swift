@@ -1,0 +1,90 @@
+import Foundation
+
+/// When each step of a DJ transition happens, and which tracks may have one.
+/// Pure logic, in seconds of the outgoing file.
+public enum DJSchedule {
+    /// AutoMix analyses the last two minutes: a transition not rendered with
+    /// this much left is given up, so that AutoMix keeps its whole window.
+    public static let answerBy: Double = 125
+    /// The render starts this long before the exit: earlier, a skip or a queue
+    /// edit would waste it.
+    public static let renderLead: Double = 75
+    /// …or this long before `answerBy`, for an exit near the end.
+    public static let renderMargin: Double = 40
+    /// Not rendered this close to the exit: given up.
+    public static let giveUpLead: Double = 8
+    /// The second player is prepared and scheduled this long before the exit.
+    public static let armLead: Double = 6
+    /// Too late to prepare it (a pause, a seek): it takes up to a second, and
+    /// a start scheduled less than `scheduleLead` ahead may lose its first samples.
+    public static let armLatest: Double = 3
+    public static let scheduleLead: Double = 1.5
+    /// …so it is scheduled this long before the exit: the output's clock drifts
+    /// from the host's, by a tenth of a millisecond in five seconds.
+    public static let startLead: Double = 2.5
+    /// No exit sooner than this after the plan is asked for.
+    public static let planLead: Double = 20
+    /// Left at the least to plan a second time after a missed exit.
+    public static let planAgain: Double = answerBy + 15
+    public static let lengths: ClosedRange<Double> = 90...(15 * 60)
+
+    public enum Stage: Equatable, Sendable {
+        case planning
+        case planned(exit: Double)
+        case rendering(exit: Double)
+        case ready(exit: Double)
+    }
+
+    public enum Step: Equatable, Sendable {
+        case wait, render, arm
+        /// The exit has gone by: another may be planned.
+        case missed
+        /// AutoMix's turn.
+        case giveUp
+    }
+
+    /// What to do at `now`, with `remaining` seconds left.
+    public static func step(_ stage: Stage, now: Double, remaining: Double) -> Step {
+        switch stage {
+        case .planning:
+            return remaining <= answerBy ? .giveUp : .wait
+        case .planned(let exit):
+            if now >= exit - giveUpLead { return .missed }
+            if remaining <= answerBy { return .giveUp }
+            let end = now + remaining
+            return now >= min(exit - renderLead, end - answerBy - renderMargin) ? .render : .wait
+        case .rendering(let exit):
+            if now >= exit - giveUpLead { return .missed }
+            return remaining <= answerBy ? .giveUp : .wait
+        case .ready(let exit):
+            if now > exit - armLatest { return .missed }
+            return now >= exit - armLead ? .arm : .wait
+        }
+    }
+
+    /// Why these two tracks have no DJ transition, known before any analysis; nil: they may.
+    /// `duration`: 0 when unknown (the analysis tells).
+    public static func refusal(outgoing: Track, outgoingFile: URL, outgoingDuration: Double,
+                               incoming: Track, incomingFile: URL) -> String? {
+        if outgoing.isDJSet || incoming.isDJSet { return "a DJ set" }
+        // A stream's clock is not its file's to the sample.
+        guard outgoingFile.isFileURL else { return "the current track is streamed" }
+        guard incomingFile.isFileURL else { return "the next track is streamed" }
+        for duration in [outgoingDuration, incoming.duration] where duration > 0 && !lengths.contains(duration) {
+            return "a track of \(Int(duration)) s"
+        }
+        return nil
+    }
+
+    /// Bytes a transition may take: the rest of the incoming track and the
+    /// longest bridge, 16-bit stereo, at up to 48 kHz.
+    public static func bytes(incomingDuration: Double) -> Int64 { Int64((incomingDuration + 60) * 48000 * 4) }
+    /// Free space left to the system on top of it.
+    public static let spareBytes: Int64 = 200 << 20
+
+    /// The same two tracks always mix the same way.
+    public static func seed(outgoing: String, incoming: String) -> UInt64 {
+        // FNV-1a: `hashValue` changes at each launch.
+        "\(outgoing)>\(incoming)".utf8.reduce(0xcbf2_9ce4_8422_2325) { ($0 ^ UInt64($1)) &* 0x100_0000_01b3 }
+    }
+}

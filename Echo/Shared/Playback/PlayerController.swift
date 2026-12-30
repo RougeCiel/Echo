@@ -96,10 +96,20 @@ final class PlayerController {
     /// listener asked for still may play (`nothingAskedForPlays`).
     @ObservationIgnored private var failedInQueue: Set<String> = []
 
-    /// AutoMix: beatmatched transitions between downloaded or cached tracks
-    /// (`AutoMixPlanner`); the crossfade setting covers the others.
-    var automix: Bool = UserDefaults.standard.bool(forKey: "playback.automix") {
-        didSet { UserDefaults.standard.set(automix, forKey: "playback.automix") }
+    /// AutoMix (`AutoMixPlanner`) or AutoMix DJ (`DJTransition`) between
+    /// downloaded or cached tracks; the crossfade setting covers the others.
+    var transitionMode = TransitionMode.stored(UserDefaults.standard.string(forKey: "playback.transition"),
+                                               oldAutomix: UserDefaults.standard.bool(forKey: "playback.automix")) {
+        didSet {
+            guard transitionMode != oldValue else { return }
+            UserDefaults.standard.set(transitionMode.rawValue, forKey: "playback.transition")
+            // The switch it replaces, for an older version installed again.
+            UserDefaults.standard.set(transitionMode.beatmatches, forKey: "playback.automix")
+            guard transitionMode == .dj || oldValue == .dj, !dj.isBridging else { return }
+            dj.cancel()
+            // A track queued gapless would leave the new mode out.
+            refreshUpcoming()
+        }
     }
     /// Echo's own output level (0…1), under the system volume: what the
     /// volume bar sets when the route takes no volume from apps (some
@@ -107,8 +117,10 @@ final class PlayerController {
     /// the system's). 1 otherwise. Multiplies every fade.
     var outputGain: Float = 1 {
         didSet {
-            guard outputGain != oldValue, fadeTimer == nil, pendingMix == nil else { return }
+            // A fade under way reads it at each step. A second player waiting to start does not play yet.
+            guard outputGain != oldValue, fadeTimer == nil else { return }
             player.volume = outputGain
+            dj.setVolume(outputGain)
         }
     }
     /// The volume bar found that the current output takes no volume from
@@ -188,9 +200,16 @@ final class PlayerController {
     @ObservationIgnored private var flowTask: Task<Void, Never>?
     /// The next track, prerolled and set to start on the outgoing one's downbeat.
     @ObservationIgnored private var pendingMix: (player: AVQueuePlayer, work: DispatchWorkItem)?
-    /// The AutoMix item playing with its tempo curve baked in: its time runs
-    /// ahead of its file's during the glide (`TempoCurve`), the same after.
-    @ObservationIgnored private var tempoMap: (item: AVPlayerItem, curve: TempoCurve)?
+    /// The AutoMix item playing with its tempo curve baked in (its time runs
+    /// ahead of its file's during the glide), or the DJ item, on two tracks.
+    @ObservationIgnored private var tempoMap: (item: AVPlayerItem, map: ItemTimeMap)?
+    /// AutoMix DJ's transitions, and the track the one under way leads to.
+    @ObservationIgnored private let dj = DJTransition(box: EqualizerStore.shared.box)
+    @ObservationIgnored private var djNext: Upcoming?
+    /// The level AutoMix DJ gave the track playing, in dB: kept when its own file is opened again.
+    @ObservationIgnored private var trimDB: Float = 0
+    /// Where the last mix entered the track playing (0: from its start).
+    @ObservationIgnored private var enteredAt: TimeInterval = 0
     /// The next track, as prepared (`prefetchNext`): gapless or crossfaded in
     /// from its file once it is complete on disk.
     @ObservationIgnored private var upcoming: Upcoming? {
@@ -343,7 +362,7 @@ final class PlayerController {
     }
 
     struct Upcoming {
-        let index: Int
+        var index: Int
         let track: Track
         /// From a torrent: its release, torrent and file.
         var torrent: (release: Release, candidate: TorrentCandidate, matcher: TrackFileMatcher, listed: Track)?
@@ -388,6 +407,7 @@ final class PlayerController {
     init(resolver: SourceResolver = .shared, catalog: any MusicCatalog = Catalog.shared) {
         self.resolver = resolver
         self.catalog = catalog
+        dj.delegate = self
         attach(player)
         UserDefaults.standard.removeObject(forKey: "playback.rate")
         configureAudioSession()
@@ -529,6 +549,7 @@ final class PlayerController {
     }
 
     func togglePlayPause() {
+        dj.settleHandOver()
         finishFade()
         switch phase {
         case .playing: player.pause(); phase = .paused
@@ -544,6 +565,14 @@ final class PlayerController {
 
     func next() {
         guard let i = index else { return }
+        dj.settleHandOver()
+        // The next track is being mixed in: straight to its drop. Not a skip, this one was ending.
+        if let bridge = dj.bridge, dj.isBridging {
+            player.seek(to: CMTime(seconds: bridge.drop, preferredTimescale: 44100), toleranceBefore: .zero, toleranceAfter: .zero)
+            dj.reachDrop()
+            player.play()
+            return
+        }
         // Left within its first 30 s while it played: a sign of taste. Not
         // while it was still loading (the listener may just be impatient), nor
         // restored and never played since the relaunch.
@@ -780,13 +809,18 @@ final class PlayerController {
     func seek(to seconds: TimeInterval) {
         // A move to the torrent prerolled at the old position: dropped, tried again at the next tick.
         if switchingSource { finishFade() }
+        dj.settleHandOver()
+        // The outgoing track, already in its mix: from its own file.
+        if dj.isBridging { returnToOutgoing(at: seconds); return }
+        dj.seeked()
         // Into an AutoMix item's tempo curve (Previous within its first seconds):
         // it would play its lead of silence, then the start stretched. A plain
-        // item at rate 1 instead; the mix, if still on, ends.
-        if let map = tempoMap, map.item === player.currentItem, let end = map.curve.end, clipStart + seconds < end {
+        // item at rate 1 instead; the mix, if still on, ends. A DJ item does not
+        // hold its track before the drop: from its file too.
+        if let map = tempoMap, map.item === player.currentItem, let end = map.map.reopensBefore, clipStart + seconds < end {
             if fadeTimer != nil { finishFade() }
             tempoMap = nil
-            log.info("Seek to \(seconds, privacy: .public) s within the AutoMix tempo curve: reopened at rate 1")
+            log.info("Seek to \(seconds, privacy: .public) s before the mix's end: reopened from its file")
             openItem(at: seconds)
             elapsed = seconds
             updateNowPlaying()
@@ -926,6 +960,8 @@ final class PlayerController {
         elapsed = 0
         clipStart = 0
         clipEnd = nil
+        trimDB = 0
+        enteredAt = 0
         playing = nil
         stall.reset()
         fallback.reset()
@@ -1996,7 +2032,7 @@ final class PlayerController {
     private var backupMayDownload: Bool {
         NextSource.backupMayDownload(streamingTorrent: isTorrent, currentFileComplete: session.currentFileComplete,
                                      remaining: duration > 0 ? max(0, duration - elapsed) : nil,
-                                     crossfade: crossfade, automix: automix)
+                                     crossfade: crossfade, mode: transitionMode)
     }
 
     /// Prepares the next track's YouTube file: built while this one plays, then queued
@@ -2109,10 +2145,13 @@ final class PlayerController {
     private func openItem(at offset: TimeInterval) {
         guard let url = playing?.url else { return }
         tempoMap = nil
-        let item = makeItem(url)
+        // Stalled in a mix: the outgoing track plays on without it.
+        dj.leaveBridge(usable: false)
+        let item = makeItem(url, trimDB: trimDB)
         if let end = clipEnd { item.forwardPlaybackEndTime = CMTime(seconds: end, preferredTimescale: 600) }
         observe(item)
         player.replaceCurrentItem(with: item)
+        dj.release()
         if clipStart + offset > 0 {
             item.seek(to: CMTime(seconds: clipStart + offset, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero, completionHandler: nil)
         }
@@ -2132,6 +2171,9 @@ final class PlayerController {
                 // Reopened by the stall watch (watchStall), up to twice a minute.
                 if failed { self.itemFailed = true; self.itemFailure = message }
                 else if seconds.isFinite, seconds > 0 {
+                    // A DJ item before its drop: its length is not the track's shown.
+                    if self.tempoMap?.item === item, self.tempoMap?.map.isLeaving == true { return }
+                    let seconds = self.fileSeconds(seconds, of: item)
                     if self.rejectOtherRecording(itemSeconds: seconds) { return }
                     self.duration = (self.clipEnd.map { min($0, seconds) } ?? seconds) - self.clipStart
                     self.updateNowPlaying()
@@ -2152,11 +2194,11 @@ final class PlayerController {
         }
     }
 
-    /// The file's time at `seconds` of `item`: an AutoMix item runs ahead of
-    /// its file during its tempo glide (`TempoCurve`), the same otherwise.
+    /// The file's time at `seconds` of `item`: an AutoMix or DJ item has its
+    /// own (`ItemTimeMap`), the same otherwise.
     private func fileSeconds(_ seconds: Double, of item: AVPlayerItem?) -> Double {
         guard let map = tempoMap, let item, map.item === item, seconds.isFinite else { return seconds }
-        return map.curve.fileTime(forItem: seconds)
+        return map.map.fileTime(forItem: seconds)
     }
 
     /// The current item's position in its file (before `clipStart` is taken off).
@@ -2167,20 +2209,23 @@ final class PlayerController {
     /// The current item's time at `seconds` of its file (a slowed AutoMix item runs behind it after its glide).
     private func itemSeconds(_ seconds: Double) -> Double {
         guard let map = tempoMap, map.item === player.currentItem else { return seconds }
-        return map.curve.itemTime(forFile: seconds)
+        return map.map.itemTime(forFile: seconds)
     }
 
     /// The current item's length in its file's seconds (a slowed AutoMix item lasts longer than its file).
     private var currentFileLength: Double? {
         guard let item = player.currentItem else { return nil }
+        // Two tracks in it: its length says nothing of the one shown.
+        if let map = tempoMap, map.item === item, map.map.isLeaving { return duration > 0 ? duration : nil }
         let seconds = fileSeconds(item.duration.seconds, of: item)
         return seconds.isFinite && seconds > 0 ? seconds : nil
     }
 
-    /// An AutoMix item still in its tempo curve, off its file's tempo. Not
-    /// `fadeTimer`: a pause ends the mix (`finishFade`), the curve plays on.
+    /// An AutoMix item still in its tempo curve, off its file's tempo, or a DJ
+    /// item not on the incoming track alone yet. Not `fadeTimer`: a pause ends
+    /// the mix (`finishFade`), the curve plays on.
     private var inTempoCurve: Bool {
-        guard let map = tempoMap, map.item === player.currentItem, let end = map.curve.end else { return false }
+        guard let map = tempoMap, map.item === player.currentItem, let end = map.map.settles else { return false }
         return currentFileSeconds < end
     }
 
@@ -2210,6 +2255,8 @@ final class PlayerController {
     /// The current track's item has ended (AVPlayer's end notification, or `watchEnd`):
     /// the queued item, if any, is moved to and adopted; else the next track loads.
     private func itemEnded() {
+        // Never seen: a DJ item's drop comes long before its end.
+        dj.reachDrop()
         if let queued = queuedItem, let upcoming {
             // AVQueuePlayer posts the end before it moves on to the queued item (still the
             // ended one as current): moved on now, else it would be loaded afresh.
@@ -2250,7 +2297,7 @@ final class PlayerController {
         // A DJ set ends on its own ending: the next track follows it gapless, without crossfade nor AutoMix.
         let fromSet = playing?.track.isDJSet == true
         let crossfade = fromSet ? 0 : self.crossfade
-        let automix = self.automix && !fromSet
+        let mode = fromSet ? .fade : transitionMode
         let alreadyHandled = queuedItem != nil
         // In seconds of real time: the fade runs on the wall clock.
         let remaining = duration > 0 ? max(0, duration - elapsed) : nil
@@ -2268,7 +2315,7 @@ final class PlayerController {
                     || (behind.map { $0.generation == generation && $0.found == nil } ?? false)
                 let pick = NextSource.pick(offline: upcoming.offlineURL != nil, torrentPlanned: planned, torrentInImage: inImage,
                                            torrentReady: torrentFile != nil, youtubeReady: upcoming.youtube != nil,
-                                           remaining: remaining, crossfade: crossfade, automix: automix)
+                                           remaining: remaining, crossfade: crossfade, mode: mode)
                 switch pick {
                 case .offline: url = upcoming.offlineURL
                 case .torrent: url = torrentFile
@@ -2283,7 +2330,9 @@ final class PlayerController {
                 }
             }
         }
-        if automix, let url, !alreadyHandled, url.isFileURL, let current = playing {
+        // AutoMix DJ first, its answer known before AutoMix's own window opens.
+        if mode == .dj, let url, !alreadyHandled, let remaining, watchDJ(to: upcoming, url: url, remaining: remaining) { return }
+        if mode.beatmatches, let url, !alreadyHandled, url.isFileURL, let current = playing {
             if let file = analysableFile() {
                 if watchAutoMix(from: (file, current.track), to: upcoming, url: url) { return }
             } else if let remaining, remaining > 15 {
@@ -2305,6 +2354,52 @@ final class PlayerController {
             guard let url else { return }
             startCrossfade(to: upcoming, url: url, over: seconds)
         }
+    }
+
+    /// AutoMix DJ's part of the transition watch. False: AutoMix's turn.
+    private func watchDJ(to upcoming: Upcoming, url: URL, remaining: TimeInterval) -> Bool {
+        guard let current = playing else { return false }
+        let now = currentFileSeconds
+        guard now.isFinite else { return true }
+        let pair = DJTransition.Pair(outgoingId: current.track.id, outgoingFile: current.url, incomingId: upcoming.track.id, incomingFile: url)
+        if let reason = DJSchedule.refusal(outgoing: current.track, outgoingFile: current.url, outgoingDuration: duration,
+                                           incoming: upcoming.track, incomingFile: url) {
+            dj.refuse(pair, reason)
+            return false
+        }
+        djNext = upcoming
+        djNext?.committed = url
+        return dj.watch(pair, now: now, remaining: remaining, entered: enteredAt, trimDB: trimDB)
+    }
+
+    /// Back to the outgoing track in the middle of its DJ mix, from its own file.
+    private func returnToOutgoing(at seconds: TimeInterval) {
+        log.info("DJ mix left at \(self.elapsed, privacy: .public) s for \(seconds, privacy: .public) s of the outgoing track")
+        dj.leaveBridge(usable: true)
+        player.automaticallyWaitsToMinimizeStalling = true
+        openItem(at: seconds)
+        elapsed = seconds
+        updateNowPlaying()
+    }
+
+    /// The queue changed during a DJ mix: the track being mixed in stays the
+    /// next one, before any put in front of it. False: it no longer comes.
+    private func keepDJNext() -> Bool {
+        guard var next = djNext, let i = index, !sleepAtTrackEnd, repeatMode != .one else { return false }
+        let id = next.track.id
+        if let n = QueueOrder.next(after: i, count: queue.count, repeat: repeatMode), n != i, queue[n].id == id {
+            next.index = n
+        } else if let j = queue.indices.first(where: { $0 > i && queue[$0].id == id }),
+                  let moved = QueueEdit.move(queue, from: IndexSet(integer: j), to: i + 1, current: i) {
+            queue = moved
+            next.index = i + 1
+        } else if repeatMode == .all, let j = queue.indices.first(where: { $0 < i && queue[$0].id == id }) {
+            next.index = j
+        } else {
+            return false
+        }
+        djNext = next
+        return true
     }
 
     /// The current track's complete file, for AutoMix to analyse: the file
@@ -2518,9 +2613,10 @@ final class PlayerController {
         attach(incoming)
         incoming.automaticallyWaitsToMinimizeStalling = false
         // A composition has no URL of its own: the file's, for the source and the YouTube cache.
-        adopt(upcoming, item: item, url: url, curve: curve.segments.isEmpty ? nil : curve)
+        adopt(upcoming, item: item, url: url, map: curve.segments.isEmpty ? nil : .curve(curve))
         // adopt() reports 0:00: Now Playing gets the file's position (the entry, past a skipped intro).
         tick(item.currentTime())
+        enteredAt = elapsed
         updateNowPlaying()
         let expected = curve.itemTime(forFile: plan.entry)
         let started = item.currentTime().seconds
@@ -2600,6 +2696,7 @@ final class PlayerController {
 
     /// Ends a crossfade at once: the previous track stops, the new one at full volume.
     private func finishFade() {
+        dj.disarm()
         fadeTimer?.invalidate()
         fadeTimer = nil
         if let fadingOut {
@@ -2631,6 +2728,9 @@ final class PlayerController {
     /// Forgets the queued next item and any crossfade (a new track is loaded).
     private func clearTransition() {
         finishFade()
+        dj.cancel()
+        dj.release()
+        djNext = nil
         autoMixTask?.cancel()
         autoMixTask = nil
         autoMix = nil
@@ -2643,11 +2743,16 @@ final class PlayerController {
     /// becomes the current one, and the engine follows (switch, promotion),
     /// so the track after it gets prepared. Which source it is goes by the
     /// file queued, not by what was prepared.
-    private func adopt(_ upcoming: Upcoming, item: AVPlayerItem, url: URL? = nil, curve: TempoCurve? = nil) {
+    private func adopt(_ upcoming: Upcoming, item: AVPlayerItem, url: URL? = nil, map: ItemTimeMap? = nil) {
         let i = upcoming.index
         let url = url ?? Self.fileURL(of: item)
-        // A stretched AutoMix item's tempo curve.
-        tempoMap = curve.map { (item, $0) }
+        // A stretched AutoMix item's tempo curve, or a DJ item's two tracks.
+        tempoMap = map.map { (item, $0) }
+        dj.cancel()
+        if case .entered = map {} else { dj.release() }
+        djNext = nil
+        trimDB = 0
+        enteredAt = 0
         queuedItem = nil
         self.upcoming = nil
         index = i
@@ -2847,7 +2952,8 @@ final class PlayerController {
     }
 
     /// An item for `url`, pitch kept when the speed changes, through the equalizer.
-    private func makeItem(_ url: URL, bass: BassControl? = nil) -> AVPlayerItem {
+    /// `trimDB`: the level AutoMix DJ gave its track.
+    private func makeItem(_ url: URL, bass: BassControl? = nil, trimDB: Float = 0) -> AVPlayerItem {
         if let stream = youtubeHLS, stream.url == url {
             // YouTube's HLS (its file could not be built): the signing client's headers on
             // every request. No equalizer (an HLS asset has no audio track to tap) and no
@@ -2856,14 +2962,20 @@ final class PlayerController {
         }
         // An HLS stream (a long SoundCloud set): no audio track to tap, no tags to read.
         if url.pathExtension.lowercased() == "m3u8" { return AVPlayerItem(url: url) }
-        let item = AVPlayerItem(url: url)
-        EqualizerTap.attach(to: item, url: url, box: EqualizerStore.shared.box, bass: bass ?? self.bass)
+        let item = url.isFileURL ? AVPlayerItem.local(url) : AVPlayerItem(url: url)
+        EqualizerTap.attach(to: item, url: url, box: EqualizerStore.shared.box, bass: bass ?? self.bass, gain: pow(10, trimDB / 20))
         return item
     }
 
     /// Prepares the next track again after repeat, shuffle or the sleep timer
     /// changed which one follows: a queued item that no longer comes next is dropped.
     private func refreshUpcoming() {
+        // In a DJ mix, nothing to prepare before its drop. Its track no longer
+        // comes next (removed, repeat one, the sleep timer): the outgoing one plays on.
+        if dj.isBridging {
+            if keepDJNext() { return }
+            returnToOutgoing(at: elapsed)
+        }
         prepareTask?.cancel()
         lookaheadTask?.cancel()
         // The same track still comes next (repeat all mid-queue, a source setting,
@@ -2882,6 +2994,7 @@ final class PlayerController {
                 log.info("AutoMix to \(self.upcoming?.track.title ?? "?", privacy: .public) dropped: the next track changed")
                 finishFade()
             }
+            dj.cancel()
             autoMixTask?.cancel()
             autoMixTask = nil
             autoMix = nil
@@ -2917,7 +3030,7 @@ final class PlayerController {
         guard race.mode == .firstReadyThenSwitch, let b = behind, b.generation == generation, let found = b.found, !b.refused,
               let i = position(of: b.trackId, generation: b.generation),
               playsStandIn, playing?.track.id == b.trackId, b.attempts < 3, phase == .playing || phase == .paused,
-              fadingOut == nil, pendingMix == nil, fadeTimer == nil, !inTempoCurve, youtubeRefresh == nil,
+              fadingOut == nil, pendingMix == nil, fadeTimer == nil, !dj.isArmed, !inTempoCurve, youtubeRefresh == nil,
               SourceSwitch.mayStart(elapsed: elapsed, duration: duration, crossfade: crossfade) else { return }
         // A track of an image: only with its CUE sheet's range (an estimated one would jump).
         if found.range != nil, !found.rangeFromSheet {
@@ -2964,7 +3077,7 @@ final class PlayerController {
         // Required by setRate(_:time:atHostTime:).
         incoming.automaticallyWaitsToMinimizeStalling = false
         // Through the equalizer, with its ReplayGain, like any file.
-        let item = makeItem(file)
+        let item = makeItem(file, trimDB: trimDB)
         let start = found.range?.start ?? 0
         if let end = found.range?.end { item.forwardPlaybackEndTime = CMTime(seconds: end, preferredTimescale: 600) }
         incoming.volume = 0
@@ -3067,6 +3180,7 @@ final class PlayerController {
         incoming.automaticallyWaitsToMinimizeStalling = false
         // A plain item from the torrent's file.
         tempoMap = nil
+        dj.release()
         clipStart = found.range?.start ?? 0
         clipEnd = found.range?.end
         // Its item is ready already: observe(_:) sees no status change to read it from.
@@ -3140,6 +3254,8 @@ final class PlayerController {
 
     private func tick(_ time: CMTime) {
         guard player.currentItem != nil, time.seconds.isFinite else { return }
+        // Its boundary observer may miss the drop (a stall, the app suspended).
+        if dj.isBridging, let bridge = dj.bridge, time.seconds >= bridge.drop { dj.reachDrop(); return }
         // In the file's time: lyrics, Now Playing and scrobbling follow the music, not the stretch.
         let position = max(0, fileSeconds(time.seconds, of: player.currentItem) - clipStart)
         // Heard time for scrobbling: small steps forward only, not seeks.
@@ -3203,6 +3319,9 @@ final class PlayerController {
                 switch type {
                 case .began:
                     if self.phase == .playing {
+                        // A second player waiting for its time would start during the call.
+                        self.dj.settleHandOver()
+                        self.finishFade()
                         self.player.pause()
                         self.phase = .paused
                         self.pausedByInterruption = true
@@ -3354,6 +3473,48 @@ final class PlayerController {
         MPNowPlayingInfoCenter.default().playbackState = current == nil ? .stopped : (phase == .playing ? .playing : .paused)
     }
     #endif
+}
+
+// MARK: AutoMix DJ
+
+extension PlayerController: DJTransitionDelegate {
+    var djPlayer: AVQueuePlayer { player }
+    var djBass: BassControl { bass }
+    var djOutputGain: Float { outputGain }
+    func djItemSeconds(forFile seconds: Double) -> Double { itemSeconds(seconds) }
+
+    func djHandedOver(to incoming: AVQueuePlayer, item: AVPlayerItem, bass: BassControl, bridge: DJBridge) {
+        let outgoing = player
+        // Before `observe`: this item's length is not the length of the track shown.
+        tempoMap = (item, .leaving(bridge))
+        observe(item)
+        self.bass = bass
+        attach(incoming)
+        incoming.automaticallyWaitsToMinimizeStalling = false
+        incoming.volume = outputGain
+        stall.reset()
+        outgoing.pause()
+        outgoing.removeAllItems()
+    }
+
+    func djDropped(_ bridge: DJBridge, item: AVPlayerItem) {
+        guard keepDJNext(), let next = djNext, let url = next.committed else {
+            // Not reached: `refreshUpcoming` leaves a mix whose track is gone.
+            log.error("DJ mix without its next track")
+            openItem(at: elapsed)
+            return
+        }
+        let entry = bridge.drop + bridge.shift
+        if let track = current { StatsStore.shared.mixedOut(track, seconds: duration - bridge.outgoingTime(atItem: bridge.drop)) }
+        adopt(next, item: item, url: url, map: .entered(bridge))
+        StatsStore.shared.mixedOut(current ?? next.track, seconds: entry)
+        trimDB = bridge.trimDB
+        enteredAt = entry
+        player.automaticallyWaitsToMinimizeStalling = true
+        // adopt() reports 0:00: Now Playing gets the drop's position.
+        tick(item.currentTime())
+        updateNowPlaying()
+    }
 }
 
 /// The first of several results handed to one waiting continuation (a build or

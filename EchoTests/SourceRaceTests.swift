@@ -195,40 +195,40 @@ final class SourceRaceTests: XCTestCase {
     // MARK: NextSource
 
     private func pick(offline: Bool = false, planned: Bool = true, image: Bool = false, torrent: Bool = false, youtube: Bool = false,
-                      remaining: TimeInterval? = 100, crossfade: TimeInterval = 0, automix: Bool = false) -> NextSource.Pick {
+                      remaining: TimeInterval? = 100, crossfade: TimeInterval = 0, mode: TransitionMode = .fade) -> NextSource.Pick {
         NextSource.pick(offline: offline, torrentPlanned: planned, torrentInImage: image, torrentReady: torrent, youtubeReady: youtube,
-                        remaining: remaining, crossfade: crossfade, automix: automix)
+                        remaining: remaining, crossfade: crossfade, mode: mode)
     }
 
     func testDiscImageTorrentNeverTakesTheBackup() {
         // A CUE track loads from its torrent once this one ends, with its range.
         XCTAssertEqual(pick(image: true, youtube: true, remaining: 1), .wait)
-        XCTAssertEqual(pick(image: true, youtube: true, remaining: 1, automix: true), .wait)
+        XCTAssertEqual(pick(image: true, youtube: true, remaining: 1, mode: .automix), .wait)
         XCTAssertEqual(pick(offline: true, image: true, youtube: true), .offline)
     }
 
     func testBackupDownloadsOnceTheStreamedFileIsComplete() {
         XCTAssertFalse(NextSource.backupMayDownload(streamingTorrent: true, currentFileComplete: false, remaining: 200,
-                                                   crossfade: 0, automix: false))
+                                                   crossfade: 0, mode: .fade))
         XCTAssertTrue(NextSource.backupMayDownload(streamingTorrent: true, currentFileComplete: true, remaining: 200,
-                                                  crossfade: 0, automix: false))
+                                                  crossfade: 0, mode: .fade))
     }
 
     func testBackupDownloadsAtOnceWithoutATorrentStream() {
         XCTAssertTrue(NextSource.backupMayDownload(streamingTorrent: false, currentFileComplete: false, remaining: nil,
-                                                  crossfade: 0, automix: false))
+                                                  crossfade: 0, mode: .fade))
     }
 
     func testBackupDownloadsNearTheEndAnyway() {
         // Taken 20 s before the end: its download starts 60 s before that.
         XCTAssertFalse(NextSource.backupMayDownload(streamingTorrent: true, currentFileComplete: false, remaining: 81,
-                                                   crossfade: 0, automix: false))
+                                                   crossfade: 0, mode: .fade))
         XCTAssertTrue(NextSource.backupMayDownload(streamingTorrent: true, currentFileComplete: false, remaining: 80,
-                                                  crossfade: 0, automix: false))
+                                                  crossfade: 0, mode: .fade))
         XCTAssertTrue(NextSource.backupMayDownload(streamingTorrent: true, currentFileComplete: false, remaining: 135,
-                                                  crossfade: 0, automix: true))
+                                                  crossfade: 0, mode: .automix))
         XCTAssertFalse(NextSource.backupMayDownload(streamingTorrent: true, currentFileComplete: false, remaining: nil,
-                                                   crossfade: 0, automix: false))
+                                                   crossfade: 0, mode: .fade))
     }
 
     func testOfflineFirst() {
@@ -257,8 +257,15 @@ final class SourceRaceTests: XCTestCase {
     }
 
     func testAutoMixLead() {
-        XCTAssertEqual(pick(youtube: true, remaining: 111, automix: true), .wait)
-        XCTAssertEqual(pick(youtube: true, remaining: 110, automix: true), .youtube)
+        XCTAssertEqual(pick(youtube: true, remaining: 111, mode: .automix), .wait)
+        XCTAssertEqual(pick(youtube: true, remaining: 110, mode: .automix), .youtube)
+    }
+
+    func testDJLead() {
+        XCTAssertEqual(pick(youtube: true, remaining: 201, mode: .dj), .wait)
+        XCTAssertEqual(pick(youtube: true, remaining: 200, mode: .dj), .youtube)
+        XCTAssertTrue(NextSource.backupMayDownload(streamingTorrent: true, currentFileComplete: false, remaining: 260,
+                                                  crossfade: 0, mode: .dj))
     }
 
     func testUnknownRemainingWaits() {
