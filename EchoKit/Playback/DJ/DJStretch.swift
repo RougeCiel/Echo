@@ -176,7 +176,23 @@ struct DJAttacks {
     /// The usual delay of the kicks after the beats given: their attacks laid
     /// over each other, so that what is not on every beat fades away.
     func offset(_ beats: [Double], within reach: Double) -> Double? {
-        let r = Int(reach / Double(hop))
+        let r = Int(reach / Double(hop)), (laid, count) = laid(beats, r)
+        guard count >= 4, let best = laid.indices.max(by: { laid[$0] < laid[$1] }), best > 0, best < laid.count - 1, laid[best] / count > 0.45 else { return nil }
+        // Two attacks as strong on every beat: no telling which is the kick.
+        let apart = Int(0.004 * 2000)
+        if laid.indices.contains(where: { abs($0 - best) > apart && laid[$0] > 0.8 * laid[best] }) { return nil }
+        return (Self.top(laid[best - 1], laid[best], laid[best + 1], at: best) - Double(r)) * Double(hop)
+    }
+
+    /// Whether something else strikes 4 to 10 ms before each kick, over half
+    /// as hard: the ear follows one or the other, no telling which.
+    func doubled(_ beats: [Double], within reach: Double) -> Bool {
+        let laid = laid(beats, Int(reach / Double(hop))).sum
+        guard let best = laid.indices.max(by: { laid[$0] < laid[$1] }), best > 8 else { return false }
+        return laid[max(0, best - 20)...(best - 8)].contains { $0 > 0.55 * laid[best] }
+    }
+
+    private func laid(_ beats: [Double], _ r: Int) -> (sum: [Float], count: Float) {
         var laid = [Float](repeating: 0, count: 2 * r + 1), count: Float = 0
         for beat in beats {
             let k = Int((beat / Double(hop)).rounded())
@@ -184,11 +200,7 @@ struct DJAttacks {
             for i in laid.indices { laid[i] += min(1, rise[k - r + i]) }
             count += 1
         }
-        guard count >= 4, let best = laid.indices.max(by: { laid[$0] < laid[$1] }), best > 0, best < laid.count - 1, laid[best] / count > 0.45 else { return nil }
-        // Two attacks as strong on every beat: no telling which is the kick.
-        let apart = Int(0.004 * 2000)
-        if laid.indices.contains(where: { abs($0 - best) > apart && laid[$0] > 0.8 * laid[best] }) { return nil }
-        return (Self.top(laid[best - 1], laid[best], laid[best + 1], at: best) - Double(r)) * Double(hop)
+        return (laid, count)
     }
 
     /// Between the steps, where a parabola through three of them peaks.

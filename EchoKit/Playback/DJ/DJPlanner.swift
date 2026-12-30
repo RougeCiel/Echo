@@ -38,7 +38,7 @@ enum DJPlanner {
     static func weight(_ recipe: DJRecipe) -> Double {
         switch recipe {
         case .bassSwap: 30
-        case .rollSlam: 20
+        case .rollSlam: 14
         case .vocalTease: 18
         case .loopRide: 12
         case .hotCueTrade: 6
@@ -56,8 +56,7 @@ enum DJPlanner {
     static func plans(from out: DJTrack, to inc: DJTrack, request: DJRequest, only: DJRecipe? = nil) throws -> [DJPlan] {
         for (track, name) in [(out, "outgoing"), (inc, "incoming")] {
             if let refusal = track.refusal { throw DJRefusal("\(name): \(refusal)") }
-            if track.duration > 600 { throw DJRefusal("\(name): over 10 min") }
-            if track.duration < 75 { throw DJRefusal("\(name): too short") }
+            if !DJSchedule.lengths.contains(track.duration) { throw DJRefusal("\(name): \(Int(track.duration)) s long") }
         }
         guard let drop = entry(inc) else { throw DJRefusal("incoming: no drop to land on") }
         guard out.drops.contains(where: { $0.kickBeats >= 16 }) else { throw DJRefusal("outgoing: no drop to count from") }
@@ -105,10 +104,13 @@ enum DJPlanner {
         return recent.suffix(3).contains(recipe) ? 0.4 : 1
     }
 
-    /// The incoming drop: its first good one, with enough music after it.
-    static func entry(_ track: DJTrack) -> DJDrop? {
+    /// The incoming drop: its first good one, with enough music after it. Some
+    /// tracks breathe every 7 bars: a shorter run when there is no other.
+    static func entry(_ track: DJTrack) -> DJDrop? { entry(track, kicks: 32) ?? entry(track, kicks: 24) }
+
+    private static func entry(_ track: DJTrack, kicks: Int) -> DJDrop? {
         track.drops.first {
-            $0.kickBeats >= 32 && $0.breakBeats >= 6 && $0.level >= -1.5 && track.musicEnd - $0.time >= min(90, track.duration * 0.4)
+            $0.kickBeats >= kicks && $0.breakBeats >= 6 && $0.level >= -1.5 && track.musicEnd - $0.time >= min(90, track.duration * 0.4)
         }
     }
 
@@ -149,11 +151,12 @@ enum DJPlanner {
             return found
         }
 
-        /// Half of the file heard, or nearly all that was left when it came in late in it.
+        /// Half of the file heard, or nearly all that was left when it came in
+        /// late in it: 75 s up to the next drop, 25 of them in the transition.
         var earliest: Double {
             let half = request.entered + out.duration / 2
-            let late = out.musicEnd - 80 * out.beat
-            return max(request.earliestExit, min(half, max(late, request.entered + 75)))
+            let late = out.musicEnd - Double(DJPlanner.longest) * out.beat
+            return max(request.earliestExit, min(half, max(late, request.entered + 50)))
         }
 
         /// Where the bridge would start, the outgoing file's time.

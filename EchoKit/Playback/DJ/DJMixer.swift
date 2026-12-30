@@ -17,7 +17,6 @@ public struct DJMixer: DJMixing {
     }
 
     public func render(_ plan: DJPlan, for request: DJRequest, in directory: URL) async throws -> DJBridge {
-        try Self.afford(plan, in: directory)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         return try await Task.detached(priority: .utility) { [plan] in
             var refusals: [String] = []
@@ -41,15 +40,6 @@ public struct DJMixer: DJMixing {
         return [plan] + others.filter { $0.recipe != plan.recipe }.prefix(3)
     }
 
-    /// Not on a hot device, not on a full disk.
-    private static func afford(_ plan: DJPlan, in directory: URL) throws {
-        let state = ProcessInfo.processInfo.thermalState
-        if state == .serious || state == .critical { throw DJRefusal("the device is hot") }
-        let size = Int64((plan.incoming.duration + 60) * plan.incoming.sampleRate * 4)
-        let parent = directory.deletingLastPathComponent()
-        let free = (try? parent.resourceValues(forKeys: [.volumeAvailableCapacityKey]))?.volumeAvailableCapacity
-        if let free, Int64(free) < size + 200_000_000 { throw DJRefusal("not enough free space") }
-    }
 }
 
 private extension Task where Failure == Error {

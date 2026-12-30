@@ -99,6 +99,12 @@ final class DJRendererTests: XCTestCase {
         XCTAssertLessThanOrEqual(vDSP.maximumMagnitude(channels[0]), 1.0001)
         XCTAssertEqual(Array(channels[0][..<19_000]), Array(x[..<19_000]))
         XCTAssertEqual(gain.min() ?? 0, 1 / 1.4, accuracy: 0.02)
+
+        // A quarter of the rate, off the samples: they read 0.71 of its real height.
+        let tone = (0..<44_100).map { Float(1.3 * sin(Double($0) * .pi / 2 + .pi / 4)) }
+        var hidden = [tone]
+        _ = DJEffects.limit(&hidden, rate: 44_100, top: 1) { _ in 0.95 }
+        XCTAssertEqual(vDSP.maximumMagnitude(hidden[0][4410..<39_690]), 0.707, accuracy: 0.03)
     }
 
     func testStretchKeepsKicksInPlace() throws {

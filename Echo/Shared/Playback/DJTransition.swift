@@ -59,7 +59,7 @@ final class DJTransition {
         var outgoing: (item: AVPlayerItem, bass: BassControl, exit: Double)?
     }
 
-    /// Caches/Monochrome/DJ: at most the file playing and the one to come.
+    /// Caches/Monochrome/DJ: at most the file playing and the one to come, and what was analysed.
     nonisolated static let directory: URL = {
         let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
         let dir = caches.appendingPathComponent("Monochrome/DJ", isDirectory: true)
@@ -67,12 +67,19 @@ final class DJTransition {
         return dir
     }()
 
+    /// The transitions a last launch left: none is played again. The analyses stay.
+    nonisolated static func leftovers() -> [URL] {
+        ((try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? [])
+            .filter { $0.lastPathComponent.hasPrefix("dj-") }
+    }
+
     /// The app's mixer. nil: every pair is left to AutoMix.
     nonisolated static var appMixer: (any DJMixing)? {
         #if DEBUG
         if UserDefaults.standard.bool(forKey: "dj.trivialMixer") { return TrivialMixer() }
         #endif
-        return nil
+        let analyses = directory.appendingPathComponent("analysis", isDirectory: true)
+        return DJMixer { try await DJAnalyzer.cached($0, in: analyses) }
     }
 
     /// A track skipped at once is not worth analysing: seconds before the plan.
@@ -90,6 +97,8 @@ final class DJTransition {
     private var state = State.idle
     private var pair: Pair?
     private var pairSince: TimeInterval = 0
+    /// Seconds left at which AutoMix takes over, set when the pair is first seen there.
+    private var answerBy: Double?
     private var plannedAgain = false
     /// The plan, the render or the hand-over under way.
     private var task: Task<Void, Never>?
@@ -132,12 +141,14 @@ final class DJTransition {
             self.pair = pair
             pairSince = ProcessInfo.processInfo.systemUptime
         }
+        let answerBy = self.answerBy ?? DJSchedule.answerBy(from: remaining)
+        self.answerBy = answerBy
         let stage: DJSchedule.Stage
         switch state {
         case .refused: return false
         case .armed, .bridging: return true
         case .idle:
-            if remaining <= DJSchedule.answerBy { refuse("too close to the end", late: true); return false }
+            if remaining <= answerBy { refuse("too close to the end", late: true); return false }
             let waited = ProcessInfo.processInfo.systemUptime - pairSince
             if waited >= Self.settle || remaining < NextSource.djLead {
                 plan(pair, now: now, entered: entered, trimDB: trimDB)
@@ -156,7 +167,7 @@ final class DJTransition {
                 stage = .ready(exit: bridge.exit)
             }
         }
-        switch DJSchedule.step(stage, now: now, remaining: remaining) {
+        switch DJSchedule.step(stage, now: now, remaining: remaining, answerBy: answerBy) {
         case .wait:
             return true
         case .render:
@@ -167,7 +178,7 @@ final class DJTransition {
             arm(plan, bridge)
             return true
         case .missed:
-            guard !plannedAgain, remaining >= DJSchedule.planAgain else {
+            guard !plannedAgain, remaining >= answerBy + DJSchedule.planAgain else {
                 refuse("exit missed", late: true)
                 return false
             }
@@ -231,11 +242,6 @@ final class DJTransition {
                 let plan = try await mixer.plan(request)
                 guard !Task.isCancelled else { return }
                 self.task = nil
-                // The catalog may not have said how long they are.
-                if let odd = [plan.outgoing, plan.incoming].first(where: { !DJSchedule.lengths.contains($0.duration) }) {
-                    self.refuse("a track of \(Int(odd.duration)) s", late: false)
-                    return
-                }
                 self.state = .planned(plan)
                 log.info("DJ \(plan.recipe.rawValue, privacy: .public): exit \(plan.exit, privacy: .public) s, drop at \(plan.drop, privacy: .public) s of the next, \(plan.beats, privacy: .public)+\(plan.rampBeats, privacy: .public) beats")
             } catch {
@@ -275,7 +281,7 @@ final class DJTransition {
                 }
                 self.task = nil
                 self.state = .ready(plan, bridge)
-                log.info("DJ transition rendered in \((ContinuousClock.now - clock).description, privacy: .public): exit \(bridge.exit, privacy: .public) s, drop at item \(bridge.drop, privacy: .public) s, trim \(bridge.trimDB, privacy: .public) dB")
+                log.info("DJ \(bridge.recipe.rawValue, privacy: .public) rendered in \((ContinuousClock.now - clock).description, privacy: .public): exit \(bridge.exit, privacy: .public) s, drop at item \(bridge.drop, privacy: .public) s, trim \(bridge.trimDB, privacy: .public) dB")
             } catch {
                 guard let self, !Task.isCancelled else { return }
                 self.task = nil
@@ -472,12 +478,14 @@ final class DJTransition {
 
     /// The drop is heard, or jumped to.
     func reachDrop() {
-        guard case .bridging(let plan, let bridge) = state, let item = delegate?.djPlayer.currentItem else { return }
+        guard case .bridging(_, let bridge) = state, let item = delegate?.djPlayer.currentItem else { return }
         stopWatchingDrop()
         state = .idle
         pair = nil
+        answerBy = nil
         plannedAgain = false
-        recent = Array((recent + [plan.recipe]).suffix(10))
+        // The bridge's: another recipe may have stood in for the plan's.
+        recent = Array((recent + [bridge.recipe]).suffix(10))
         delegate?.djDropped(bridge, item: item)
     }
 
@@ -504,6 +512,7 @@ final class DJTransition {
     func seeked() {
         disarm()
         plannedAgain = false
+        answerBy = nil
         if case .refused(late: true) = state { state = .idle }
     }
 
@@ -514,6 +523,7 @@ final class DJTransition {
         stopWatchingDrop()
         state = .idle
         pair = nil
+        answerBy = nil
         plannedAgain = false
     }
 

@@ -200,12 +200,17 @@ enum DJEffects {
     // MARK: Limiter
 
     /// Keeps the sum under a ceiling, given by sample (lower where tracks
-    /// meet: peaks also hide between two samples). The gain is down 3 ms
+    /// meet), and under `top` between the samples too, where the ceiling is
+    /// lower than it: elsewhere the files pass untouched. The gain is down 3 ms
     /// before a peak and comes back within 60 ms. Returns it every
     /// `DJCurve.step` samples (the lowest of each).
-    static func limit(_ channels: inout [[Float]], rate: Double, ceiling: (Int) -> Float) -> [Float] {
+    static func limit(_ channels: inout [[Float]], rate: Double, top: Float = .infinity, ceiling: (Int) -> Float) -> [Float] {
         let n = channels[0].count, step = DJCurve.step
-        var need = [Float](repeating: 1, count: n / step + 1)
+        var need = [Float](repeating: 1, count: n / step + 1), fine = [Float](repeating: 0, count: step)
+        // What a converter draws a quarter, a half and three quarters of the way to the next sample.
+        let between = [0.25, 0.5, 0.75].map { at in
+            (-7...8).map { k in let t = Double(k) - at; return Float(sin(.pi * t) / (.pi * t) * (0.5 + 0.5 * cos(.pi * t / 8.5))) }
+        }
         for c in channels.indices {
             channels[c].withUnsafeBufferPointer { p in
                 for b in need.indices where b * step < n {
@@ -213,6 +218,12 @@ enum DJEffects {
                     vDSP_maxmgv(p.baseAddress! + b * step, 1, &peak, vDSP_Length(min(step, n - b * step)))
                     let ceiling = ceiling(b * step)
                     if peak > ceiling { need[b] = min(need[b], ceiling / peak) }
+                    guard ceiling < top, peak > 0.75 * top, b * step >= 8, (b + 1) * step + 8 <= n else { continue }
+                    let hidden = between.map { taps -> Float in
+                        vDSP_conv(p.baseAddress! + b * step - 7, 1, taps, 1, &fine, 1, vDSP_Length(step), vDSP_Length(taps.count))
+                        return vDSP.maximumMagnitude(fine)
+                    }.max() ?? 0
+                    if hidden > top { need[b] = min(need[b], top / hidden) }
                 }
             }
         }

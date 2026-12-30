@@ -67,6 +67,6 @@ struct DJFixture {
     static func pair(in directory: URL) throws -> (outgoing: DJFixture, incoming: DJFixture) {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         return (try DJFixture(bpm: 154, beats: 264, kicks: [0..<32, 64..<264], drop: 64, note: 55, in: directory, name: "outgoing"),
-                try DJFixture(bpm: 156, beats: 232, kicks: [64..<232], drop: 64, note: 65, in: directory, name: "incoming"))
+                try DJFixture(bpm: 156, beats: 240, kicks: [64..<240], drop: 64, note: 65, in: directory, name: "incoming"))
     }
 }

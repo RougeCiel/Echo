@@ -59,9 +59,13 @@ enum DJCheck {
         func at(_ beats: Range<Int>) -> [Double] { plan.kicks(in: beats).map { clock.sample($0) + Double(take.drop) } }
         let meeting = plan.meeting, after = meeting.theirs.map { clock.sample(Double($0)) + Double(take.drop) }
         let both: Range<Int>? = plan.recipe == .loopRide ? -plan.beats..<(-4) : plan.recipe == .doubleDrop ? 0..<28 : nil
+        var doubled = 0
         for click in [false, true] {
             let a = DJAttacks(take.outgoing, rate: clock.rate, click: click), b = DJAttacks(take.incoming, rate: clock.rate, click: click)
             let reach = 0.02 * clock.rate, most = click ? 3.2 : 2.5
+            // In the thump and in the click.
+            doubled += a.doubled(at(meeting.ours), within: reach) ? 1 : 0
+            if doubled == 2 { return ["two attacks on each kick"] }
             if !click, let ours = a.offset(at(meeting.ours), within: reach) {
                 // A third of them elsewhere: a kick with two attacks, or none that is sharp.
                 let near = at(meeting.ours).filter { beat in a.near(beat, within: reach).map { abs($0 - beat - ours) < 3 * ms } ?? false }
@@ -115,10 +119,10 @@ enum DJCheck {
         if lift < -0.4 || lift > 1.1 { faults.append(String(format: "drop %+.1f LU against the outgoing", lift)) }
         if after - before < 3.3 { faults.append(String(format: "no tension, only %.1f LU under the drop", after - before)) }
         var silent = 0
-        let mono = s.mono, quarter = Int(take.clock.beat / 4)
+        let mono = s.mono
         for n in -take.plan.beats * 4..<0 {
-            let at = take.drop + Int(take.clock.sample(Double(n) / 4))
-            silent = DJEffects.dB(DJEffects.energy(mono, at, at + quarter)) < -30 ? silent + 1 : 0
+            let from = take.drop + Int(take.clock.sample(Double(n) / 4)), to = take.drop + Int(take.clock.sample(Double(n + 1) / 4))
+            silent = DJEffects.dB(DJEffects.energy(mono, from, to)) < -29 ? silent + 1 : 0
             if silent == 5 { faults.append("silence at beat \(n / 4)"); break }
         }
         return faults

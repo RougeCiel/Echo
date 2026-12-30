@@ -12,12 +12,9 @@ public enum DJAnalyzer {
         try analyse(url, voice: true)
     }
 
-    /// Longer files are DJ sets or podcasts.
-    static let longest = 900.0
-
     static func analyse(_ url: URL, voice: Bool) throws -> DJTrack {
         guard let source = DJAudioSource(url) else { throw DJRefusal("unreadable file") }
-        guard source.announced < longest else { throw DJRefusal("too long") }
+        guard source.announced <= DJSchedule.lengths.upperBound else { throw DJRefusal("too long") }
         guard let e = try DJEnvelopes.read(url), e.duration > 45 else { throw DJRefusal("too short") }
         let finder = DJGridFinder(e)
         guard let grid = try finder.grid(source) else { throw DJRefusal("no steady beat") }

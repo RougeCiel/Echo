@@ -127,6 +127,16 @@ final class DJPlayerTests: XCTestCase {
         XCTAssertEqual(step(.ready(exit: 380), 300), .wait)
     }
 
+    func testAShortTrackHasItsChance() {
+        XCTAssertEqual(DJSchedule.answerBy(from: 300), 125)
+        // Entered on its drop with 110 s to go: half a minute to be ready.
+        let answerBy = DJSchedule.answerBy(from: 110)
+        XCTAssertEqual(answerBy, 80)
+        XCTAssertEqual(DJSchedule.step(.planned(exit: 90), now: 42, remaining: 108, answerBy: answerBy), .render)
+        XCTAssertEqual(DJSchedule.step(.rendering(exit: 90), now: 70, remaining: 80, answerBy: answerBy), .giveUp)
+        XCTAssertEqual(DJSchedule.answerBy(from: 70), 60)
+    }
+
     func testTracksLeftToAutoMix() {
         let file = URL(fileURLWithPath: "/a.m4a"), stream = URL(string: "http://127.0.0.1/a")!
         func track(_ seconds: Double) -> Track { Track(id: "1", title: "A", artists: [], duration: seconds) }
@@ -137,7 +147,7 @@ final class DJPlayerTests: XCTestCase {
         XCTAssertFalse(refused(300, 300))
         XCTAssertFalse(refused(300, 0))
         XCTAssertTrue(refused(89, 300))
-        XCTAssertTrue(refused(300, 901))
+        XCTAssertTrue(refused(300, 601))
         XCTAssertTrue(refused(300, 300, from: stream))
         XCTAssertTrue(refused(300, 300, to: stream))
     }

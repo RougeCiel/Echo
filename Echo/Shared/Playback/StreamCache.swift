@@ -115,7 +115,7 @@ final class StreamCache {
         }
         let dir = Self.directory
         // Listed now: one rendered since the launch stays.
-        let transitions = (try? FileManager.default.contentsOfDirectory(atPath: DJTransition.directory.path)) ?? []
+        let transitions = DJTransition.leftovers()
         DispatchQueue.global(qos: .utility).async {
             let fm = FileManager.default
             for name in (try? fm.contentsOfDirectory(atPath: dir.path)) ?? [] where !Self.isTorrentFolder(name) {
@@ -126,7 +126,7 @@ final class StreamCache {
                 try? fm.removeItem(at: parent.appendingPathComponent(name))
             }
             // AutoMix DJ's transitions of the last launch: none is played again.
-            for name in transitions { try? fm.removeItem(at: DJTransition.directory.appendingPathComponent(name)) }
+            for file in transitions { try? fm.removeItem(at: file) }
             Task { @MainActor in self.prune(inUse: []) }
         }
     }

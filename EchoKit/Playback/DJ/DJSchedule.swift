@@ -3,13 +3,18 @@ import Foundation
 /// When each step of a DJ transition happens, and which tracks may have one.
 /// Pure logic, in seconds of the outgoing file.
 public enum DJSchedule {
-    /// AutoMix analyses the last two minutes: a transition not rendered with
-    /// this much left is given up, so that AutoMix keeps its whole window.
-    public static let answerBy: Double = 125
+    /// Seconds left at which a transition not rendered is given up. AutoMix
+    /// analyses the last two minutes: it keeps its whole window. When less was
+    /// left from the start (a short track, or one entered on its drop), DJ has
+    /// `chance` seconds, and AutoMix never less than `shortest`.
+    public static func answerBy(from remaining: Double) -> Double { min(window, max(shortest, remaining - chance)) }
+    public static let window: Double = 125
+    public static let chance: Double = 30
+    public static let shortest: Double = 60
     /// The render starts this long before the exit: earlier, a skip or a queue
     /// edit would waste it.
     public static let renderLead: Double = 75
-    /// …or this long before `answerBy`, for an exit near the end.
+    /// …or this long before AutoMix's turn, for an exit near the end.
     public static let renderMargin: Double = 40
     /// Not rendered this close to the exit: given up.
     public static let giveUpLead: Double = 8
@@ -24,9 +29,10 @@ public enum DJSchedule {
     public static let startLead: Double = 2.5
     /// No exit sooner than this after the plan is asked for.
     public static let planLead: Double = 20
-    /// Left at the least to plan a second time after a missed exit.
-    public static let planAgain: Double = answerBy + 15
-    public static let lengths: ClosedRange<Double> = 90...(15 * 60)
+    /// Left before AutoMix's turn, at the least, to plan a second time after a missed exit.
+    public static let planAgain: Double = 15
+    /// Shorter ones are excerpts, longer ones would take over 100 MB once rendered.
+    public static let lengths: ClosedRange<Double> = 90...600
 
     public enum Stage: Equatable, Sendable {
         case planning
@@ -44,7 +50,7 @@ public enum DJSchedule {
     }
 
     /// What to do at `now`, with `remaining` seconds left.
-    public static func step(_ stage: Stage, now: Double, remaining: Double) -> Step {
+    public static func step(_ stage: Stage, now: Double, remaining: Double, answerBy: Double = window) -> Step {
         switch stage {
         case .planning:
             return remaining <= answerBy ? .giveUp : .wait

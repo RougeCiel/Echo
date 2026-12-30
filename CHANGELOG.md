@@ -8,7 +8,9 @@
 - **Mode de transition AutoMix DJ.** Réglages › Lecture › Transitions propose Fondu, AutoMix ou AutoMix DJ, sur iPhone, iPad, Mac et Apple TV. L'ancien réglage AutoMix est repris.
   - La transition est préparée à l'avance dans un seul fichier (`Caches/Monochrome/DJ`, deux au plus, vidé au lancement), puis lancée pendant que le titre en cours s'efface en 20 ms.
   - Le titre affiché, les paroles, les statistiques et le scrobble changent au drop. Suivant pendant la transition va droit au drop ; un retour en arrière rouvre le titre en cours.
-  - Les sets, les titres en flux ou tirés d'une image disque, et ceux de moins de 90 s ou de plus de 15 min restent à AutoMix. AutoMix prend aussi la main si la transition n'est pas prête 125 s avant la fin.
+  - Les sets, les titres en flux ou tirés d'une image disque, et ceux de moins de 90 s ou de plus de 10 min restent à AutoMix. AutoMix prend aussi la main si la transition n'est pas prête 125 s avant la fin (jusqu'à 60 s avant la fin pour un titre court).
+  - Huit façons de passer d'un titre à l'autre : échange de basses sur le drop, boucles de plus en plus courtes, voix annoncée, boucle du titre suivant, réponses entre les deux titres, sortie en écho, double drop et faux drop. Jamais deux fois la même d'affilée.
+  - Chaque transition est contrôlée avant d'être jouée (calage des kicks, une seule basse, niveau du drop). Un défaut, et une autre est essayée, puis AutoMix. Les analyses sont gardées dans `Caches/Monochrome/DJ/analysis` (100 titres).
   - Ce que le DJ coupe au début ou à la fin d'un titre ne compte pas comme un abandon dans les mix.
 - **Bouton « Enchaîner ».** Il est à côté d'« Aléatoire » sur les playlists, les listes de titres, les playlists Deezer, les téléchargements, les mix du jour et « J'ai envie de… ». Les titres sont rangés par tempo (le double et la moitié comptent comme proches) et par énergie, en vague, sans saut brusque. Le tempo vient de Deezer quand il le donne, sinon des analyses de l'AutoMix. Il est gardé dans `track-tempo.json`.
 - Les mix du jour tiennent aussi compte du tempo dans leur ordre.

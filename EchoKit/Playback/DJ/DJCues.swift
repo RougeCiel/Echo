@@ -67,6 +67,8 @@ struct DJCues {
         }
         return onPhrase(starts).compactMap { n in
             var before = n, after = n
+            // Moved to its phrase: the kicks of the pickup are not the end of the break.
+            while before > n - 4, before > 0, kick[before - 1] { before -= 1 }
             while before > 0, kicks((before - 4)..<before) < 3 { before -= 1 }
             while before > 0, !kick[before - 1] { before -= 1 }
             // The bar without a kick that ends a phrase does not end the run.

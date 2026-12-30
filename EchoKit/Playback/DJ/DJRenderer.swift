@@ -114,12 +114,19 @@ enum DJRenderer {
 
         // Levels, in the file's own: the player's tap applies the incoming's gain to all of it.
         let base = request.outgoingGain / max(1e-4, request.incomingGain) * DJEffects.gain(Double(request.outgoingTrimDB))
-        let trimDB = trim(plan, request: request), trim = DJEffects.gain(trimDB)
+        var trimDB = trim(plan, request: request)
         guard plan.outgoing.peak * base < 1.99 else { throw DJRefusal("outgoing too loud beside the incoming") }
 
         // The incoming around its drop.
         let ahead = Int(-clock.sample(-Double(max(16, plan.beats)))) + 4096
         let inWindow = try incoming.read(source - ahead, ahead + max(seam, Int(33 * clock.beat)) + 4096)
+
+        // Its beat as loud as the outgoing's or a hair over: the outgoing is ridden to it, then what is too much is taken off the incoming.
+        let ourLevel = try groove(plan.outgoing, outgoing, rate: rate) + DJEffects.dB(base * base)
+        let theirLevel = loudness(inWindow, zero: source, step: clock.beat, beats: (0..<16).map(Double.init), rate: rate)
+        trimDB = max(lowestTrim, min(trimDB, ourLevel + highestRide + 0.5 - theirLevel))
+        let trim = DJEffects.gain(trimDB), ride = min(highestRide, max(-5, theirLevel + trimDB - ourLevel - 0.5))
+        let settled = abs(ride) < 0.1 ? 0 : ride
 
         // The outgoing up to its last beat heard.
         var warp = Warp(plan: plan, tempo: tempo, clock: clock)
@@ -130,7 +137,9 @@ enum DJRenderer {
         // Both files' kicks, by the same measure: a beat may sit some milliseconds before its kick, on either side.
         let heard = DJAttacks(raw.mono, rate: rate), coming = DJAttacks(inWindow.mono, rate: rate)
         let reach = 0.02 * rate
-        let theirs = coming.offset((0..<16).map { Double($0) * clock.beat - Double(inWindow.start - source) }, within: reach)
+        let entering = { (beats: Int) in (0..<beats).map { Double($0) * clock.beat - Double(inWindow.start - source) } }
+        // A crash over the first bars: more of them.
+        let theirs = coming.offset(entering(16), within: reach) ?? coming.offset(entering(32), within: reach)
         // Where they will be heard with the incoming's: before the drop, or after a double one.
         let listened = plan.recipe == .doubleDrop ? 0..<28 : -max(28, plan.beats)..<(-4)
         let ours = heard.offset(listened.map { warp.source(clock.sample(Double($0))) - Double(raw.start) }.filter { $0 > 0 }, within: reach)
@@ -168,13 +177,7 @@ enum DJRenderer {
         let rampStart = Int(warp.rampStart.rounded(.up)), start = quiet - warp.whole, count = seam - start
         raw.channels = [[], []]
 
-        // Its beat, as loud as the incoming's or a hair under.
-        let theirLevel = loudness(inWindow, zero: source, step: clock.beat, beats: (0..<16).map(Double.init), rate: rate) + trimDB
         let settledFrom = clock.sample(-Double(plan.beats + DJPlanner.steady(plan.recipe)))
-        var ourLevel = try groove(plan.outgoing, outgoing, rate: rate)
-        ourLevel += DJEffects.dB(base * base)
-        let ride = min(1.5, max(-4, theirLevel - ourLevel - 0.5))
-        let settled = abs(ride) < 0.1 ? 0 : ride
 
         var voice: DJVoice.Take?
         if plan.recipe == .vocalTease {
@@ -232,7 +235,7 @@ enum DJRenderer {
         let ceiling = min(1.98, max(plan.outgoing.peak * base, plan.incoming.peak * trim))
         let busy = ceiling * 0.79, meet = Int(clock.sample(-Double(plan.beats))) - start, quietUntil = rampStart - start
         settle(&mix, &stems, under: busy, before: -start, beats: plan.beats, clock: clock)
-        let limiter = DJEffects.limit(&mix, rate: rate) { at in
+        let limiter = DJEffects.limit(&mix, rate: rate, top: ceiling) { at in
             // Untouched at both ends: each file's own peaks pass.
             if at < quietUntil || at >= -512 - start && plan.recipe != .doubleDrop || at >= Int(32 * clock.beat) - start { return ceiling }
             return at < meet ? ceiling * 0.92 : at >= -512 - start ? ceiling * 0.85 : busy
@@ -275,6 +278,9 @@ enum DJRenderer {
         }
         return levels.isEmpty ? Double(track.groove) : 10 * log10(levels.reduce(0, +) / Double(levels.count))
     }
+
+    /// The outgoing is never turned up more than that before the drop, nor the incoming down more for its whole file, in dB.
+    private static let highestRide = 1.0, lowestTrim = -5.0
 
     /// The incoming's gain for its whole file: every track's beat at the same
     /// level, unless ReplayGain already sees to it, and never far over the outgoing.
