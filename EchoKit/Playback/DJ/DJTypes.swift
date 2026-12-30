@@ -178,7 +178,7 @@ public enum DJRecipe: String, Codable, CaseIterable, Sendable {
     case vocalTease
     /// The incoming beat looped under the outgoing, as from a third deck.
     case loopRide
-    /// The two tracks answer each other by hot cues.
+    /// The incoming answers by hot cues over the beat of the outgoing.
     case hotCueTrade
     /// The outgoing leaves in an echo at the incoming tempo: any tempo gap.
     case echoOut
@@ -188,7 +188,7 @@ public enum DJRecipe: String, Codable, CaseIterable, Sendable {
     case fakeDrop
     /// The outgoing's own break and build, and the incoming's drop where its own would come: any tempo gap.
     case dropSwap
-    /// The outgoing record stopped by hand, its pitch falling, then the drop: any tempo gap.
+    /// The outgoing record braked by hand for a beat, its pitch falling into the drop: any tempo gap.
     case brake
 }
 

@@ -49,11 +49,12 @@ enum DJPlanner {
         case .dropSwap: 18
         // Suits nearly any pair: its weight keeps it from being heard all the time.
         case .rollSlam: 11
-        case .loopRide: 14
-        case .hotCueTrade: 10
+        case .loopRide: 18
+        case .hotCueTrade: 8
         // Seldom possible: taken when it is.
         case .doubleDrop: 24
-        case .fakeDrop, .brake: 6
+        case .fakeDrop: 6
+        case .brake: 4
         case .echoOut: 3
         }
     }
@@ -285,8 +286,8 @@ enum DJPlanner {
             case .loopRide: [32, 64]
             case .rollSlam: [16, 32]
             case .vocalTease: [32, 48]
-            case .echoOut, .brake: [12]
-            case .dropSwap: [16]
+            case .echoOut: [12]
+            case .dropSwap, .brake: [16]
             case .hotCueTrade: [32]
             // The two builds as long as the incoming's allows.
             case .doubleDrop: [16, 32]
@@ -338,20 +339,19 @@ enum DJPlanner {
                 return tempo.rate == nil ? 3 : 1
             case .brake:
                 guard plan.kicks(-28, -4) >= 0.8, plan.kicks(-6, 0) >= 0.8 else { return nil }
-                return tempo.rate == nil ? 2 : 1
+                // Two tempos: the stop alone hides the change.
+                guard tempo.rate != nil else { return 1 }
+                // Without a build to carry the fall, it would be a hole; under two bars of it, the next track comes in all at once.
+                return plan.build >= 8 && !atOdds && !voices(plan, drop, -Int(plan.build), -1) ? clash : nil
             case .loopRide:
                 guard let hook = DJPlanner.hook(inc, after: drop.time), exit.hold == 0, plan.kicks(-b, -b / 2) >= 0.85, !voices(plan, drop, -16, -1),
                       incomingKick(drop, -16, 0) <= 0.1, plan.voice(-b / 2, 0) < voiced else { return nil }
                 // Best when the outgoing breaks down as the loop takes over.
                 return (plan.kicks(-b / 2, 0) < 0.3 ? 2 : hook.score > 0.8 ? 1.2 : 1) * clash
             case .hotCueTrade:
-                guard abs(tempo.gap) <= 0.06, kicks >= 0.9, incomingVoice(drop, 0, 8) < voiced,
-                      DJScore.trades.joined().allSatisfy({ cue, long in
-                          // Neither cut off nor taken back in the middle of a word.
-                          let back = cue + long
-                          return plan.voice(cue - 1, cue) < voiced && min(plan.voice(back - 1, back), plan.voice(back, back + 1)) < voiced
-                      }) else { return nil }
-                return 1
+                // Its melody comes back several times over the other's: never in a key at odds with it.
+                guard abs(tempo.gap) <= 0.06, kicks >= 0.9, incomingVoice(drop, 0, 4) < voiced, !atOdds else { return nil }
+                return clash
             case .fakeDrop:
                 guard drop.breakBeats >= n - 2, plan.kicks(-b, -16) >= 0.85, incomingVoice(drop, 0, 4) < voiced, !voices(plan, drop, -n, -16) else { return nil }
                 return clash
@@ -368,6 +368,9 @@ enum DJPlanner {
             // A fifth apart and one minor, the other major: further than it looks.
             return min(d, 12 - d) + (d != 0 && a.minor != b.minor ? 1 : 0)
         }
+
+        /// Further apart than any two tracks heard together to good effect so far.
+        private var atOdds: Bool { keysApart.map { $0 > 4 } ?? false }
 
         private func range(_ drop: DJDrop, _ from: Double, _ to: Double) -> Range<Int> {
             let a = Int((inc.beat(at: drop.time) + from + 0.01).rounded())
