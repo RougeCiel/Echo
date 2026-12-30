@@ -178,6 +178,33 @@ final class DJPlannerTests: XCTestCase {
         XCTAssertTrue(alone.allSatisfy { $0.bare == 64 }, "\(alone.map(\.bare))")
     }
 
+    /// A rise is played under an end without life only: one whose beat ran up to its last four bars leads to the drop by itself.
+    func testDropSwapPushesOnlyASlackEnd() throws {
+        func lanes(_ silent: Int, _ level: Float) throws -> (DJPlan, [DJLane]) {
+            var out = Self.track(bpm: 156, kicks: [0..<384 - silent, 384..<600], drops: [(384, silent)])
+            out.bands = out.kick.map { $0 ? [-8, -20, -20, -20, -20] : [-40, level, level, level, level] }
+            let plan = DJPlan(recipe: .dropSwap, drop: inc.drops[0].time, target: out.time(ofBeat: 384), beats: 16, rampBeats: 32, exit: 100, outgoing: out, incoming: inc, seed: 1)
+            return (plan, DJScore.lanes(plan, open: -54, roll: nil, phrase: nil))
+        }
+        for (silent, level) in [(16, -30), (48, -14)] as [(Int, Float)] {
+            let (plan, lanes) = try lanes(silent, level)
+            XCTAssertFalse(plan.isSlack)
+            XCTAssertTrue(lanes.allSatisfy { $0.drive == nil && !$0.follows }, "\(silent)")
+        }
+        let (plan, lanes) = try lanes(48, -30)
+        XCTAssertTrue(plan.isSlack)
+        let kick = try XCTUnwrap(lanes.first { $0.follows }), hits = kick.cuts.map(\.at)
+        XCTAssertEqual(kick.deck, .outgoing)
+        XCTAssertTrue(kick.cuts.allSatisfy { $0.from == plan.knock })
+        // Closer and closer, nothing in the last half beat.
+        let gaps = zip(hits.dropFirst(), hits).map { $0 - $1 }
+        XCTAssertEqual(gaps, gaps.sorted(by: >))
+        XCTAssertEqual(Set(gaps), [2, 1, 0.5, 0.25])
+        XCTAssertLessThanOrEqual(kick.cuts.map { $0.at + $0.beats }.max() ?? 0, -0.5)
+        XCTAssertGreaterThan(value(lanes[0].drive, -2), 6)
+        XCTAssertLessThan(value(kick.low, -3), -20)
+    }
+
     /// Both drops at once up to 6 % apart, no further.
     func testDoubleDropWithinSixPercent() {
         let out = Self.track(bpm: 150, kicks: [0..<384, 416..<600], drops: [(416, 32)])

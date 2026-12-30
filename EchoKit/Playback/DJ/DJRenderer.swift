@@ -101,6 +101,8 @@ struct DJTake {
     var edits: [Int] = []
     /// Beats where the outgoing's kick comes from elsewhere in it: a loop, a held ending.
     var looped: [Double] = []
+    /// Those of a kick laid alone under its break.
+    var knocks: [Double] = []
 }
 
 /// Makes a plan heard: the lanes of `DJScore`, mixed in one file.
@@ -246,6 +248,7 @@ enum DJRenderer {
             let a = max(start, Int(clock.sample(first)) - 512), b = min(seam, Int(clock.sample(max(final, lane.sends.map(\.until).max() ?? final))) + 512)
             for c in 0..<2 {
                 var x = try deck.assemble(lane, channel: c, from: a, to: b)
+                if let drive = lane.drive { DJEffects.drive(&x, amount: drive, start: a, clock: clock) }
                 DJEffects.equalize(&x, low: lane.low, mid: lane.mid, high: lane.high, start: a, clock: clock)
                 if let highPass = lane.highPass { DJEffects.highPass(&x, cutoff: highPass, start: a, clock: clock) }
                 DJEffects.fade(&x, gainDB: lane.gain, start: a, clock: clock)
@@ -288,8 +291,9 @@ enum DJRenderer {
         let take = DJTake(plan: plan, clock: clock, drop: -start, seam: count, source: source, mix: mix, outgoing: stems[0], incoming: stems[1],
                           voice: stems[2], effects: stems[3], limiter: limiter, outgoingGain: base, incomingGain: trim, ride: settled, groove: ourLevel + settled, usual: ourLevel,
                           untouched: rampStart - start,
-                          edits: Set(lanes.flatMap { $0.cuts.flatMap { [$0.at, $0.at + $0.beats] } }.map { Int(clock.sample($0).rounded()) - start }).sorted(),
-                          looped: lanes.filter { $0.deck == .outgoing }.flatMap(\.cuts).flatMap { plan.looped($0) })
+                          edits: Set(lanes.flatMap { lane in lane.cuts.flatMap { [$0.at, $0.at + $0.beats] }.map { Int(deck.place($0, in: lane).rounded()) - start } }).sorted(),
+                          looped: lanes.filter { $0.deck == .outgoing && !$0.follows }.flatMap(\.cuts).flatMap { plan.looped($0) },
+                          knocks: lanes.filter(\.follows).flatMap(\.cuts).map(\.at).filter { $0 == $0.rounded() })
         let bridge = DJBridge(recipe: plan.recipe, file: request.incoming, exit: Double(quiet) / rate, drop: Double(-start) / rate,
                               verbatim: Double(count) / rate, shift: Double(source + start) / rate, trimDB: Float(trimDB),
                               outgoingTimes: times(plan, warp: warp, start: start, clock: clock))
@@ -498,6 +502,14 @@ enum DJRenderer {
             return t + Double(whole) + rest * (2 * u / ramp - u * u / ramp / ramp) + (rate - 1) * u * u / (2 * ramp)
         }
 
+        /// When one of its beats is heard, those of the timeline once at the incoming's tempo.
+        func time(ofBeat n: Double) -> Double {
+            guard n * beat < overlap * rate else { return n * beat / rate }
+            var a = min(rampStart, zero + n * beat - Double(whole)) - 1, b = overlap
+            for _ in 0..<50 { if source((a + b) / 2) < zero + n * beat { a = (a + b) / 2 } else { b = (a + b) / 2 } }
+            return (a + b) / 2
+        }
+
         func bend(_ raw: DJWindow, from: Int, count: Int, attacks: [Int]) -> [DJSamples] {
             let shift = Double(raw.start)
             if rate == 1, rest == 0 { return raw.channels.map { DJSamples($0[from + whole - raw.start..<from + whole - raw.start + count]) } }
@@ -532,12 +544,17 @@ enum DJRenderer {
             self.click = click
         }
 
+        /// The sample a beat of a lane falls on.
+        func place(_ beat: Double, in lane: DJLane) -> Double {
+            lane.follows && beat < -Double(plan.beats + plan.steady) && clock.before == nil ? warp.time(ofBeat: beat) : clock.sample(beat)
+        }
+
         /// The cuts of a lane one after the other, joined over 3 ms just before each beat.
         func assemble(_ lane: DJLane, channel c: Int, from a: Int, to b: Int) throws -> DJSamples {
             var out = DJSamples(zeros: b - a)
             let lead = Int(clock.lead), fade = Int(clock.fade)
             for cut in lane.cuts {
-                let at = Int(clock.sample(cut.at).rounded()), end = Int(clock.sample(cut.at + cut.beats).rounded())
+                let at = Int(place(cut.at, in: lane).rounded()), end = Int(place(cut.at + cut.beats, in: lane).rounded())
                 let begin = max(a, at - lead - fade), stop = min(b, end - lead)
                 guard stop > begin else { continue }
                 var (window, shift) = try material(lane.deck, cut: cut, at: at)
