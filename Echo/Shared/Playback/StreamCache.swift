@@ -114,6 +114,8 @@ final class StreamCache {
             await YouTubeAudioFiles.shared.launchCleanup()
         }
         let dir = Self.directory
+        // Listed now: one rendered since the launch stays.
+        let transitions = (try? FileManager.default.contentsOfDirectory(atPath: DJTransition.directory.path)) ?? []
         DispatchQueue.global(qos: .utility).async {
             let fm = FileManager.default
             for name in (try? fm.contentsOfDirectory(atPath: dir.path)) ?? [] where !Self.isTorrentFolder(name) {
@@ -123,6 +125,8 @@ final class StreamCache {
             for name in (try? fm.contentsOfDirectory(atPath: parent.path)) ?? [] where name.hasPrefix("purged-") {
                 try? fm.removeItem(at: parent.appendingPathComponent(name))
             }
+            // AutoMix DJ's transitions of the last launch: none is played again.
+            for name in transitions { try? fm.removeItem(at: DJTransition.directory.appendingPathComponent(name)) }
             Task { @MainActor in self.prune(inUse: []) }
         }
     }

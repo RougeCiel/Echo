@@ -142,6 +142,17 @@ public enum NextSource {
     /// With AutoMix: its analysis reads the last two minutes of the outgoing
     /// track, where a techno outro's mix may start well before the end.
     public static let autoMixLead: TimeInterval = 110
+    /// With AutoMix DJ: both files are analysed whole, then the transition is
+    /// rendered, all before AutoMix's own window.
+    public static let djLead: TimeInterval = 200
+
+    private static func lead(crossfade: TimeInterval, mode: TransitionMode) -> TimeInterval {
+        switch mode {
+        case .fade: return max(0, crossfade) + youtubeLead
+        case .automix: return autoMixLead
+        case .dj: return djLead
+        }
+    }
 
     /// Time left for a backup's lookup and download, on top of the lead it is taken at.
     public static let backupBuildTime: TimeInterval = 60
@@ -150,11 +161,10 @@ public enum NextSource {
     /// torrent playing still downloads its file (the bandwidth is its), until
     /// `backupBuildTime` before the backup may be taken. `remaining` unknown: waits.
     public static func backupMayDownload(streamingTorrent: Bool, currentFileComplete: Bool, remaining: TimeInterval?,
-                                         crossfade: TimeInterval, automix: Bool) -> Bool {
+                                         crossfade: TimeInterval, mode: TransitionMode) -> Bool {
         guard streamingTorrent, !currentFileComplete else { return true }
         guard let remaining else { return false }
-        let lead = automix ? autoMixLead : max(0, crossfade) + youtubeLead
-        return remaining <= lead + backupBuildTime
+        return remaining <= lead(crossfade: crossfade, mode: mode) + backupBuildTime
     }
 
     /// `torrentPlanned`: the next track has a torrent prepared, or its search
@@ -163,14 +173,13 @@ public enum NextSource {
     /// this one ends, its backup not taken. `remaining`: seconds left in the
     /// current track (nil: unknown).
     public static func pick(offline: Bool, torrentPlanned: Bool, torrentInImage: Bool = false, torrentReady: Bool,
-                            youtubeReady: Bool, remaining: TimeInterval?, crossfade: TimeInterval, automix: Bool) -> Pick {
+                            youtubeReady: Bool, remaining: TimeInterval?, crossfade: TimeInterval, mode: TransitionMode) -> Pick {
         if offline { return .offline }
         if torrentInImage { return .wait }
         if torrentReady { return .torrent }
         guard youtubeReady else { return .wait }
         guard torrentPlanned else { return .youtube }
         guard let remaining else { return .wait }
-        let lead = automix ? autoMixLead : max(0, crossfade) + youtubeLead
-        return remaining <= lead ? .youtube : .wait
+        return remaining <= lead(crossfade: crossfade, mode: mode) ? .youtube : .wait
     }
 }

@@ -5,6 +5,11 @@
 ### Ajouts
 - **La lecture survit à une fermeture.** La file, le titre en cours, la position, l'aléatoire et la radio sont gardés dans `playback-state.json`. Au lancement, Echo reprend en pause, sans réseau. Le premier appui sur Lecture repart au même endroit. La sauvegarde a lieu à chaque changement, toutes les 10 s pendant la lecture et au passage en arrière-plan.
 - **Sets YouTube.** La recherche montre une étagère « Sets · YouTube » : vidéos de 20 min à 6 h, avec miniature, chaîne et nombre de vues. Un set se lit en flux HLS, audio seul. Il ne passe ni par les torrents, ni par la fabrication d'un fichier, ni par l'AutoMix. Il reste hors des mix, des goûts et des scrobbles.
+- **Mode de transition AutoMix DJ.** Réglages › Lecture › Transitions propose Fondu, AutoMix ou AutoMix DJ, sur iPhone, iPad, Mac et Apple TV. L'ancien réglage AutoMix est repris.
+  - La transition est préparée à l'avance dans un seul fichier (`Caches/Monochrome/DJ`, deux au plus, vidé au lancement), puis lancée pendant que le titre en cours s'efface en 20 ms.
+  - Le titre affiché, les paroles, les statistiques et le scrobble changent au drop. Suivant pendant la transition va droit au drop ; un retour en arrière rouvre le titre en cours.
+  - Les sets, les titres en flux ou tirés d'une image disque, et ceux de moins de 90 s ou de plus de 15 min restent à AutoMix. AutoMix prend aussi la main si la transition n'est pas prête 125 s avant la fin.
+  - Ce que le DJ coupe au début ou à la fin d'un titre ne compte pas comme un abandon dans les mix.
 - **Bouton « Enchaîner ».** Il est à côté d'« Aléatoire » sur les playlists, les listes de titres, les playlists Deezer, les téléchargements, les mix du jour et « J'ai envie de… ». Les titres sont rangés par tempo (le double et la moitié comptent comme proches) et par énergie, en vague, sans saut brusque. Le tempo vient de Deezer quand il le donne, sinon des analyses de l'AutoMix. Il est gardé dans `track-tempo.json`.
 - Les mix du jour tiennent aussi compte du tempo dans leur ordre.
 - **Tempo mesuré par Echo.** Deezer ne donne presque jamais le BPM de la techno (3 titres sur 257 vérifiés). Echo mesure donc lui-même le tempo et l'énergie sur l'extrait de 30 s de Deezer, une seule fois par titre, en Wi-Fi seulement (environ 500 Ko). Un tempo lu aux deux tiers est corrigé (103 devient 155), et un tempo lu à la moitié compte comme le vrai.
@@ -32,5 +37,8 @@
 - **AutoMix.** Le premier drop du titre suivant et la fin du dernier pic du titre en cours tombent sur le changement de basses, calés sur les mesures. Fini le silence après la transition et le titre suivant qui repart mou.
 
 ### Corrections
+- Un appel reçu juste avant une transition AutoMix ne laisse plus le titre suivant démarrer pendant l'appel.
+- Le volume réglé dans Echo s'applique aussi pendant les secondes qui précèdent une transition.
+- La durée affichée d'un titre ralenti par AutoMix est celle de son fichier.
 - En boucle ne disparaît plus en début de mois.
 - La barre de volume marche avec une sortie Bluetooth sur iPad. Si le système refuse, Echo règle son propre niveau.

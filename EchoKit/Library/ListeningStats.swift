@@ -15,6 +15,9 @@ public struct ListeningStats: Codable, Equatable, Sendable {
         public var hours: [TimeInterval] = Array(repeating: 0, count: 24)
         /// The days of the month something was heard.
         public var days: Set<Int> = []
+        /// Seconds per track id that a DJ transition left out: the listener
+        /// did not skip them. Never part of the time heard.
+        public var mixedOut: [String: TimeInterval]?
 
         public init() {}
     }
@@ -58,6 +61,16 @@ public struct ListeningStats: Codable, Equatable, Sendable {
         var month = months[key] ?? Month()
         month.plays[track.id, default: 0] += 1
         month.days.insert(calendar.component(.day, from: date))
+        months[key] = month
+    }
+
+    /// What a DJ transition left out of `track` (its start, or its end).
+    public mutating func mixedOut(_ track: Track, seconds: TimeInterval, at date: Date, calendar: Calendar = .current) {
+        guard seconds > 0 else { return }
+        remember(track)
+        let key = Self.monthKey(date, calendar: calendar)
+        var month = months[key] ?? Month()
+        month.mixedOut = (month.mixedOut ?? [:]).merging([track.id: seconds], uniquingKeysWith: +)
         months[key] = month
     }
 
@@ -239,19 +252,21 @@ extension ListeningStats {
 
     /// How much of a song is heard on average, 0…1, over all its ids; nil
     /// when nothing tells. A song left before its listen counted is one try.
+    /// What a DJ transition left out was not on offer: not counted against it.
     func heardShare(of ids: [String]) -> Double? {
         var seconds = 0.0, whole = 0.0
         for id in ids {
             guard let track = tracks[id], track.duration > 0 else { continue }
-            var plays = 0, heard = 0.0
+            var plays = 0, heard = 0.0, mixedOut = 0.0
             for month in months.values {
                 plays += month.plays[id] ?? 0
                 heard += month.trackSeconds[id] ?? 0
+                mixedOut += month.mixedOut?[id] ?? 0
             }
             // A few seconds: queued past, not listened to.
             guard heard >= 5 else { continue }
             seconds += heard
-            whole += Double(max(1, plays)) * track.duration
+            whole += max(heard, Double(max(1, plays)) * track.duration - mixedOut)
         }
         return whole > 0 ? min(1, seconds / whole) : nil
     }
@@ -266,6 +281,7 @@ extension ListeningStats {
             month.trackSeconds.merge(theirs.trackSeconds, uniquingKeysWith: +)
             for h in month.hours.indices where theirs.hours.indices.contains(h) { month.hours[h] += theirs.hours[h] }
             month.days.formUnion(theirs.days)
+            if let left = theirs.mixedOut { month.mixedOut = (month.mixedOut ?? [:]).merging(left, uniquingKeysWith: +) }
             out.months[key] = month
         }
         for (id, track) in other.tracks where out.tracks[id] == nil || (out.tracks[id]?.artworkURL == nil && track.artworkURL != nil) {

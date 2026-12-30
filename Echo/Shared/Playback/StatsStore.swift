@@ -59,6 +59,12 @@ final class StatsStore {
         scheduleSave()
     }
 
+    /// What a DJ transition left out of a track: not a sign of dislike.
+    func mixedOut(_ track: Track, seconds: TimeInterval) {
+        live.mixedOut(track, seconds: seconds, at: Date())
+        scheduleSave()
+    }
+
     /// What this device heard itself: what it hands the others.
     var own: ListeningStats { live }
 

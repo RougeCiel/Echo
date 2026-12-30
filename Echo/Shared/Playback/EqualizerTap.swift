@@ -63,7 +63,9 @@ final class EqualizerBox: @unchecked Sendable {
 
 /// One file's ReplayGain tags, read after its item is created.
 final class ItemTags: @unchecked Sendable {
-    private let state = OSAllocatedUnfairLock<(version: Int, tags: ReplayGainTags?)>(initialState: (0, nil))
+    private let state: OSAllocatedUnfairLock<(version: Int, tags: ReplayGainTags?)>
+
+    init(_ tags: ReplayGainTags? = nil) { state = OSAllocatedUnfairLock(initialState: (0, tags)) }
 
     func set(_ tags: ReplayGainTags?) { state.withLock { $0 = ($0.version + 1, tags) } }
 
@@ -96,8 +98,9 @@ final class ItemTags: @unchecked Sendable {
 
 /// AutoMix's filters on one item, set from the main thread and read by its
 /// tap: a bass cut in dB (0: none) and a high-pass cutoff in Hz (0: none).
+/// AutoMix DJ's hand-over too: the end of the item's sound, in its own time.
 final class BassControl: @unchecked Sendable {
-    private let state = OSAllocatedUnfairLock<(gainDB: Float, highPassHz: Float)>(initialState: (0, 0))
+    private let state = OSAllocatedUnfairLock<(gainDB: Float, highPassHz: Float, cut: TapCut?)>(initialState: (0, 0, nil))
     var gainDB: Float {
         get { state.withLock { $0.gainDB } }
         set { state.withLock { $0.gainDB = newValue } }
@@ -106,6 +109,24 @@ final class BassControl: @unchecked Sendable {
         get { state.withLock { $0.highPassHz } }
         set { state.withLock { $0.highPassHz = newValue } }
     }
+    var cut: TapCut? {
+        get { state.withLock { $0.cut } }
+        set { state.withLock { $0.cut = newValue } }
+    }
+    /// Tells where the tap's times are on the sound: `cut` is in the tap's times.
+    let probe = TapProbe()
+}
+
+extension AVPlayerItem {
+    /// A file on disk, its times those of its samples: precise timing, or a
+    /// FLAC lands thousands of samples off after a seek; the spectral algorithm,
+    /// or the times its tap is told wander by up to 7 ms (steady with it, see
+    /// `TapProbe`). It plays at rate 1.
+    static func local(_ url: URL) -> AVPlayerItem {
+        let item = AVPlayerItem(asset: AVURLAsset(url: url, options: [AVURLAssetPreferPreciseDurationAndTimingKey: true]))
+        item.audioTimePitchAlgorithm = .spectral
+        return item
+    }
 }
 
 /// Puts the equalizer on an item's audio with an `MTAudioProcessingTap`: the
@@ -113,12 +134,13 @@ final class BassControl: @unchecked Sendable {
 /// when the equalizer is off (it then passes the audio through untouched),
 /// so turning it on applies at once.
 enum EqualizerTap {
-    static func attach(to item: AVPlayerItem, url: URL, box: EqualizerBox, bass: BassControl? = nil) {
+    /// `gain`: linear, on top of ReplayGain (a DJ item's scale, a track's trim).
+    static func attach(to item: AVPlayerItem, url: URL, box: EqualizerBox, bass: BassControl? = nil, gain: Float = 1) {
         let tags = ItemTags()
         Task {
             // A streamed file's tracks are known once its header is read.
             guard let track = try? await item.asset.loadTracks(withMediaType: .audio).first,
-                  let mix = makeMix(track: track, box: box, tags: tags, bass: bass) else { return }
+                  let mix = makeMix(track: track, box: box, tags: tags, bass: bass, gain: gain) else { return }
             await MainActor.run { item.audioMix = mix }
         }
         Task.detached(priority: .utility) {
@@ -132,8 +154,18 @@ enum EqualizerTap {
         }
     }
 
-    private static func makeMix(track: AVAssetTrack, box: EqualizerBox, tags: ItemTags, bass: BassControl?) -> AVAudioMix? {
-        let context = Unmanaged.passRetained(TapContext(box: box, tags: tags, bass: bass)).toOpaque()
+    /// The same with the tags read already, back once the tap is on: a DJ item
+    /// is at the wrong level without it. False: it could not be put on.
+    @MainActor
+    static func attach(to item: AVPlayerItem, tags: ReplayGainTags?, box: EqualizerBox, bass: BassControl, gain: Float) async -> Bool {
+        guard let track = try? await item.asset.loadTracks(withMediaType: .audio).first,
+              let mix = makeMix(track: track, box: box, tags: ItemTags(tags), bass: bass, gain: gain) else { return false }
+        item.audioMix = mix
+        return true
+    }
+
+    private static func makeMix(track: AVAssetTrack, box: EqualizerBox, tags: ItemTags, bass: BassControl?, gain: Float) -> AVAudioMix? {
+        let context = Unmanaged.passRetained(TapContext(box: box, tags: tags, bass: bass, itemGain: gain)).toOpaque()
         var callbacks = MTAudioProcessingTapCallbacks(
             version: kMTAudioProcessingTapCallbacksVersion_0,
             clientInfo: context,
@@ -162,7 +194,10 @@ private final class TapContext {
     var effectsChain: EffectsChain?
     var effects = AudioEffects()
     var fileTags: ReplayGainTags?
+    let itemGain: Float
     var gain: Float = 1
+    /// Where the last buffer ended, in the item's time.
+    var position: Double = 0
     var version = -1
     var tagsVersion = -1
     let bass: BassControl?
@@ -173,10 +208,12 @@ private final class TapContext {
     var highPassChain: EqualizerChain?
     var highPassHz: Float = 0
 
-    init(box: EqualizerBox, tags: ItemTags, bass: BassControl?) {
+    init(box: EqualizerBox, tags: ItemTags, bass: BassControl?, itemGain: Float) {
         self.box = box
         self.tags = tags
         self.bass = bass
+        self.itemGain = itemGain
+        gain = itemGain
     }
 }
 
@@ -225,9 +262,15 @@ private let tapUnprepare: MTAudioProcessingTapUnprepareCallback = { tap in
 }
 
 private let tapProcess: MTAudioProcessingTapProcessCallback = { tap, frames, _, buffers, framesOut, flagsOut in
-    guard MTAudioProcessingTapGetSourceAudio(tap, frames, buffers, flagsOut, nil, framesOut) == noErr else { return }
+    var range = CMTimeRange.invalid
+    guard MTAudioProcessingTapGetSourceAudio(tap, frames, buffers, flagsOut, &range, framesOut) == noErr else { return }
     let ctx = context(tap)
+    let start = range.start.isNumeric ? range.start.seconds : ctx.position
     guard let chain = ctx.chain, let correction = ctx.correction, let effectsChain = ctx.effectsChain else { return }
+    let list = UnsafeMutableAudioBufferListPointer(buffers)
+    if let probe = ctx.bass?.probe, let first = list.first?.mData {
+        probe.feed(first.assumingMemoryBound(to: Float.self), frames: Int(framesOut.pointee), time: start, rate: chain.sampleRate)
+    }
     var gainChanged = false
     if let fresh = ctx.box.settings(newerThan: ctx.version) {
         chain.configure(fresh.settings)
@@ -245,7 +288,7 @@ private let tapProcess: MTAudioProcessingTapProcessCallback = { tap, frames, _, 
         ctx.tagsVersion = fresh.version
         gainChanged = true
     }
-    if gainChanged { ctx.gain = ctx.effects.gain(for: ctx.fileTags) }
+    if gainChanged { ctx.gain = ctx.effects.gain(for: ctx.fileTags) * ctx.itemGain }
     if let bassChain = ctx.bassChain, let wanted = ctx.bass?.gainDB, abs(wanted - ctx.bassDB) > 0.25 {
         // Small steps: the swap is spread over a few buffers, without clicks.
         ctx.bassDB += max(-3, min(3, wanted - ctx.bassDB))
@@ -260,17 +303,23 @@ private let tapProcess: MTAudioProcessingTapProcessCallback = { tap, frames, _, 
         highPassChain.configure(filters: [.highPass(frequency: Double(on ? wanted : 20), sampleRate: highPassChain.sampleRate)],
                                 preampDB: 0, enabled: on)
     }
-    let list = UnsafeMutableAudioBufferListPointer(buffers)
     let frames = Int(framesOut.pointee)
     // Per channel, without building an array (no allocation on the render thread).
     // Normalization first (it mostly lowers the level), then the headphone correction and the curve.
     let gain = ctx.gain
+    ctx.position = start + Double(frames) / chain.sampleRate
+    // Before the filters: the two halves of a hand-over then add up exactly after them.
+    let cut = ctx.bass?.cut.flatMap { ctx.position > $0.at ? $0 : nil }
     var c = 0
     while c < list.count {
         if let samples = list[c].mData?.assumingMemoryBound(to: Float.self) {
             if gain != 1 {
                 var i = 0
                 while i < frames { samples[i] *= gain; i += 1 }
+            }
+            if let cut {
+                var i = 0
+                while i < frames { samples[i] *= cut.gain(at: start + Double(i) / chain.sampleRate); i += 1 }
             }
             ctx.bassChain?.process(channel: c, samples, frames: frames)
             ctx.highPassChain?.process(channel: c, samples, frames: frames)
