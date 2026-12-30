@@ -73,8 +73,16 @@ final class MixReplayTests: XCTestCase {
             out += "\nStyles with similar artists (\(Int((styled.styleCoverage * 100).rounded()))%): " + styled.styles.prefix(8)
                 .map { "\(SubStyle.of($0.item)?.name ?? $0.item) \(Int(($0.share * 100).rounded()))%" }.joined(separator: ", ") + "\n"
             // Nouveautés, as Home feeds it.
-            let artists = ReleaseArtists.pick(library, stats: stats, settings: settings, profile: profile, related: c.related,
-                                              now: now, calendar: calendar)
+            var named: [String: NamedArtists.Entry] = [:]
+            for name in NamedArtists.toFind(library, known: [:], limit: 40, now: now) {
+                named[NamedArtists.key(name)] = try? await NamedArtists.find(name, circle: NamedArtists.circle(profile), catalog: catalog, now: now)
+                out += "By name: \(name) -> \(named[NamedArtists.key(name)]?.artist.map { "\($0.name) \($0.id)" } ?? "none")\n"
+            }
+            for e in named.values { if let a = e.artist { c.related[a.id] = e.related.map { ArtistSummary(id: $0.id, name: $0.name) } } }
+            c.profile = profile.adding(named, from: library, settings: settings, now: now)
+            out += "Top artists with them: " + c.profile.artists.prefix(20).map { "\($0.item.name) \(String(format: "%.2f", $0.score))" }.joined(separator: ", ") + "\n"
+            let artists = ReleaseArtists.pick(library, stats: stats, settings: settings, profile: c.profile, related: c.related,
+                                              named: named, now: now, calendar: calendar)
             out += "\nReleases looked for (\(artists.count)): " + artists.map(\.name).joined(separator: ", ") + "\n"
             var releases: [Release] = []
             for a in artists {

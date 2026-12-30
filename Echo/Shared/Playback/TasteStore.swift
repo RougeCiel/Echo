@@ -12,15 +12,25 @@ final class TasteStore {
     static let shared = TasteStore()
 
     private(set) var settings: TasteSettings
+    /// Artists played from SoundCloud or YouTube sets, found in the catalog
+    /// by name (`NamedArtists`), kept in named-artists.json.
+    private(set) var named: [String: NamedArtists.Entry]
 
     @ObservationIgnored private let url: URL
     @ObservationIgnored private var saveTask: Task<Void, Never>?
     @ObservationIgnored private var cached: (key: Key, profile: TasteProfile)?
     @ObservationIgnored private var learning = false
+    @ObservationIgnored private var naming = false
 
     init(url: URL = TasteStore.defaultURL) {
         self.url = url
         settings = TasteSettings.load(from: url)
+        named = (try? Data(contentsOf: Self.namedURL(url)))
+            .flatMap { try? JSONDecoder().decode([String: NamedArtists.Entry].self, from: $0) } ?? [:]
+    }
+
+    private nonisolated static func namedURL(_ url: URL) -> URL {
+        url.deletingLastPathComponent().appendingPathComponent("named-artists.json")
     }
 
     nonisolated static let defaultURL: URL =
@@ -39,6 +49,7 @@ final class TasteStore {
         let dated: Int
         let day: Int
         let settings: TasteSettings
+        let named: [String: NamedArtists.Entry]
     }
 
     /// Worked out again only when the library, the settings or the day changed.
@@ -50,10 +61,11 @@ final class TasteStore {
                       saved: library.savedReleases.count, followed: library.followedArtists.count,
                       playlists: library.playlists.count, lastPlaylist: library.playlists.map(\.updatedAt).max(),
                       dated: library.playlists.reduce(0) { $0 + ($1.addedDates?.count ?? 0) },
-                      day: Int(now.timeIntervalSince1970 / 21_600), settings: settings)
+                      day: Int(now.timeIntervalSince1970 / 21_600), settings: settings, named: named)
         if let cached, cached.key == key { return cached.profile }
         // What was played in Echo says how far to trust what an import brought.
         let profile = TasteEngine.profile(library, settings, stats: StatsStore.shared.stats, now: now)
+            .adding(named, from: library, settings: settings, now: now)
         cached = (key, profile)
         return profile
     }
@@ -61,6 +73,35 @@ final class TasteStore {
     /// Too little to go on: the home page invites the listener to pick tastes.
     var invitesSetup: Bool {
         !settings.setupDone && settings.genres.isEmpty && profile.artists.count < 3
+    }
+
+    /// Looks for the artists known by name only, the most played first: 12 at
+    /// most each time, up to 4 requests each. What fails is asked again.
+    func learnNames() async {
+        guard !naming else { return }
+        naming = true
+        defer { naming = false }
+        let names = NamedArtists.toFind(LibraryStore.shared.library, known: named)
+        guard !names.isEmpty else { return }
+        let circle = NamedArtists.circle(profile)
+        var found: [String: NamedArtists.Entry] = [:]
+        for name in names {
+            guard !Task.isCancelled else { break }
+            if let entry = try? await NamedArtists.find(name, circle: circle, catalog: Catalog.shared) {
+                found[NamedArtists.key(name)] = entry
+            }
+        }
+        guard !found.isEmpty else { return }
+        // At once: each change works the profile out again.
+        named.merge(found) { _, new in new }
+        if let data = try? JSONEncoder().encode(named) { try? data.write(to: Self.namedURL(url), options: .atomic) }
+    }
+
+    /// The artists similar to those found by name, by artist id.
+    var namedRelated: [String: [ArtistSummary]] {
+        Dictionary(named.values.compactMap { e in
+            e.artist.map { ($0.id, e.related.map { ArtistSummary(id: $0.id, name: $0.name) }) }
+        }) { a, _ in a }
     }
 
     // MARK: Changes

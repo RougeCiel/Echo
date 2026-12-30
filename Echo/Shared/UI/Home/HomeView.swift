@@ -33,7 +33,7 @@ struct HomeView: View {
     /// nil until the similar ones were looked for.
     private var newReleasesKey: [String]? {
         guard model.recommendationsLoaded else { return nil }
-        return recommendationKey + model.related.keys.sorted()
+        return recommendationKey + model.related.keys.sorted() + taste.namedRelated.keys.sorted()
     }
 
     /// What the recommendations depend on: the top artists, the hidden ones
@@ -166,7 +166,7 @@ struct HomeView: View {
         .task { await model.load() }
         .task(id: recommendationKey) {
             let library = store.library
-            let known = Recommender.known(library).union(taste.settings.hiddenArtists.map(\.id))
+            let known = Recommender.known(library).union(taste.settings.hiddenArtists.map(\.id)).union(taste.namedRelated.keys)
             let pictures = Dictionary(library.followedArtists.compactMap { f in f.item.avatarURL.map { (f.item.id, $0) } }) { a, _ in a }
             // As many as Découvertes starts from (`MixEngine.plan`).
             await model.loadRecommendations(seeds: profile.topArtists(8), known: known, pictures: pictures)
@@ -176,9 +176,11 @@ struct HomeView: View {
             // The artists of these months, then similar ones.
             await model.loadNewReleases(of: ReleaseArtists.pick(
                 store.library, stats: StatsStore.shared.stats, settings: taste.settings,
-                profile: taste.profile, related: model.related))
+                profile: taste.profile,
+                related: model.related.merging(taste.namedRelated) { a, _ in a }, named: taste.named))
         }
         .task(id: [String(store.library.history.count)] + profile.topArtists(8).map(\.id)) {
+            await taste.learnNames()
             await taste.learnGenres()
         }
         .task(id: model.favoriteGenre?.id) {

@@ -24,6 +24,8 @@ public protocol MusicCatalog: Sendable {
     func matchTrack(title: String, artist: String, isrc: String?, duration: TimeInterval?) async throws -> Track?
     func matchRelease(title: String, artist: String) async throws -> Release?
     func matchArtist(name: String) async throws -> ArtistSummary?
+    /// Every artist of that very name, the catalog's order (homonyms).
+    func artists(named name: String) async throws -> [ArtistSummary]
     /// The song by any of `artists`, its title as written elsewhere, of the same length (5 s).
     func matchTrackLoosely(title: String, artists: [String], duration: TimeInterval?) async throws -> Track?
     /// The artist written another way ("The Weeknd" / "Weeknd", "P!nk" / "Pink").
@@ -80,6 +82,7 @@ public extension MusicCatalog {
     func matchTrack(title: String, artist: String, isrc: String?, duration: TimeInterval?) async throws -> Track? { nil }
     func matchRelease(title: String, artist: String) async throws -> Release? { nil }
     func matchArtist(name: String) async throws -> ArtistSummary? { nil }
+    func artists(named name: String) async throws -> [ArtistSummary] { [] }
     func matchTrackLoosely(title: String, artists: [String], duration: TimeInterval?) async throws -> Track? { nil }
     func matchArtistLoosely(name: String) async throws -> ArtistSummary? { nil }
     func track(id: String) async throws -> Track? { nil }
@@ -415,6 +418,12 @@ public actor DeezerCatalog: MusicCatalog {
         let page: Page<DArtist> = try await get("search/artist", ["q": name, "limit": "10"])
         let key = TextNormalizer.normalize(name)
         return page.data.first { $0.name.map(TextNormalizer.normalize) == key }?.summary
+    }
+
+    public func artists(named name: String) async throws -> [ArtistSummary] {
+        let page: Page<DArtist> = try await get("search/artist", ["q": name, "limit": "15"])
+        let key = TextNormalizer.normalize(name)
+        return page.data.filter { $0.name.map(TextNormalizer.normalize) == key }.map(\.summary)
     }
 
     public func matchTrackLoosely(title: String, artists: [String], duration: TimeInterval?) async throws -> Track? {

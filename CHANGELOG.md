@@ -22,6 +22,7 @@
   - Echo compare le volume moyen des titres (donné par Deezer) à celui des titres écoutés en entier. Les nouveautés nettement plus douces sont écartées, sauf en Détente, Concentration et Mélancolie, autour d'un artiste ou avec un genre du catalogue choisi.
   - « J'ai envie de… » avec une ambiance seule part des sous-styles de l'auditeur, plus des radios Deezer. La même demande donne un autre mix le lendemain.
   - Nouveautés et « Nouveautés pour vous » partent des artistes écoutés, aimés ou suivis ces 4 derniers mois (24 au plus), puis de 16 artistes proches des préférés du moment. Avant, tous les artistes suivis passaient d'abord, même ceux d'un vieil import plus jamais écoutés. Sur les 12 sorties du mix, 4 au plus sont gardées pour des artistes proches.
+  - Les artistes écoutés sur SoundCloud et les DJ des sets YouTube comptent maintenant dans les goûts, donc dans Nouveautés et Découvertes. Echo les cherche par leur nom sur Deezer et vérifie qu'au moins un de leurs artistes proches est dans l'univers de l'auditeur, pour écarter les homonymes et les chaînes (« Boiler Room »). Le résultat est gardé dans `named-artists.json`.
 - **Mix « Faits pour vous ».** Ils suivent maintenant ce qui est écouté dans Echo :
   - les likes, suivis et playlists importés pèsent moins quand les écoutes dans Echo augmentent ;
   - Favoris, Énergie et Détente écartent les titres seulement importés d'artistes jamais écoutés dans Echo ;
