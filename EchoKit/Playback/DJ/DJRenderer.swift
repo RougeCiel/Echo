@@ -219,6 +219,11 @@ enum DJRenderer {
         let settledFrom = clock.sample(-Double(plan.beats + plan.steady))
 
         var voice: DJVoice.Take?
+        if plan.recipe == .longBlend, let singer = plan.singer {
+            voice = try words(of: singer, plan: plan, entered: request.entered, reader: singer == .outgoing ? outgoing : incoming, tempo: tempo, clock: clock)
+            // Nothing else of the incoming would be heard in the first phrase.
+            if voice == nil, plan.entry < plan.beats { throw DJRefusal("no phrase to announce it with") }
+        }
         if plan.recipe == .vocalTease {
             let half = Int(rate / 2)
             var refusal = DJRefusal("no phrase")
@@ -321,6 +326,25 @@ enum DJRenderer {
         plan.outgoing = out.track
         plan.incoming = inc.track
         return plan
+    }
+
+    /// The first phrase of that track that is clean once alone, at the incoming's tempo; nil: none, a blend does without.
+    private static func words(of singer: DJPlan.Singer, plan: DJPlan, entered: Double, reader: DJReader, tempo: DJTempo, clock: DJClock) throws -> DJVoice.Take? {
+        let ours = singer == .outgoing, rate = clock.rate, half = Int(rate / 2), speed = ours ? tempo.rate ?? 1 : 1, beat = clock.beat * speed
+        for clip in ours ? DJPlanner.reminders(plan, entered: entered) : DJPlanner.phrases(plan.incoming) {
+            // Told to stop: not for want of a voice.
+            if Task.isCancelled { throw CancellationError() }
+            let beats = clip.beats * (ours ? plan.outgoing.beat / tempo.beat : 1)
+            let window = try reader.read(Int(clip.start * rate) - half, Int(beats * beat) + 3 * half, at: rate)
+            guard var take = try? DJVoice.prepare(window, clip: DJClip(start: clip.start, beats: beats, score: clip.score), beat: beat, rate: rate, ringing: ours) else { continue }
+            if speed != 1 {
+                // As its track is played now, at the same pitch.
+                take.channels = DJStretch.wsola(take.channels, count: Int(Double(take.channels[0].count) / speed), attacks: []) { $0 * speed }
+                take.head = Int(Double(take.head) / speed)
+            }
+            return take
+        }
+        return nil
     }
 
     /// How late the outgoing's kicks still are against the incoming's, in
@@ -489,7 +513,9 @@ enum DJRenderer {
             overlap = clock.sample(-Double(plan.beats + plan.steady))
             // As many of its beats as planned go by while its speed changes.
             ramp = 2 * Double(plan.rampBeats) * beat / (1 + rate)
-            isPitched = rate >= 0.98 && rate <= 1.03
+            // Not under another melody for long: a tenth of a semitone at most.
+            let together = plan.recipe == .longBlend || plan.recipe == .doubleDrop
+            isPitched = together ? abs(rate - 1) <= 0.006 : rate >= 0.98 && rate <= 1.03
             settle()
         }
 
@@ -719,6 +745,8 @@ extension DJPlan {
         // Its own drop, not heard.
         case .dropSwap: (0..<16, 0..<16)
         case .bassSwap, .vocalTease: (-beats..<(-12), 0..<16)
+        // While its mids are still whole, or nearly.
+        case .longBlend: (-beats..<(-beats / 2), 0..<16)
         case .doubleDrop: (0..<28, 0..<28)
         }
     }
