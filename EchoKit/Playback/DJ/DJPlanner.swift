@@ -341,8 +341,8 @@ enum DJPlanner {
                 guard plan.kicks(-28, -4) >= 0.8, plan.kicks(-6, 0) >= 0.8 else { return nil }
                 // Two tempos: the stop alone hides the change.
                 guard tempo.rate != nil else { return 1 }
-                // Without a build to carry the fall, it would be a hole.
-                return plan.build > 0 && !atOdds && !voices(plan, drop, -Int(plan.build), -1) ? clash : nil
+                // Without a build to carry the fall, it would be a hole; under two bars of it, the next track comes in all at once.
+                return plan.build >= 8 && !atOdds && !voices(plan, drop, -Int(plan.build), -1) ? clash : nil
             case .loopRide:
                 guard let hook = DJPlanner.hook(inc, after: drop.time), exit.hold == 0, plan.kicks(-b, -b / 2) >= 0.85, !voices(plan, drop, -16, -1),
                       incomingKick(drop, -16, 0) <= 0.1, plan.voice(-b / 2, 0) < voiced else { return nil }

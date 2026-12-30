@@ -148,6 +148,9 @@ final class DJPlannerTests: XCTestCase {
         XCTAssertTrue(plans(.brake, major, far).isEmpty)
         // It opens straight on its beat.
         XCTAssertTrue(plans(.brake, out, Self.track(bpm: 156, kicks: [0..<400, 432..<560], drops: [(432, 32)])).isEmpty)
+        // One bar of build: no room to come in unnoticed.
+        XCTAssertTrue(plans(.brake, out, Self.track(bpm: 156, kicks: [32..<60, 64..<560], drops: [(64, 4)])).isEmpty)
+        XCTAssertFalse(plans(.brake, out, Self.track(bpm: 156, kicks: [32..<56, 64..<560], drops: [(64, 8)])).isEmpty)
     }
 
     func testADropIsDancedToBeforeItIsTakenBack() throws {
