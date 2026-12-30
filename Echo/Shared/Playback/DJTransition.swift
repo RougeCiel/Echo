@@ -120,6 +120,8 @@ final class DJTransition {
     private var playingFile: URL?
     /// The last recipes, the newest last.
     private(set) var recent: [DJRecipe] = []
+    /// Their beats before the drop.
+    private var recentBeats: [Int] = []
 
     init(mixer: (any DJMixing)? = DJTransition.appMixer, box: EqualizerBox, directory: URL = DJTransition.directory) {
         self.mixer = mixer
@@ -267,7 +269,7 @@ final class DJTransition {
         // The analysis costs more than the render.
         guard !refusesHeat() else { return }
         state = .planning
-        let recent = recent
+        let (recent, recentBeats) = (recent, recentBeats)
         task = Task(priority: .utility) { [weak self] in
             // Before the render: the outgoing's level goes in the file, in the incoming's.
             async let outgoing = ItemTags.read(pair.outgoingFile)
@@ -289,7 +291,7 @@ final class DJTransition {
             let levels = self.levels
             let request = DJRequest(outgoing: pair.outgoingFile, incoming: pair.incomingFile, earliestExit: now + DJSchedule.planLead,
                                     entered: entered, outgoingGain: levels.outgoing, incomingGain: levels.incoming,
-                                    outgoingTrimDB: trimDB, recent: recent,
+                                    outgoingTrimDB: trimDB, recent: recent, recentBeats: recentBeats,
                                     seed: DJSchedule.seed(outgoing: pair.outgoingId, incoming: pair.incomingId))
             self.request = request
             do {
@@ -311,7 +313,7 @@ final class DJTransition {
         guard let mixer, var request else { return false }
         guard !refusesHeat() else { return false }
         let free = (try? directory.resourceValues(forKeys: [.volumeAvailableCapacityKey]))?.volumeAvailableCapacity
-        if let free, Int64(free) < DJSchedule.bytes(incomingDuration: plan.incoming.duration) + DJSchedule.spareBytes {
+        if let free, Int64(free) < DJSchedule.bytes(incomingDuration: plan.incoming.duration, sampleRate: plan.incoming.sampleRate) + DJSchedule.spareBytes {
             refuse("not enough space", late: false)
             return false
         }
@@ -574,6 +576,7 @@ final class DJTransition {
         plannedAgain = false
         // The bridge's: another recipe may have stood in for the plan's.
         recent = Array((recent + [bridge.recipe]).suffix(10))
+        recentBeats = Array((recentBeats + [bridge.beats]).suffix(10))
         delegate?.djDropped(bridge, item: item)
     }
 

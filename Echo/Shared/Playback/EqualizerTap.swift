@@ -160,11 +160,12 @@ extension AVPlayerItem {
     /// A file on disk for AutoMix DJ, its times those of its samples: precise
     /// timing, or a FLAC lands thousands of samples off after a seek; the
     /// spectral algorithm, or the times its tap is told wander by up to 11 ms.
-    /// It plays at rate 1. Only for that mode: this algorithm makes the hole
-    /// between two queued items 55 ms longer.
-    static func local(_ url: URL) -> AVPlayerItem {
+    /// It plays at rate 1. Only for that mode, and not for a `queued` item:
+    /// this algorithm makes the hole before it 55 ms longer. `DJTransition`
+    /// measures the tap's times, and does with the usual one.
+    static func local(_ url: URL, queued: Bool = false) -> AVPlayerItem {
         let item = AVPlayerItem(asset: AVURLAsset(url: url, options: [AVURLAssetPreferPreciseDurationAndTimingKey: true]))
-        item.audioTimePitchAlgorithm = .spectral
+        if !queued { item.audioTimePitchAlgorithm = .spectral }
         return item
     }
 }

@@ -105,6 +105,8 @@ final class DJRendererTests: XCTestCase {
         let request = DJRequest(outgoing: pair.outgoing.url, incoming: pair.incoming.url, earliestExit: 0, seed: 4)
         let plan = try await mixer.plan(request), renders = directory.appendingPathComponent("renders")
         let bridge = try await mixer.render(plan, for: request, in: renders)
+        // The beats of the plan that was kept, not of the one it may stand in for.
+        XCTAssertTrue(DJMixer.attempts(plan, for: request).contains { $0.recipe == bridge.recipe && $0.beats == bridge.beats })
         // One file, nothing half written beside it.
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: renders.path), [bridge.file.lastPathComponent])
         do {
@@ -113,7 +115,80 @@ final class DJRendererTests: XCTestCase {
         } catch { XCTAssertEqual(error as? DJRefusal, DJRefusal("no analysis")) }
     }
 
+    func testHighRatesAreRefusedBeforeAnyAnalysis() async throws {
+        let high = directory.appendingPathComponent("high.wav"), pair = try Self.pair.get()
+        try write([Float](repeating: 0.1, count: 19_200), to: high, rate: 192_000, kAudioFormatLinearPCM)
+        let mixer = DJMixer { _ in
+            XCTFail("analysed")
+            throw DJRefusal("analysed")
+        }
+        for (outgoing, incoming) in [(high, pair.incoming.url), (pair.outgoing.url, high)] {
+            do {
+                _ = try await mixer.plan(DJRequest(outgoing: outgoing, incoming: incoming, earliestExit: 0))
+                XCTFail("planned")
+            } catch { XCTAssertEqual(error as? DJRefusal, DJRefusal("a file at 192 kHz")) }
+        }
+    }
+
+    /// A file whose audio stops at three quarters: not taken for a shorter track.
+    func testADamagedFileIsRefusedNotShortened() async throws {
+        let pair = try Self.pair.get(), whole = directory.appendingPathComponent("whole.flac"), cut = directory.appendingPathComponent("cut.flac")
+        let audio = try DJReader(pair.incoming.url), length = audio.length
+        try write([Float](audio.read(0, length).channels[0]), to: whole, rate: audio.rate, kAudioFormatFLAC)
+        let data = try Data(contentsOf: whole)
+        try data.prefix(data.count * 3 / 4).write(to: cut)
+
+        var read = 0
+        try DJReader(whole).stream(from: 0) { _, _, frames in read += frames }
+        XCTAssertEqual(read, length)
+        XCTAssertEqual(try DJReader(cut).length, length)
+        XCTAssertThrowsError(try DJReader(cut).stream(from: 0) { _, _, _ in }) { XCTAssertTrue($0 is DJUnreadable) }
+
+        // Written: the transition is whole, what follows is not. Nothing stays.
+        var (plan, request) = try plan(pair, .rollSlam)
+        request.incoming = cut
+        let renders = directory.appendingPathComponent("renders")
+        try FileManager.default.createDirectory(at: renders, withIntermediateDirectories: true)
+        XCTAssertThrowsError(try DJRenderer.render(plan, request: request, into: renders)) { XCTAssertTrue($0 is DJUnreadable, "\($0)") }
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: renders.path), [])
+
+        // Known from the analysis already, when it stopped there.
+        plan.incoming.duration *= 0.75
+        let (short, long) = (plan.incoming, plan.outgoing)
+        let mixer = DJMixer { $0 == cut ? short : long }
+        do {
+            _ = try await mixer.plan(request)
+            XCTFail("planned")
+        } catch { XCTAssertTrue("\(error)".contains("unreadable"), "\(error)") }
+    }
+
     // MARK: Parts
+
+    #if !os(tvOS)
+    /// Cancelled, the isolation gives nothing: as when the system refuses it.
+    func testAPhraseLeftInItsMusicIsRefused() async {
+        func refusal(_ score: Float) async -> DJRefusal? {
+            let task = Task { () -> DJRefusal? in
+                while !Task.isCancelled { await Task.yield() }
+                let silence = DJWindow(start: 0, channels: (0..<2).map { _ in DJSamples(zeros: 88_200) })
+                do { _ = try DJVoice.prepare(silence, clip: DJClip(start: 0, beats: 4, score: score), beat: 17_000, rate: 44_100) } catch { return error as? DJRefusal }
+                return nil
+            }
+            task.cancel()
+            return await task.value
+        }
+        let mixed = await refusal(0.5), bare = await refusal(0.7)
+        XCTAssertEqual(mixed, DJRefusal("the voice cannot be isolated"))
+        // Alone already: looked at, and there is no word in silence.
+        XCTAssertNotNil(bare)
+        XCTAssertNotEqual(bare, mixed)
+    }
+    #endif
+
+    func testRoomIsAskedForFirst() {
+        XCTAssertTrue(DJSamples.hasRoom(1 << 20))
+        XCTAssertFalse(DJSamples.hasRoom(1 << 60))
+    }
 
     func testLimiterHoldsTheCeilingAndLeavesTheRestAlone() {
         let x = (0..<44_100).map { i in Float(sin(Double(i) * 0.05)) * (i > 20_000 && i < 24_000 ? 1.4 : 0.8) }
@@ -146,6 +221,15 @@ final class DJRendererTests: XCTestCase {
     }
 
     // MARK: Helpers
+
+    private func write(_ x: [Float], to url: URL, rate: Double, _ format: AudioFormatID) throws {
+        let settings: [String: Any] = [AVFormatIDKey: format, AVSampleRateKey: rate, AVNumberOfChannelsKey: 2]
+        let file = try AVAudioFile(forWriting: url, settings: settings)
+        let buffer = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: AVAudioFrameCount(x.count))!
+        buffer.frameLength = AVAudioFrameCount(x.count)
+        for c in 0..<2 { x.withUnsafeBufferPointer { buffer.floatChannelData![c].update(from: $0.baseAddress!, count: x.count) } }
+        try file.write(from: buffer)
+    }
 
     private func plan(_ pair: (outgoing: DJFixture, incoming: DJFixture), _ recipe: DJRecipe) throws -> (DJPlan, DJRequest) {
         let request = DJRequest(outgoing: pair.outgoing.url, incoming: pair.incoming.url, earliestExit: 0, seed: 2)

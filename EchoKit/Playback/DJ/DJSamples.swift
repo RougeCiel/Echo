@@ -26,6 +26,14 @@ struct DJSamples: RandomAccessCollection, MutableCollection, AccelerateMutableBu
         deinit { munmap(base, bytes) }
     }
 
+    /// Whether the system would give `bytes` more: asked before a transition,
+    /// for a refusal then can only stop the app. Not written to, they cost nothing.
+    static func hasRoom(_ bytes: Int) -> Bool {
+        guard let raw = mmap(nil, bytes, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0), raw != MAP_FAILED else { return false }
+        munmap(raw, bytes)
+        return true
+    }
+
     private var pages: Pages?
     private(set) var count = 0
 

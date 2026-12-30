@@ -22,6 +22,9 @@
   - Un titre dont le tempo flotte un peu est suivi temps par temps. Une grille calée à côté du kick, ou sur le contretemps, est corrigée. Un drop posé sur une demi-phrase reste à sa place. Un titre sans kick net reste à AutoMix.
   - Le contrôle entend aussi les clics, les coupes franches, un titre décalé d'un demi-temps et un kick à deux attaques. Deux kicks joués ensemble doivent pouvoir être comparés, sinon la transition est refusée. Le drop ne peut pas être plus de 1,5 LU sous le niveau du titre en cours.
   - Les gros tampons audio sont rendus au système dès la fin de chaque étape. Une analyse faite sans détecteur de voix (refusé en arrière-plan) est refaite plus tard.
+  - Un fichier au-delà de 96 kHz reste à AutoMix (trop de mémoire), comme un fichier abîmé dont la lecture s'arrête avant la fin : le titre aurait été raccourci sans prévenir. La place demandée sur le disque suit la fréquence du titre.
+  - Si le système refuse d'isoler la voix, seule une phrase déjà sans musique est annoncée.
+  - Quand aucune transition n'est possible et que les titres se suivent simplement, le blanc entre eux n'est plus allongé de 55 ms par ce mode.
   - Ce que le DJ coupe au début ou à la fin d'un titre ne compte pas comme un abandon dans les mix.
 - **Bouton « Enchaîner ».** Il est à côté d'« Aléatoire » sur les playlists, les listes de titres, les playlists Deezer, les téléchargements, les mix du jour et « J'ai envie de… ». Les titres sont rangés par tempo (le double et la moitié comptent comme proches) et par énergie, en vague, sans saut brusque. Le tempo vient de Deezer quand il le donne, sinon des analyses de l'AutoMix. Il est gardé dans `track-tempo.json`.
 - Les mix du jour tiennent aussi compte du tempo dans leur ordre.

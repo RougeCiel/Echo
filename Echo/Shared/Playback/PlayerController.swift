@@ -2348,7 +2348,7 @@ final class PlayerController {
             break
         case .enqueue:
             guard let url else { return }
-            let item = makeItem(url, glide: TapGlide(decibels: trimDB, from: 0))
+            let item = makeItem(url, glide: TapGlide(decibels: trimDB, from: 0), queued: true)
             player.insert(item, after: player.currentItem)
             queuedItem = item
         case .crossfade(let seconds):
@@ -2962,7 +2962,8 @@ final class PlayerController {
 
     /// An item for `url`, pitch kept when the speed changes, through the equalizer.
     /// `trimDB`: the level AutoMix DJ gave its track; `glide`: the one the track before leaves it.
-    private func makeItem(_ url: URL, bass: BassControl? = nil, trimDB: Float = 0, glide: TapGlide? = nil) -> AVPlayerItem {
+    /// `queued`: it follows the current item in its player.
+    private func makeItem(_ url: URL, bass: BassControl? = nil, trimDB: Float = 0, glide: TapGlide? = nil, queued: Bool = false) -> AVPlayerItem {
         if let stream = youtubeHLS, stream.url == url {
             // YouTube's HLS (its file could not be built): the signing client's headers on
             // every request. No equalizer (an HLS asset has no audio track to tap) and no
@@ -2972,7 +2973,7 @@ final class PlayerController {
         // An HLS stream (a long SoundCloud set): no audio track to tap, no tags to read.
         if url.pathExtension.lowercased() == "m3u8" { return AVPlayerItem(url: url) }
         // One opened before the mode changed plays on: `DJTransition` checks its clock.
-        let item = url.isFileURL && transitionMode == .dj ? AVPlayerItem.local(url) : AVPlayerItem(url: url)
+        let item = url.isFileURL && transitionMode == .dj ? AVPlayerItem.local(url, queued: queued) : AVPlayerItem(url: url)
         EqualizerTap.attach(to: item, url: url, box: EqualizerStore.shared.box, bass: bass ?? self.bass, gain: pow(10, trimDB / 20), glide: glide)
         return item
     }
@@ -3087,14 +3088,16 @@ final class PlayerController {
         // Required by setRate(_:time:atHostTime:).
         incoming.automaticallyWaitsToMinimizeStalling = false
         // Through the equalizer, with its ReplayGain, like any file.
-        let item = makeItem(file, trimDB: trimDB)
+        // Its own filters, at rest as YouTube's are then: both play at once, and AutoMix DJ may be listening to YouTube's tap.
+        let incomingBass = BassControl()
+        let item = makeItem(file, bass: incomingBass, trimDB: trimDB)
         let start = found.range?.start ?? 0
         if let end = found.range?.end { item.forwardPlaybackEndTime = CMTime(seconds: end, preferredTimescale: 600) }
         incoming.volume = 0
         incoming.insert(item, after: nil)
         let g = generation
         let work = DispatchWorkItem { [weak self] in
-            MainActor.assumeIsolated { self?.commitSwitch(found, incoming: incoming, item: item, file: file, trackId: trackId, generation: g) }
+            MainActor.assumeIsolated { self?.commitSwitch(found, incoming: incoming, item: item, bass: incomingBass, file: file, trackId: trackId, generation: g) }
         }
         // finishFade() tears it down (a pause, a seek, a skip).
         pendingMix = (incoming, work)
@@ -3152,8 +3155,8 @@ final class PlayerController {
 
     /// The torrent's player has started at YouTube's position: it becomes the current
     /// one, YouTube fades out over `SourceSwitch.fade`.
-    private func commitSwitch(_ found: BackgroundTorrent.Found, incoming: AVQueuePlayer, item: AVPlayerItem, file: URL,
-                              trackId: String, generation g: Int) {
+    private func commitSwitch(_ found: BackgroundTorrent.Found, incoming: AVQueuePlayer, item: AVPlayerItem, bass incomingBass: BassControl,
+                              file: URL, trackId: String, generation g: Int) {
         guard pendingMix?.player === incoming else { return }
         guard let i = position(of: trackId, generation: g), playsStandIn else {
             // Its player started already: stopped, YouTube plays on.
@@ -3185,11 +3188,14 @@ final class PlayerController {
                           toleranceBefore: .zero, toleranceAfter: .zero)
         } else {
             fadingOut = outgoing
+            fadingBass = bass
         }
+        bass = incomingBass
         attach(incoming)
         incoming.automaticallyWaitsToMinimizeStalling = false
-        // A plain item from the torrent's file.
+        // A plain item from the torrent's file: what AutoMix DJ had planned was from YouTube's.
         tempoMap = nil
+        dj.cancel()
         dj.release()
         clipStart = found.range?.start ?? 0
         clipEnd = found.range?.end

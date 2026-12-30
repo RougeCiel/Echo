@@ -3,6 +3,9 @@ import AVFoundation
 
 /// The incoming's phrase, taken out of its music where the system can.
 enum DJVoice {
+    /// The score from which a phrase is alone in its track already.
+    static let bare: Float = 0.6
+
     struct Take {
         /// Sample 0 is where the voice comes in, less `head`.
         var channels: [DJSamples]
@@ -22,6 +25,9 @@ enum DJVoice {
             // Mostly music: what is left of it would only be scraps.
             guard DJEffects.dB(kept) - DJEffects.dB(mix) > -10 else { throw DJRefusal("no clear voice in the phrase") }
             voice = alone
+        } else if clip.score <= bare {
+            // The system refused: the music would come with it.
+            throw DJRefusal("the voice cannot be isolated")
         }
         #endif
         let n = voice[0].count, hop = Int(rate / 100)

@@ -58,7 +58,7 @@ public struct TrivialMixer: DJMixing {
         try FileManager.default.moveItem(at: part, to: file)
         let drop = Double(length) / out.rate
         return DJBridge(recipe: plan.recipe, file: file, exit: plan.exit, drop: drop, verbatim: drop, shift: plan.drop - drop, trimDB: 0,
-                        outgoingTimes: [.init(item: 0, file: plan.exit), .init(item: drop, file: plan.exit + drop)])
+                        outgoingTimes: [.init(item: 0, file: plan.exit), .init(item: drop, file: plan.exit + drop)], beats: plan.beats)
     }
 
     private struct Source {
