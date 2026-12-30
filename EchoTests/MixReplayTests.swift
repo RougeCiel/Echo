@@ -72,6 +72,21 @@ final class MixReplayTests: XCTestCase {
             let styled = MixEngine.styled(c).profile
             out += "\nStyles with similar artists (\(Int((styled.styleCoverage * 100).rounded()))%): " + styled.styles.prefix(8)
                 .map { "\(SubStyle.of($0.item)?.name ?? $0.item) \(Int(($0.share * 100).rounded()))%" }.joined(separator: ", ") + "\n"
+            // Nouveautés, as Home feeds it.
+            let artists = ReleaseArtists.pick(library, stats: stats, settings: settings, profile: profile, related: c.related,
+                                              now: now, calendar: calendar)
+            out += "\nReleases looked for (\(artists.count)): " + artists.map(\.name).joined(separator: ", ") + "\n"
+            var releases: [Release] = []
+            for a in artists {
+                let latest = (try? await catalog.latestReleases(of: a)) ?? []
+                releases += latest.filter { ($0.releaseDate ?? .distantPast) >= now.addingTimeInterval(-90 * 24 * 3600) }.prefix(3)
+            }
+            let freshSeed = PersonalMix.seed(.fresh, period: PersonalMix.period(.fresh, now: now, calendar: calendar), reroll: 0)
+            if let pool = await loader.load(MixEngine.plan(.fresh, c, newReleases: releases, seed: freshSeed)) {
+                out += Self.describe(MixEngine.make(.fresh, c, pool: pool.candidates, seed: freshSeed), kind: .fresh,
+                                     pool: pool.candidates, names: [:])
+            }
+            if ProcessInfo.processInfo.environment["ECHO_REPLAY_FRESH_ONLY"] != nil { return print(out) }
             // « J'ai envie de… », as asked with only a mood, a style, or nothing.
             for r in [MixRequest(mood: .energy), MixRequest(), MixRequest(mood: .goodMood),
                       MixRequest(mood: .energy, genres: ["106.hard-techno"], minutes: 120)] {

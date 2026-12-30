@@ -29,12 +29,11 @@ struct HomeView: View {
         return (slides.first { $0.id == heroSlide } ?? slides.first)?.artworkURL
     }
 
-    /// Followed artists (latest first), then the ones played most.
-    private var newReleaseArtists: [ArtistRef] {
-        var seen = Set<String>()
-        let followed = store.library.followedArtists.map { ArtistRef(id: $0.item.id, name: $0.item.name) }
-        return (followed + taste.profile.topArtists(HomeModel.newReleasesLimit))
-            .filter { seen.insert($0.id).inserted }
+    /// What the artists of the new releases depend on (`ReleaseArtists`);
+    /// nil until the similar ones were looked for.
+    private var newReleasesKey: [String]? {
+        guard model.recommendationsLoaded else { return nil }
+        return recommendationKey + model.related.keys.sorted()
     }
 
     /// What the recommendations depend on: the top artists, the hidden ones
@@ -172,8 +171,12 @@ struct HomeView: View {
             // As many as Découvertes starts from (`MixEngine.plan`).
             await model.loadRecommendations(seeds: profile.topArtists(8), known: known, pictures: pictures)
         }
-        .task(id: newReleaseArtists.map(\.id)) {
-            await model.loadNewReleases(of: newReleaseArtists)
+        .task(id: newReleasesKey) {
+            guard model.recommendationsLoaded else { return }
+            // The artists of these months, then similar ones.
+            await model.loadNewReleases(of: ReleaseArtists.pick(
+                store.library, stats: StatsStore.shared.stats, settings: taste.settings,
+                profile: taste.profile, related: model.related))
         }
         .task(id: [String(store.library.history.count)] + profile.topArtists(8).map(\.id)) {
             await taste.learnGenres()

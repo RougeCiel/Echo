@@ -41,6 +41,8 @@ final class HomeModel {
         didSet { UserDefaults.standard.set(selectedGenreId, forKey: "home.genre") }
     }
 
+    /// Similar artists were looked for at least once, found or not.
+    private(set) var recommendationsLoaded = false
     private var recommendedKey: [String] = []
     private var loadedAt: Date?
     private var newReleasesKey: [String] = []
@@ -48,8 +50,6 @@ final class HomeModel {
     private static let refreshAfter: TimeInterval = 30 * 60
     /// Releases newer than this count as new.
     private static let newWindow: TimeInterval = 90 * 24 * 3600
-    /// Artists checked (Deezer allows 50 requests per 5 s).
-    static let newReleasesLimit = 24
     private nonisolated static let perArtist = 3
     /// Ids of genres that are not music to rank (children's records).
     private static let unranked: Set<String> = ["95"]
@@ -289,6 +289,7 @@ final class HomeModel {
             recommended = []
             related = [:]
             recommendedKey = key
+            recommendationsLoaded = true
             return
         }
         let cachedRelated = related
@@ -318,13 +319,14 @@ final class HomeModel {
         avatars = pics
         recommended = Recommender.artists(related: seeds.compactMap { lists[$0.id] }, known: known)
         recommendedKey = key
+        recommendationsLoaded = true
     }
 
-    /// New releases (last 90 days, 3 per artist) of `artists`: the followed
-    /// ones, then those the listener plays most.
+    /// New releases (last 90 days, 3 per artist) of `artists`
+    /// (`ReleaseArtists`).
     func loadNewReleases(of artists: [ArtistRef]) async {
-        let picked = Array(artists.prefix(Self.newReleasesLimit))
-        let key = picked.map(\.id)
+        let picked = artists
+        let key = picked.map(\.id).sorted()
         if key == newReleasesKey, let newReleasesAt, Date().timeIntervalSince(newReleasesAt) < Self.refreshAfter { return }
         guard !picked.isEmpty else {
             newReleases = []

@@ -335,8 +335,10 @@ public enum MixEngine {
     // MARK: Nouveautés
 
     /// The latest releases worth a look: of the last 45 days (90 when fewer
-    /// than 4), by an artist the listener likes or follows, newest higher;
-    /// past the week's, not the same ones each day when there are many.
+    /// than 4), by an artist the listener likes or one similar
+    /// (`ReleaseArtists`), newest higher; past the week's, not the same ones
+    /// each day when there are many. The listener's own artists lead, up to
+    /// four similar ones keep a place.
     static func freshReleases(_ c: MixContext, _ releases: [Release], seed: UInt64) -> [Release] {
         let hidden = Set(c.settings.hiddenArtists.map(\.id))
         var seen = Set<String>()
@@ -358,11 +360,20 @@ public enum MixEngine {
             return (r.id, freshPriority(artists: r.artists, date: r.releaseDate, c, affinity, trust)
                 + 0.2 * (isNew ? 1 : unitDraw(seed: seed, key: r.id)))
         })
-        return pool.sorted { a, b in
+        let sorted = pool.sorted { a, b in
             let (pa, pb) = (priority[a.id] ?? 0, priority[b.id] ?? 0)
             return pa != pb ? pa > pb : a.id < b.id
-        }.prefix(12).map { $0 }
+        }
+        let mine = Set(c.profile.artists.filter { $0.score > 0 }.map(\.item.id) + c.library.followedArtists.map(\.item.id))
+        let own = sorted.filter { r in r.artists.contains { mine.contains($0.id) } }
+        let similar = sorted.filter { r in !r.artists.contains { mine.contains($0.id) } }
+        let places = min(freshReleaseCount - min(similar.count, similarReleases), own.count)
+        return Array((own.prefix(places) + similar).prefix(freshReleaseCount))
     }
+
+    static let freshReleaseCount = 12
+    /// The similar artists' share of them.
+    static let similarReleases = 4
 
     static func freshPriority(artists: [ArtistRef], date: Date?, _ c: MixContext, _ affinity: Affinity, _ trust: ImportTrust) -> Double {
         let age = date.map { max(0, c.now.timeIntervalSince($0)) / day } ?? 90
