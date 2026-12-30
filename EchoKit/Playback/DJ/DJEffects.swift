@@ -160,6 +160,66 @@ enum DJEffects {
         }
     }
 
+    // MARK: Drive
+
+    /// A saturation that grows: `amount` in dB, how far the sound is pushed
+    /// into a tanh, whatever its level is (0 and below: off, `x` untouched).
+    /// Its peaks go, its level stays: denser, not louder. Worked out at four
+    /// times the rate, for what it adds above the hearing not to fold back.
+    static func drive(_ x: inout DJSamples, amount: DJCurve, start: Int, clock: DJClock) {
+        let step = DJCurve.step, push = amount.values(start: start, count: x.count, clock: clock)
+        guard let first = push.firstIndex(where: { $0 > 0 }), let last = push.lastIndex(where: { $0 > 0 }) else { return }
+        let a = max(0, first - 1) * step, b = min(x.count, (last + 1) * step), times = 4, half = 12 * times
+        guard b > a else { return }
+        // A windowed sinc, both to draw the samples between and to come back.
+        let taps = (-half...half).map { k -> Float in
+            let t = Double(k) / Double(times) * 0.9, window = 0.5 + 0.5 * cos(.pi * Double(k) / Double(half + 1))
+            return Float((t == 0 ? 1 : sin(.pi * t) / (.pi * t)) * 0.9 / Double(times) * window)
+        }
+        // Its level over a tenth of a second, that the curve is set to.
+        let hop = max(step, Int(0.05 * clock.rate) / step * step), count = (b - a - 1) / hop + 1
+        func levels(_ y: some AccelerateBuffer<Float>, from: Int) -> [Float] {
+            (0...count).map { (energy(y, from + ($0 - 1) * hop, from + ($0 + 1) * hop) + 1e-10).squareRoot() }
+        }
+        func smooth(_ l: [Float], _ i: Int) -> Float {
+            let k = i / hop, t = Float(i % hop) / Float(hop)
+            return l[k] + (l[min(count, k + 1)] - l[k]) * t
+        }
+        let level = levels(x, from: a)
+        // Once at a level of 1, times what it is pushed by; -15: where the curve begins to be heard.
+        func gain(_ i: Int) -> Float {
+            let k = (a + i) / step, t = Double((a + i) % step) / Double(step)
+            return Self.gain(max(0, push[k] + (push[min(push.count - 1, k + 1)] - push[k]) * t) - 15)
+        }
+        var wide = DJSamples(zeros: (b - a) * times + 2 * half), wet = DJSamples(zeros: b - a)
+        for i in 0..<b - a { wide[half + i * times] = x[a + i] * Float(times) / smooth(level, i) * gain(i) }
+        wide = convolved(wide, taps)
+        wide.withUnsafeMutableBufferPointer { p in
+            var n = Int32(p.count)
+            vvtanhf(p.baseAddress!, p.baseAddress!, &n)
+        }
+        wide = convolved(wide, taps)
+        for i in 0..<b - a { wet[i] = wide[half + i * times] / gain(i) * smooth(level, i) }
+        let after = levels(wet, from: 0)
+        for i in 0..<b - a {
+            let k = (a + i) / step, t = Double((a + i) % step) / Double(step)
+            // In over its first 3 dB.
+            let mix = Float(min(1, max(0, push[k] + (push[min(push.count - 1, k + 1)] - push[k]) * t) / 3))
+            if mix > 0 { x[a + i] += mix * (wet[i] * smooth(level, i) / smooth(after, i) - x[a + i]) }
+        }
+    }
+
+    /// Filtered by an odd number of taps, without any delay.
+    private static func convolved(_ x: DJSamples, _ taps: [Float]) -> DJSamples {
+        let half = taps.count / 2, count = x.count
+        var padded = DJSamples(zeros: count + 2 * half), out = DJSamples(zeros: count)
+        padded.withUnsafeMutableBufferPointer { p in x.withUnsafeBufferPointer { p.baseAddress!.advanced(by: half).update(from: $0.baseAddress!, count: count) } }
+        padded.withUnsafeBufferPointer { p in
+            out.withUnsafeMutableBufferPointer { vDSP_conv(p.baseAddress!, 1, taps, 1, $0.baseAddress!, 1, vDSP_Length(count), vDSP_Length(taps.count)) }
+        }
+        return out
+    }
+
     // MARK: Echo and room
 
     /// Repeats only, not the input. Each one is duller and thinner than the last.

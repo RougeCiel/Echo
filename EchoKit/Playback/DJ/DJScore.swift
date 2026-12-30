@@ -41,6 +41,10 @@ struct DJLane: Equatable {
     var high: DJCurve?
     var highPass: DJCurve?
     var sends: [DJSend] = []
+    /// Saturation, in dB (0 and below: off): how far its level is pushed into the curve, itself unchanged.
+    var drive: DJCurve?
+    /// Laid on the outgoing's own beats while its tempo still changes: they speed up with it.
+    var follows = false
 }
 
 /// The incoming's phrase once cleaned: 0 is where the voice comes in.
@@ -221,10 +225,33 @@ enum DJScore {
             let out = DJLane(deck: .outgoing, cuts: running(-gap), gain: DJCurve([(-4, 0), (-1, -2)]), low: killed(from: -4),
                              highPass: thinner(from: -4, to: -gap, 350),
                              sends: gap > 0 ? [DJSend(from: -gap - 0.5, to: -gap, until: -0.1, delay: 0.25, feedback: 0.4, level: -4, lowCut: 400)] : [])
+            // A slow end before a full beat: the rise is played, or the two have nothing to do with each other.
+            if plan.isSlack { return driven(plan, out, gap: gap) + [slam] }
             guard !knocks.isEmpty else { return [out, slam] }
             return [out, DJLane(deck: .cue, cuts: knocks, gain: silent ? DJCurve([(-8, -6), (-1, -1)]) : DJCurve([(0, lost ? -1 : -5)]), low: DJCurve([(0, off)]),
                                 highPass: DJCurve([(0, 180)])), slam]
         }
+    }
+
+    /// How far the outgoing is pushed at the end of a rise, about as dense then as a full beat, and the kick under it, in dB.
+    private static let push = 12.0, knock = -1.5
+
+    /// A plain kick comes in from afar under the end of the outgoing: one beat
+    /// in two, then each, then closer and closer, its bass back until the last
+    /// bar, while what is left of the track gets denser and rougher.
+    private static func driven(_ plan: DJPlan, _ out: DJLane, gap: Double) -> [DJLane] {
+        let end = -max(gap, 0.5), own = plan.knock
+        let hits = stride(from: -32.0, to: -24, by: 2).map { ($0, 0.5) } + stride(from: -24.0, to: -8, by: 1).map { ($0, 0.5) }
+            + stride(from: -8.0, to: -4, by: 0.5).map { ($0, 0.5) } + stride(from: -4.0, to: end, by: 0.25).map { ($0, 0.25) }
+        var out = out
+        out.drive = DJCurve([(-24, 0), (-4, push), (0, push)])
+        // Its own kick when it has a clean one, bass and all: the incoming's has none before its drop.
+        let kick = DJLane(deck: own == nil ? .cue : .outgoing, cuts: hits.map { DJCut(at: $0.0, from: own ?? 0, beats: 0.9 * $0.1, release: 0.05 * $0.1) },
+                          gain: DJCurve([(-32, knock - 14), (-16, knock - 5), (-8, knock), (-4, knock - 2), (end, knock)]),
+                          low: own == nil ? DJCurve([(0, off)]) : DJCurve([(-32, -12), (-16, -3), (-8, 0), (-4, 0), (-4, off)]),
+                          high: DJCurve([(-32, -24), (-8, -6), (end, 0)]),
+                          highPass: own == nil ? DJCurve([(0, 180)]) : thinner(from: -4, to: end, 350), follows: true)
+        return [out, kick]
     }
 
     /// The outgoing as it runs, its last 16 beats over again once its beat has stopped (`DJPlan.hold`).

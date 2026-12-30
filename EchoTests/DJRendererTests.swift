@@ -152,6 +152,71 @@ final class DJRendererTests: XCTestCase {
         XCTAssertTrue(DJCheck.faults(take).contains { $0.contains("off the beat") })
     }
 
+    /// An end that has let go of its beat leads to a full drop: a kick comes in under it, speeds up with it, and it gets denser.
+    func testASlackEndRisesToTheDrop() throws {
+        let (plan, request) = try slack()
+        XCTAssertTrue(plan.isSlack)
+        XCTAssertEqual(plan.outgoing.beat(at: plan.target + (try XCTUnwrap(plan.knock)) * plan.outgoing.beat), 100, accuracy: 0.01)
+        let take = try DJRenderer.mix(plan, request: request, outgoing: DJReader(request.outgoing), incoming: DJReader(request.incoming)).0
+        XCTAssertEqual(DJCheck.faults(take), [])
+        let clock = take.clock, rate = clock.rate
+        func at(_ beat: Double) -> Int { take.drop + Int(clock.sample(beat)) }
+        // Bass again before the last bar, none in it, less at first than later.
+        let low = DJEffects.low(DJWindow(start: 0, channels: take.mix).mono, cutoff: 150, rate: rate)
+        func bass(_ a: Double, _ b: Double) -> Double { DJEffects.dB(DJEffects.energy(low, at(a), at(b))) }
+        XCTAssertGreaterThan(bass(-8, -4), bass(0, 16) - 9)
+        XCTAssertLessThan(bass(-3, -1), bass(0, 16) - 20)
+        XCTAssertLessThan(bass(-24, -20), bass(-8, -4) - 6)
+        // On the outgoing's own beats while it is still slower: the kick speeds up with it.
+        let warp = DJRenderer.Warp(plan: plan, tempo: DJTempo(from: plan.outgoing, to: plan.incoming), clock: clock)
+        XCTAssertLessThan(warp.time(ofBeat: -32), clock.sample(-32) - 0.04 * rate)
+        let attacks = DJAttacks(take.outgoing, rate: rate)
+        for beat in [-30.0, -26, -22, -18, -14, -10] {
+            let time = warp.time(ofBeat: beat)
+            XCTAssertEqual(warp.source(time), warp.zero + beat * warp.beat, accuracy: 1)
+            let heard = try XCTUnwrap(attacks.near(time + Double(take.drop), within: 0.02 * rate), "beat \(beat)")
+            XCTAssertEqual(heard, time + Double(take.drop), accuracy: 0.006 * rate, "beat \(beat)")
+        }
+
+        // 15 ms late, it would trip.
+        var late = take
+        late.outgoing = shifted(take.outgoing, 0.015)
+        XCTAssertTrue(DJCheck.faults(late).contains { $0.contains("knocks") })
+    }
+
+    /// No clean kick of its own: the incoming's, without its bass.
+    func testASlackEndBorrowsAKick() throws {
+        var (plan, request) = try slack()
+        plan.outgoing.bands = plan.outgoing.bands.map { [$0[0], $0[0], $0[0], $0[0], $0[0]] }
+        XCTAssertNil(plan.knock)
+        XCTAssertTrue(plan.isSlack)
+        let take = try DJRenderer.mix(plan, request: request, outgoing: DJReader(request.outgoing), incoming: DJReader(request.incoming)).0
+        XCTAssertEqual(DJCheck.faults(take), [])
+        XCTAssertGreaterThan(DJEffects.dB(DJEffects.energy(take.incoming, take.drop + Int(take.clock.sample(-16)), take.drop + Int(take.clock.sample(-4)))), -40)
+    }
+
+    /// Denser, as loud, nothing folded back, and untouched before it starts.
+    func testDriveKeepsTheLevelAndDoesNotFold() {
+        let rate = 44_100.0, clock = DJClock(rate: rate, beat: 22_050), hz = 5_000.0
+        let x = DJSamples((0..<88_200).map { Float(0.05 * sin(2 * .pi * hz * Double($0) / rate)) + ($0 % 11_025 < 40 ? 0.4 : 0) })
+        var y = x
+        DJEffects.drive(&y, amount: DJCurve([(2, 0), (2, 12)]), start: 0, clock: clock)
+        XCTAssertEqual(Array(y[..<43_800]), Array(x[..<43_800]))
+        XCTAssertEqual(DJEffects.dB(DJEffects.energy(y, 48_000, 88_000)), DJEffects.dB(DJEffects.energy(x, 48_000, 88_000)), accuracy: 0.7)
+        XCTAssertLessThan(vDSP.maximumMagnitude(y[48_000..<88_000]), 0.6 * vDSP.maximumMagnitude(x[48_000..<88_000]))
+
+        // A pure tone: its 5th and 7th harmonics are over the top, and would come back at 19 100 and 9 100 Hz.
+        var tone = DJSamples((0..<88_200).map { Float(0.3 * sin(2 * .pi * hz * Double($0) / rate)) })
+        DJEffects.drive(&tone, amount: DJCurve([(0, 12)]), start: 0, clock: clock)
+        func level(_ hz: Double) -> Double {
+            var a = 0.0, b = 0.0
+            for i in 22_050..<66_150 { a += Double(tone[i]) * cos(2 * .pi * hz * Double(i) / rate); b += Double(tone[i]) * sin(2 * .pi * hz * Double(i) / rate) }
+            return 10 * log10((a * a + b * b) / 22_050 / 22_050 + 1e-20)
+        }
+        XCTAssertGreaterThan(level(15_000), level(5_000) - 26)
+        XCTAssertLessThan(max(level(19_100), level(9_100)), level(5_000) - 60)
+    }
+
     func testMixerPlansRendersAndPassesRefusalsOn() async throws {
         let pair = try Self.pair.get(), tracks = [pair.outgoing.url: pair.outgoing.track, pair.incoming.url: pair.incoming.track]
         let mixer = DJMixer { url in
@@ -291,6 +356,20 @@ final class DJRendererTests: XCTestCase {
         let request = DJRequest(outgoing: pair.outgoing.url, incoming: pair.incoming.url, earliestExit: 0, seed: 2)
         let plans = try DJPlanner.plans(from: pair.outgoing.track, to: pair.incoming.track, request: request, only: recipe)
         return (try XCTUnwrap(plans.first), request)
+    }
+
+    /// The outgoing's own drop, after 40 beats without its kick, taken by the incoming's.
+    private func slack() throws -> (DJPlan, DJRequest) {
+        let pair = try Self.pair.get()
+        var out = try DJFixture(bpm: 151, beats: 264, kicks: [0..<160, 200..<264], drop: 200, note: 55, in: directory, name: "slack")
+        // The fixture has the same level in each band: its kicks are all bass, the hundredth the cleanest.
+        out.track.bands = out.track.level.enumerated().map { n, level in
+            out.track.kick[n] ? [level, level - 15, level - 15, level - 15, n == 100 ? level - 30 : level - 15] : [level - 20, level, level, level, level]
+        }
+        let request = DJRequest(outgoing: out.url, incoming: pair.incoming.url, earliestExit: 0, seed: 2)
+        let target = out.track.time(ofBeat: 200)
+        return (DJPlan(recipe: .dropSwap, drop: pair.incoming.track.drops[0].time, target: target, beats: 16, rampBeats: 32, exit: target - 54 * out.track.beat,
+                       outgoing: out.track, incoming: pair.incoming.track, seed: 2), request)
     }
 
     private func apart(_ x: DJSamples, _ y: DJSamples, gain: Float) -> Float {

@@ -6,7 +6,7 @@ import Foundation
 enum DJCheck {
     static func faults(_ take: DJTake) -> [String] {
         let sound = Sound(take)
-        return [kicks(take), loops(take), drop(take), lows(take, sound), levels(take, sound), pulse(take, sound), voices(take, sound), limiter(take), tails(take), DJClicks.faults(take)]
+        return [kicks(take), loops(take), knocks(take), drop(take), lows(take, sound), levels(take, sound), pulse(take, sound), voices(take, sound), limiter(take), tails(take), DJClicks.faults(take)]
             .flatMap { $0 }
     }
 
@@ -119,6 +119,21 @@ enum DJCheck {
         // Right, 143 loops in 145 are under 6; the 22 that were taken in the ramp were over 8.
         guard let apart, apart > 6 else { return [] }
         return [String(format: "loop %.1f ms off the beat", apart)]
+    }
+
+    /// A kick laid alone under the outgoing's break strikes where the incoming's will.
+    private static func knocks(_ take: DJTake) -> [String] {
+        let clock = take.clock, ms = clock.rate / 1000, beats = take.knocks.filter { $0 >= -16 && $0 < -4 }
+        guard !beats.isEmpty else { return [] }
+        let apart = [false, true].compactMap { click -> Double? in
+            func late(_ x: DJSamples, _ beats: [Double]) -> Double? {
+                DJAttacks(x, rate: clock.rate, click: click).offset(beats.map { clock.sample($0) + Double(take.drop) }, within: 0.02 * clock.rate)
+            }
+            guard let ours = late(take.outgoing.isEmpty ? take.incoming : take.outgoing, beats), let theirs = late(take.incoming, (0..<16).map(Double.init)) else { return nil }
+            return abs(ours - theirs) / ms
+        }.min()
+        guard let apart, apart > 6 else { return [] }
+        return [String(format: "knocks %.1f ms off the beat", apart)]
     }
 
     private static func drop(_ take: DJTake) -> [String] {

@@ -305,6 +305,8 @@ enum DJPlanner {
                 guard exit.isDrop, exit.hold == 0, exit.since >= DJPlanner.payoff,
                       let own = out.drops.first(where: { abs($0.time - exit.time) < out.beat / 2 }), (12...100).contains(own.breakBeats),
                       plan.kicks(-8, 0) <= 0.5, plan.voice(-2, 0) < voiced else { return nil }
+                // An end with no life in it: a rise is played on its own kick, or another recipe first.
+                if plan.isSlack { return plan.knock == nil || plan.bare > 32 ? 0.5 : 1 }
                 // A long wait: another recipe first.
                 return plan.bare > 32 ? 0.5 : own.breakBeats >= 24 ? 1.6 : 1
             }
@@ -443,6 +445,27 @@ extension DJPlan {
         guard end > 0 else { return 0 }
         let loud = lows.sorted()[lows.count * 8 / 10]
         return lows[..<end].reversed().prefix { $0 < loud - 10 }.count
+    }
+
+    /// `dropSwap` on an end that has let go of its beat for eight bars and
+    /// stays well under it: nothing in it leads to a drop.
+    var isSlack: Bool { kicks(-32, -16) < 0.5 && kicks(-16, 0) < 0.25 && loudness(-32, -4) <= outgoing.usualLoudness - 4.5 }
+
+    /// The outgoing's cleanest kick, by its place on the timeline: in the
+    /// middle of its beat, bass at full level, as little as can be over it, and no voice.
+    var knock: Double? {
+        let lows = outgoing.bands.map { $0.first ?? 0 }
+        guard !lows.isEmpty else { return nil }
+        let loud = lows.sorted()[lows.count * 8 / 10], step = DJTempo(from: outgoing, to: incoming).beat
+        func bare(_ at: Double) -> Float? {
+            let n = Int(outgoing.beat(at: target + at * step).rounded())
+            guard kicks(at: at - 1), kicks(at: at), kicks(at: at + 1), lows.indices.contains(n), lows[n] > loud - 3,
+                  voice(at, at + 1) < DJPlanner.voiced else { return nil }
+            return lows[n] - Float(10 * log10(outgoing.bands[n].dropFirst().reduce(1e-9) { $0 + pow(10, Double($1) / 10) }))
+        }
+        let found = stride(from: -160.0, to: -32, by: 1).compactMap { at in bare(at).map { (at: at, bare: $0) } }
+        // Under that, it would bring its melody along.
+        return found.max { $0.bare < $1.bare }.flatMap { $0.bare >= 5 ? $0.at : nil }
     }
 
     /// Loudness of those beats, against `usualLoudness` of the outgoing.
