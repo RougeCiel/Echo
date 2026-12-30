@@ -455,8 +455,8 @@ final class DJTransition {
     }
 
     /// Where the outgoing tap's times are on the sound. Tried on several
-    /// buffers (a held note is found everywhere), until the item is at `latest`:
-    /// nil then. A failure: this item is not where its clock says, or not this file.
+    /// buffers (a held note is found everywhere), until the item is at `latest`
+    /// or paused: nil then. A failure: this item is not where its clock says, or not this file.
     private func tapTiming(in file: URL, shift: Double, before latest: Double) async -> Result<TapTiming?, DJRefusal> {
         guard let delegate, let item = delegate.djPlayer.currentItem else { return .success(nil) }
         let probe = delegate.djBass.probe
@@ -472,7 +472,11 @@ final class DJTransition {
                 try? await Task.sleep(for: .milliseconds(25))
                 heard = probe.take()
             }
-            guard let found = heard else { continue }
+            guard let found = heard else {
+                // Paused: its tap has nothing to tell.
+                if outgoingClock == nil { break }
+                continue
+            }
             let late = await Task.detached(priority: .userInitiated) {
                 TapProbe.offset(of: found.samples, time: found.time + shift, rate: found.rate, in: file, likeness: streamed ? 0.9999 : 0.98)
             }.value
