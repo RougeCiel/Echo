@@ -1,0 +1,77 @@
+import Accelerate
+import CryptoKit
+import Foundation
+
+/// Describes a whole file for AutoMix DJ: its beat to the millisecond, its
+/// drops, its voice, its loops.
+public enum DJAnalyzer {
+    /// Analyses a local file, off the main thread. Throws `DJRefusal` when
+    /// it cannot be read or has no beat at all, `CancellationError` when
+    /// cancelled. A beat too loose for DJ cuts comes with a `refusal`.
+    public static func analyse(_ url: URL) async throws -> DJTrack {
+        try analyse(url, voice: true)
+    }
+
+    /// Longer files are DJ sets or podcasts.
+    static let longest = 900.0
+
+    static func analyse(_ url: URL, voice: Bool) throws -> DJTrack {
+        guard let source = DJAudioSource(url) else { throw DJRefusal("unreadable file") }
+        guard source.announced < longest else { throw DJRefusal("too long") }
+        guard let e = try DJEnvelopes.read(url), e.duration > 45 else { throw DJRefusal("too short") }
+        let finder = DJGridFinder(e)
+        guard let grid = try finder.grid(source) else { throw DJRefusal("no steady beat") }
+        try Task.checkCancellation()
+        let cues = DJCues(finder, grid, voice: voice ? try DJVoice.windows(url) : [])
+        try Task.checkCancellation()
+        let drops = cues.drops(source)
+        let floor = cues.groove * 1e-4, heard = stride(from: 0, to: e.count, by: 50).filter {
+            vDSP.mean(e.full[$0..<min(e.count, $0 + 50)]) > floor
+        }
+        return DJTrack(
+            sampleRate: e.sampleRate, duration: e.duration, musicStart: Double(heard.first ?? 0) / e.rate,
+            musicEnd: min(e.duration, Double((heard.last ?? e.count) + 50) / e.rate), bpm: grid.bpm, firstBeat: grid.first,
+            refusal: grid.refusal, drops: drops, kick: cues.kick,
+            bands: (0..<cues.count).map { n in cues.bands.map { rounded(djDecibels($0[n])) } },
+            level: cues.level.map { rounded(djDecibels($0)) }, vocal: cues.vocal.map(rounded), groove: rounded(djDecibels(cues.groove)),
+            peak: e.peak, phrases: cues.phrases(), hooks: cues.hooks(drops), key: cues.key())
+    }
+
+    private static func rounded(_ x: Float) -> Float { (x * 100).rounded() / 100 }
+
+    // MARK: Cache
+
+    /// How many analyses are kept, about 40 KB each.
+    static let kept = 100
+
+    /// The analysis kept in `directory`, or a new one, then kept.
+    public static func cached(_ url: URL, in directory: URL) async throws -> DJTrack {
+        let file = directory.appendingPathComponent(name(of: url))
+        if let data = try? Data(contentsOf: file), let track = try? JSONDecoder().decode(DJTrack.self, from: data), track.version == DJTrack.version {
+            // The last used stay.
+            try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: file.path)
+            return track
+        }
+        let track = try await analyse(url)
+        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        if let data = try? JSONEncoder().encode(track) { try? data.write(to: file, options: .atomic) }
+        prune(directory)
+        return track
+    }
+
+    /// By path, size and version. The path from the home folder: iOS moves the app's own at each update.
+    static func name(of url: URL) -> String {
+        let path = url.standardizedFileURL.path, home = NSHomeDirectory()
+        let size = (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0
+        let key = "\(path.hasPrefix(home) ? String(path.dropFirst(home.count)) : path)|\(size)|\(DJTrack.version)"
+        return "track-" + SHA256.hash(data: Data(key.utf8)).prefix(12).map { String(format: "%02x", $0) }.joined() + ".json"
+    }
+
+    private static func prune(_ directory: URL) {
+        let files = ((try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: [.contentModificationDateKey])) ?? [])
+            .filter { $0.lastPathComponent.hasPrefix("track-") }
+        guard files.count > kept else { return }
+        func date(_ url: URL) -> Date { (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? .distantPast }
+        for old in files.map({ ($0, date($0)) }).sorted(by: { $0.1 > $1.1 }).dropFirst(kept) { try? FileManager.default.removeItem(at: old.0) }
+    }
+}

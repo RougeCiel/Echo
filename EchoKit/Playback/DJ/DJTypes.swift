@@ -19,19 +19,20 @@ public struct DJTrack: Codable, Equatable, Sendable {
     public var musicStart: Double
     public var musicEnd: Double
     public var bpm: Double
-    /// The first kick's attack; beat n is at `firstBeat + n × 60 / bpm`.
+    /// The attack of the file's first beat, even before any kick (a hair
+    /// under 0 when the file cuts into it); beat n is at `firstBeat + n × 60 / bpm`.
     public var firstBeat: Double
     /// nil: precise enough for DJ cuts, else why not (for the log).
     public var refusal: String?
     /// First beat of 16, the kick coming back after a break; attack to the millisecond.
     public var drops: [DJDrop]
-    /// Per beat, from beat 0 (all the same count).
+    /// Per beat, from beat 0 (all the same count). A kick has its lows: one filtered out does not count.
     public var kick: [Bool]
     /// Level of each beat in dB: below 150 Hz, 150-600, 600-2000, 2000-6000, above.
     public var bands: [[Float]]
     /// Full-band level of each beat, in dB.
     public var level: [Float]
-    /// 0…1, how likely a voice is.
+    /// 0…1, how likely a voice is; all 0 when the detector could not run.
     public var vocal: [Float]
     /// The level of its loud beats (80th percentile), in dB.
     public var groove: Float
