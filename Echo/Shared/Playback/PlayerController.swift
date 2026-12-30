@@ -470,7 +470,7 @@ final class PlayerController {
     }
 
     /// « Enchaîner »: plays `tracks` so each leads into the next, close in
-    /// tempo and energy (`FlowOrder`), shuffle off. Uses what is known now:
+    /// tempo, energy and key (`FlowOrder`), shuffle off. Uses what is known now:
     /// the page asked Deezer for the tempos when it opened (`TempoStore.warm`).
     func playFlowing(_ tracks: [Track]) {
         guard !tracks.isEmpty else { return }
@@ -2456,6 +2456,9 @@ final class PlayerController {
                         if !sounds.isEmpty {
                             Task { @MainActor in for (id, sound) in sounds { TempoStore.shared.record(sound, for: id) } }
                         }
+                        let keys = [(ids.outgoing, TrackKey([out.analysis, outMiddle].compactMap { $0 })), (ids.incoming, TrackKey([inc.analysis, incMiddle].compactMap { $0 }))]
+                            .compactMap { id, key in key.map { (id, $0) } }
+                        Task { @MainActor in for (id, key) in keys { TempoStore.shared.record(key, for: id) } }
                         // Why it is (or is not) beatmatched.
                         log.info("AutoMix analysis: \(AutoMixPlanner.explain(outgoing: out.analysis, incoming: inc.analysis, outgoingMiddle: outMiddle, incomingMiddle: incMiddle), privacy: .public)")
                         let took = Double((ContinuousClock.now - clock).components.seconds) + 1

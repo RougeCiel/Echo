@@ -1,7 +1,7 @@
 import Foundation
 
 /// One track as « Enchaîner » sees it.
-public struct FlowItem: Hashable, Sendable {
+public struct FlowItem: Equatable, Sendable {
     public let id: String
     /// The main artist (id, or name when it has none).
     public let artist: String
@@ -11,13 +11,19 @@ public struct FlowItem: Hashable, Sendable {
     public let tempoTrust: Double
     /// 0 (calm) … 1 (intense).
     public let energy: Double
+    /// nil: unknown, or too doubtful to count.
+    public let key: DJKey?
+    /// 0…1 (`TrackTempo.knownKey`).
+    public let keyTrust: Double
 
-    public init(id: String, artist: String, bpm: Double?, tempoTrust: Double, energy: Double) {
+    public init(id: String, artist: String, bpm: Double?, tempoTrust: Double, energy: Double, key: DJKey? = nil, keyTrust: Double = 0) {
         self.id = id
         self.artist = artist
         self.bpm = bpm.flatMap { $0 > 0 && $0.isFinite ? $0 : nil }
         self.tempoTrust = self.bpm == nil ? 0 : min(1, max(0, tempoTrust.isFinite ? tempoTrust : 0))
         self.energy = energy.isFinite ? min(1, max(0, energy)) : 0.5
+        self.key = key
+        self.keyTrust = key == nil ? 0 : min(1, max(0, keyTrust.isFinite ? keyTrust : 0))
     }
 }
 
@@ -39,8 +45,8 @@ public enum FlowShape: Sendable {
 }
 
 /// Orders tracks so each leads into the next: close tempos (double or half
-/// time counts as close), no sudden jump in energy, the same artist not
-/// twice within 3 tracks, along an energy curve. Pure: the same tracks give
+/// time counts as close), no sudden jump in energy, keys that go together,
+/// the same artist not twice within 3 tracks, along an energy curve. Pure: the same tracks give
 /// the same order whatever order they come in.
 public enum FlowOrder {
     /// 4 %: AutoMix calls a tempo steady within this (`steadyTolerance`).
@@ -52,6 +58,11 @@ public enum FlowOrder {
     static let unknownTempoCost = 0.35
     static let tempoWeight = 0.6
     static let energyWeight = 2.5
+    /// What two keys that clash cost, both sure: less than leaving the tempos
+    /// AutoMix can beatmatch. The key only picks among good neighbours.
+    static let keyWeight = 0.4
+    /// Keys two steps apart, or one unknown: neither good nor bad.
+    static let neutralKeyCost = 0.5
     /// An energy step this small is free.
     static let energyStep = 0.12
     static let artistPenalty = 1.0
@@ -89,6 +100,18 @@ public enum FlowOrder {
 
     static func tempoCost(_ a: FlowItem, _ b: FlowItem) -> Double {
         tempoCost((a.bpm, a.tempoTrust), (b.bpm, b.tempoTrust))
+    }
+
+    /// 0 for the same notes (a key and its relative), 0.15 for a neighbour on
+    /// the circle of fifths, 0.5 two steps away, 1 further. As far as the less
+    /// sure of the two is trusted; the rest costs as an unknown key. The
+    /// tempos play no part: AutoMix stretches without changing the pitch.
+    public static func keyCost(_ a: (key: DJKey?, trust: Double), _ b: (key: DJKey?, trust: Double)) -> Double {
+        guard let x = a.key, let y = b.key else { return neutralKeyCost }
+        let steps = TrackKey.steps(x, y)
+        let known = steps == 0 ? 0 : steps == 1 ? 0.15 : steps == 2 ? neutralKeyCost : 1
+        let w = min(1, max(0, min(a.trust, b.trust)))
+        return w * known + (1 - w) * neutralKeyCost
     }
 
     /// 0.35 rising to 0.85 at 70 %, then easing to 0.6 (smoothstep both ways).
@@ -145,7 +168,7 @@ public enum FlowOrder {
         return order(flow, shape: shape, opening: opening).map { tracks[$0] }
     }
 
-    /// Tracks as items: the tempo known of them, and their energy from what
+    /// Tracks as items: the tempo and key known of them, and their energy from what
     /// was measured and the usual clues (genre, the artist's sub-style, the
     /// title, the listener's playlist names), as the mood mixes estimate it.
     public static func items(_ tracks: [Track], tempos: [String: TrackTempo], library: UserLibrary,
@@ -160,9 +183,9 @@ public enum FlowOrder {
                 evidence.append(TrackMood.Evidence(e: found.energy, c: 0.4 * found.trust))
             }
             if let measured = tempo?.energy { evidence.append(TrackMood.Evidence(e: measured, c: 0.7)) }
-            let bpm = tempo?.bpm
+            let bpm = tempo?.bpm, key = tempo?.knownKey
             return FlowItem(id: t.id, artist: MixEngine.mainArtist(t), bpm: bpm?.value, tempoTrust: bpm?.trust ?? 0,
-                            energy: TrackMood.estimate(evidence).energy)
+                            energy: TrackMood.estimate(evidence).energy, key: key?.key, keyTrust: key?.trust ?? 0)
         }
     }
 
@@ -207,6 +230,7 @@ public enum FlowOrder {
             if let previous {
                 let p = items[previous]
                 c += FlowOrder.tempoWeight * FlowOrder.tempoCost(p, item)
+                c += FlowOrder.keyWeight * FlowOrder.keyCost((p.key, p.keyTrust), (item.key, item.keyTrust))
                 c += FlowOrder.energyWeight * max(0, abs(item.energy - p.energy) - FlowOrder.energyStep)
                 if p.artist == item.artist { c += FlowOrder.artistPenalty }
             }

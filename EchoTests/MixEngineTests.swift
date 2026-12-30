@@ -726,17 +726,43 @@ final class MixEngineTests: XCTestCase {
         XCTAssertLessThan(energy.prefix(q).reduce(0, +), energy.suffix(q).reduce(0, +))
     }
 
+    /// Keys that go together follow each other along the curve, with the same tracks.
+    func testKeysSmoothAnArc() throws {
+        let w = MixWorld(now: now)
+        let pool = (0..<40).map { i in
+            MixCandidate(track: mixTrack("u\(i)", artist: "a\(i)"), mood: MoodHint(energy: 0.70 + 0.3 * Double(i) / 39, confidence: 0.5))
+        }
+        let r = MixRequest(mood: .energy, familiarity: .discover)
+        var c = w.context
+        for i in 0..<40 { c.tempos["u\(i)"] = TrackTempo(deezerBPM: 150) }
+        let plain = try XCTUnwrap(MixEngine.make(r, c, pool: pool, seed: 4))
+        // Two keys as far apart as can be, alternating along the energy ranks.
+        for i in 0..<40 { c.tempos["u\(i)"]?.key = TrackKey(key: DJKey(tonic: i % 2 == 0 ? 0 : 6, minor: true), trust: 0.9, seconds: 30) }
+        let smooth = try XCTUnwrap(MixEngine.make(r, c, pool: pool, seed: 4))
+        XCTAssertEqual(Set(smooth.tracks.map(\.id)), Set(plain.tracks.map(\.id)))
+        func clashes(_ mix: GeneratedMix) -> Int {
+            let keys = mix.tracks.map { Int($0.id.dropFirst())! % 2 }
+            return zip(keys, keys.dropFirst()).filter { $0 != $1 }.count
+        }
+        XCTAssertLessThan(clashes(smooth), clashes(plain) * 2 / 3, "\(clashes(smooth)) against \(clashes(plain))")
+        let energy = smooth.tracks.map { Int($0.id.dropFirst())! }, q = energy.count / 4
+        XCTAssertLessThan(energy.prefix(q).reduce(0, +), energy.suffix(q).reduce(0, +))
+    }
+
     func testNormalizeKeepsTheTempo() {
         let t = mixTrack("1")
         var pick = MixEngine.Pick(song: MixEngine.Song(key: "k", track: t, ids: ["1", "2"]), track: t, score: 2)
         pick.setTempo(["2": TrackTempo(deezerBPM: 124), "1": TrackTempo(sound: TrackSound(bpm: 126, pulse: 0.8, loudnessDB: -10,
                                                                                          bassDB: -10, onsetRate: 4))],
                       ids: ["1", "2"])
+        (pick.musicKey, pick.keyTrust) = (DJKey(tonic: 5, minor: true), 0.6)
         var picks = [pick]
         MixEngine.normalize(&picks)
         XCTAssertEqual(picks[0].score, 1)
         XCTAssertEqual(picks[0].bpm, 126, "the best trusted copy")
         XCTAssertEqual(picks[0].tempoTrust, 1)
+        XCTAssertEqual(picks[0].musicKey, DJKey(tonic: 5, minor: true))
+        XCTAssertEqual(picks[0].keyTrust, 0.6)
     }
 
     func testHookIsFamiliar() throws {

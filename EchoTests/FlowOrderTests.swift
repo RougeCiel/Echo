@@ -31,6 +31,37 @@ final class FlowOrderTests: XCTestCase {
         XCTAssertLessThan(FlowOrder.tempoCost((128, 0.2), (100, 0.2)), unknown + 0.1)
     }
 
+    private let a = DJKey(tonic: 9, minor: true)
+
+    func testKeyCostFollowsTheCircleOfFifths() {
+        func cost(_ x: DJKey?, _ y: DJKey?, _ trust: Double = 1) -> Double { FlowOrder.keyCost((x, trust), (y, 1)) }
+        let c = DJKey(tonic: 0, minor: false), e = DJKey(tonic: 4, minor: true), b = DJKey(tonic: 11, minor: true), far = DJKey(tonic: 3, minor: true)
+        XCTAssertEqual(cost(a, a), 0)
+        XCTAssertEqual(cost(a, c), 0, "its relative")
+        XCTAssertLessThan(cost(a, e), cost(a, b), "a fifth away, then two")
+        XCTAssertEqual(cost(a, b), cost(a, nil), "two steps: neither good nor bad")
+        XCTAssertLessThan(cost(a, b), cost(a, far))
+        XCTAssertEqual(cost(a, e), cost(e, a))
+        // Little trusted, it counts for little.
+        XCTAssertEqual(cost(a, far, 0), cost(a, nil))
+        XCTAssertEqual(cost(a, a, 0.2), 0.4, accuracy: 1e-9)
+    }
+
+    func testKeysGoTogetherAndTemposStillLead() {
+        let far = DJKey(tonic: 3, minor: true)
+        func keyed(_ id: String, _ bpm: Double, _ key: DJKey?) -> FlowItem {
+            FlowItem(id: id, artist: id, bpm: bpm, tempoTrust: 0.9, energy: 0.5, key: key, keyTrust: 0.8)
+        }
+        // One tempo, two keys: they cross once.
+        let same = (0..<12).map { keyed(String(format: "t%02d", $0), 150, $0 % 2 == 0 ? a : far) }
+        let keys = ordered(same, .steady).map { $0.key == a }
+        XCTAssertEqual(zip(keys, keys.dropFirst()).filter { $0 != $1 }.count, 1, "\(keys)")
+        // Two tempos, each with both keys: the tempo changes once, whatever the keys.
+        let two = (0..<16).map { keyed(String(format: "t%02d", $0), $0 % 4 < 2 ? 125 : 155, $0 % 2 == 0 ? a : far) }
+        let tempos = ordered(two, .steady).map { $0.bpm! }
+        XCTAssertEqual(zip(tempos, tempos.dropFirst()).filter { $0 != $1 }.count, 1, "\(tempos)")
+    }
+
     func testPermutationWhateverTheInputOrder() {
         XCTAssertEqual(FlowOrder.order([], shape: .wave), [])
         XCTAssertEqual(FlowOrder.order([item("x")], shape: .wave), [0])
@@ -103,11 +134,17 @@ final class FlowOrderTests: XCTestCase {
         let tracks = [Track(id: "1", title: "Lullaby", artists: [ArtistRef(id: "x", name: "X")]),
                       Track(id: "2", title: "Banger", artists: [ArtistRef(id: "y", name: "Y")])]
         let loud = TrackSound(bpm: 128, pulse: 0.8, loudnessDB: -8, bassDB: -6, onsetRate: 6)
-        let items = FlowOrder.items(tracks, tempos: ["2": TrackTempo(deezerBPM: 127, sound: loud)],
+        var known = TempoCache(tracks: ["2": TrackTempo(deezerBPM: 127, sound: loud)])
+        known.record(TrackKey(key: a, trust: 0.7, seconds: 30), for: "2")
+        known.record(TrackKey(key: a, trust: 0.1, seconds: 30), for: "1")
+        let items = FlowOrder.items(tracks, tempos: known.tracks,
                                     library: UserLibrary(), settings: TasteSettings())
         XCTAssertNil(items[0].bpm)
         XCTAssertEqual(items[1].bpm, 128)
         XCTAssertEqual(items[1].tempoTrust, 0.9)
+        XCTAssertEqual(items[1].key, a)
+        XCTAssertEqual(items[1].keyTrust, 0.7)
+        XCTAssertNil(items[0].key, "too doubtful to count")
         XCTAssertGreaterThan(items[1].energy, items[0].energy, "measured loud, against a calm title")
         XCTAssertEqual(items[1].artist, "y")
 

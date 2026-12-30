@@ -1,3 +1,4 @@
+import AVFoundation
 import XCTest
 @testable import EchoKit
 
@@ -110,6 +111,95 @@ final class TrackTempoTests: XCTestCase {
         try Data("{ not json".utf8).write(to: url)
         XCTAssertEqual(TempoCache.load(from: url), TempoCache())
         XCTAssertEqual(TempoCache.load(from: dir.appendingPathComponent("none.json")), TempoCache())
+    }
+
+    private func key(_ trust: Double, seconds: Double, tonic: Int = 9) -> TrackKey {
+        TrackKey(key: DJKey(tonic: tonic, minor: true), trust: trust, seconds: seconds)
+    }
+
+    /// Files saved before keys were looked for lose nothing, and their tracks are heard for one.
+    func testCacheSavedWithoutKeysLoadsWhole() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".json")
+        defer { try? FileManager.default.removeItem(at: url) }
+        try Data(#"{"version":1,"tracks":{"1":{"deezerGain":-6.6,"deezerCheckedAt":1798119096.5,"excerptCheckedAt":1798119097,"sound":{"bpm":152,"pulse":0.66,"loudnessDB":-5.6,"bassDB":-3.2,"onsetRate":4.9}},"2":{"excerptCheckedAt":1798119097},"3":{"deezerBPM":128}}}"#.utf8).write(to: url)
+        let cache = TempoCache.load(from: url)
+        XCTAssertEqual(cache.tracks.count, 3)
+        XCTAssertEqual(cache["1"]?.pace, 152)
+        XCTAssertEqual(cache["1"]?.deezerGain, -6.6)
+        XCTAssertNil(cache["1"]?.key)
+        XCTAssertTrue(cache.needsKey("1"), "its tempo is known, not its key")
+        XCTAssertFalse(cache.needsExcerpt("1"))
+        XCTAssertFalse(cache.needsKey("2"), "it has no excerpt")
+        XCTAssertTrue(cache.needsKey("3"))
+        XCTAssertFalse(cache.needsKey("yt:x"))
+    }
+
+    func testKeyHeardOnMoreOfTheTrackWins() throws {
+        var cache = TempoCache()
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        cache.record(excerpt: sound(150, pulse: 0.6), key: key(0.1, seconds: 30), for: "1", at: now)
+        XCTAssertNil(cache["1"]?.knownKey, "doubtful: unknown")
+        XCTAssertFalse(cache.needsKey("1"), "but not asked again")
+        cache.record(key(0.7, seconds: 150, tonic: 2), for: "1")
+        cache.record(key(0.9, seconds: 30), for: "1")
+        XCTAssertEqual(cache["1"]?.knownKey?.key, DJKey(tonic: 2, minor: true))
+        XCTAssertEqual(cache["1"]?.sound?.bpm, 150)
+        // A Deezer track heard from its file, then found to have no excerpt.
+        cache.record(sound(150, pulse: 0.6), for: "2")
+        cache.record(excerpt: nil, for: "2", at: now)
+        XCTAssertFalse(cache.needsKey("2"))
+
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".json")
+        defer { try? FileManager.default.removeItem(at: url) }
+        try cache.save(to: url)
+        XCTAssertEqual(TempoCache.load(from: url), cache)
+    }
+
+    func testKeysAreLearnedAFewADay() {
+        var cache = TempoCache()
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let ids = (1...30).map(String.init)
+        cache.record(sound(150, pulse: 0.6), for: "1")
+        XCTAssertEqual(cache.keysToLearn(ids + ids, limit: 4, daily: 10, now: now), ["2", "3", "4", "5"], "those without a tempo first")
+        for id in 2...9 { cache.record(excerpt: sound(150, pulse: 0.6), key: key(0.5, seconds: 30), for: "\(id)", at: now) }
+        XCTAssertEqual(cache.keysToLearn(ids, limit: 4, daily: 10, now: now.addingTimeInterval(3600)), ["10", "11"])
+        XCTAssertEqual(cache.keysToLearn(ids, limit: 4, daily: 8, now: now.addingTimeInterval(3600)), [])
+        XCTAssertEqual(cache.keysToLearn(ids, limit: 4, daily: 8, now: now.addingTimeInterval(90000)).count, 4)
+    }
+
+    func testMeasureFindsTheKey() throws {
+        let sr = AudioAnalyzer.sampleRate
+        func chords(_ chords: [[Int]]) -> [Float] {
+            (0..<Int(30 * sr)).map { i in
+                let t = Double(i) / sr
+                return Float(chords[Int(t / 2) % chords.count].reduce(0) { $0 + 0.1 * sin(2 * .pi * 440 * pow(2, Double($1 - 69) / 12) * t) })
+            }
+        }
+        // A minor, D minor, E minor, A minor.
+        let clear = try XCTUnwrap(TrackKey(notes: TrackKey.notes(chords([[57, 60, 64], [62, 65, 69], [64, 67, 71], [57, 60, 64]])), seconds: 30))
+        XCTAssertEqual(TrackKey.steps(clear.key, DJKey(tonic: 9, minor: true)), 0)
+        XCTAssertGreaterThan(clear.trust, 0.4)
+        // All twelve notes alike: no key.
+        let vague = TrackKey(notes: TrackKey.notes(chords([Array(57...68)])), seconds: 30)
+        XCTAssertLessThan(vague?.trust ?? 0, TrackKey.minTrust)
+        XCTAssertNil(TrackKey(notes: TrackKey.notes([Float](repeating: 0, count: Int(30 * sr))), seconds: 30), "silence")
+        XCTAssertNil(TrackKey(notes: TrackKey.notes([0.1]), seconds: 0))
+
+        // From a file, as AutoMix and the excerpts read it.
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".caf")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let samples = chords([[60, 64, 67], [65, 69, 72], [67, 71, 74]])
+        do {
+            let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: sr, channels: 1))
+            let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(samples.count)))
+            buffer.frameLength = AVAudioFrameCount(samples.count)
+            for (i, x) in samples.enumerated() { buffer.floatChannelData![0][i] = x }
+            try AVAudioFile(forWriting: url, settings: format.settings).write(from: buffer)
+        }
+        let read = try XCTUnwrap(AudioAnalyzer.analyze(file: url, from: 0, seconds: 30)).analysis
+        let key = try XCTUnwrap(TrackKey([read, read]))
+        XCTAssertEqual(TrackKey.steps(key.key, DJKey(tonic: 0, minor: false)), 0)
+        XCTAssertEqual(key.seconds, 60, accuracy: 1)
     }
 
     func testMeasureFindsTempoAndEnergy() throws {
