@@ -106,7 +106,8 @@ enum DJCheck {
                 beats.map { clock.sample($0) + Double(take.drop) }.map { at in attacks.near(at, within: 60 * ms).map { ($0 - at) / ms } ?? 99 }
             }
             let own = late(before).sorted()
-            guard !own.isEmpty else { return nil }
+            // Kicks not found before the loop compare with nothing: not found in it either would read as right.
+            guard !own.isEmpty, own[own.count / 2] < 99 else { return nil }
             return late(looped).map { abs($0 - own[own.count / 2]) }.sorted()[looped.count / 2]
         }.min()
         // Right, 143 loops in 145 are under 6; the 22 that were taken in the ramp were over 8.
