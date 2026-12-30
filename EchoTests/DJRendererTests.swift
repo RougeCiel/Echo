@@ -102,6 +102,27 @@ final class DJRendererTests: XCTestCase {
         XCTAssertTrue(DJCheck.faults(heavy).contains { $0.contains("two basses") })
     }
 
+    /// As heard: the outgoing's lows on every beat up to the kill, none of the incoming's before the drop, no hole.
+    func testTheGrooveHoldsUntilTheKill() throws {
+        let pair = try Self.pair.get()
+        for recipe in [DJRecipe.hotCueTrade, .brake] {
+            let (plan, request) = try plan(pair, recipe)
+            let take = try DJRenderer.mix(plan, request: request, outgoing: DJReader(request.outgoing), incoming: DJReader(request.incoming)).0
+            XCTAssertEqual(DJCheck.faults(take), [], "\(recipe)")
+            let clock = take.clock
+            func lows(_ x: DJSamples) -> (Double) -> Double {
+                let low = DJEffects.low(x, cutoff: 150, rate: clock.rate)
+                return { DJEffects.dB(DJEffects.energy(low, take.drop + Int(clock.sample($0)), take.drop + Int(clock.sample($0 + 1)))) }
+            }
+            let ours = lows(take.outgoing), theirs = lows(take.incoming), usual = ours(-Double(plan.beats) - 8), full = theirs(4)
+            for beat in stride(from: -Double(plan.beats), to: 0, by: 1) {
+                if beat < -4 { XCTAssertGreaterThan(ours(beat), usual - 4, "\(recipe) at \(beat)") }
+                XCTAssertLessThan(theirs(beat), full - 25, "\(recipe) at \(beat)")
+            }
+            if recipe == .hotCueTrade { XCTAssertFalse(take.answers.isEmpty) }
+        }
+    }
+
     /// A loop known from earlier in the track, where its tempo is still changing: on the beat all the same.
     func testLoopFromTheRampStaysOnTheBeat() throws {
         let pair = try Self.pair.get()

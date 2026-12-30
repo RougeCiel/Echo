@@ -96,6 +96,60 @@ final class DJPlannerTests: XCTestCase {
         }
     }
 
+    /// Nobody can tell when the next track starts: the kick and the bass stay the outgoing's, and nothing stops for long.
+    func testTheIncomingAnswersAndSneaksInWithoutItsBass() throws {
+        for recipe in [DJRecipe.hotCueTrade, .brake] {
+            for seed in 0..<24 as Range<UInt64> {
+                let n = recipe == .brake ? 16 : 32
+                let plan = DJPlan(recipe: recipe, drop: inc.drops[0].time, target: out.time(ofBeat: 384), beats: n, rampBeats: 32, exit: 100,
+                                  outgoing: out, incoming: inc, seed: seed)
+                let lanes = DJScore.lanes(plan, open: -80, roll: nil, phrase: nil), ours = lanes[0], theirs = lanes.filter { $0.deck != .outgoing }
+                XCTAssertEqual(ours.deck, .outgoing)
+                for beat in stride(from: -Double(n) + 0.4, to: 0, by: 0.5) {
+                    let running = ours.cuts.filter { $0.at <= beat && $0.at + $0.beats > beat }
+                    if beat < -0.5 { XCTAssertEqual(running.count, 1, "\(recipe) at \(beat)") }
+                    // Up to the usual short kill, itself as it runs.
+                    if beat < -4 {
+                        XCTAssertEqual(running.first?.from, running.first?.at)
+                        XCTAssertEqual(value(ours.low, beat), 0)
+                        XCTAssertLessThanOrEqual(value(ours.highPass, beat), 20)
+                    }
+                    for lane in theirs where lane.cuts.contains(where: { $0.at <= beat && $0.at + $0.beats > beat }) {
+                        XCTAssertLessThanOrEqual(value(lane.low, beat), -60, "\(recipe) at \(beat)")
+                        XCTAssertGreaterThanOrEqual(value(lane.highPass, beat), 200, "\(recipe) at \(beat)")
+                    }
+                }
+                // Heard before its drop, and from further away at first.
+                let early = try XCTUnwrap(theirs.first { $0.cuts.contains { $0.at < -4 } }), start = try XCTUnwrap(early.cuts.map(\.at).min())
+                XCTAssertLessThan(value(early.gain, start + 0.4), value(early.gain, -4.5) - 6)
+                let stops = ours.cuts.filter(\.brake)
+                XCTAssertEqual(stops.count, recipe == .brake ? 1 : 0)
+                // A beat at most, that falls into the drop.
+                for stop in stops {
+                    XCTAssertLessThanOrEqual(stop.beats, 1)
+                    XCTAssertEqual(stop.at + stop.beats, 0)
+                }
+            }
+        }
+    }
+
+    /// Two melodies at odds never answer each other, and a stop needs a build to fall into.
+    func testAnswersAndStopsOnlyWhereTheyHold() {
+        func plans(_ recipe: DJRecipe, _ out: DJTrack, _ inc: DJTrack) -> [DJPlan] {
+            (0..<8).flatMap { (try? DJPlanner.plans(from: out, to: inc, request: request(seed: $0), only: recipe)) ?? [] }
+        }
+        var major = out, near = inc, far = inc
+        major.key = DJKey(tonic: 0, minor: false)
+        near.key = DJKey(tonic: 9, minor: true)
+        far.key = DJKey(tonic: 3, minor: true)
+        XCTAssertFalse(plans(.hotCueTrade, major, near).isEmpty)
+        XCTAssertTrue(plans(.hotCueTrade, major, far).isEmpty)
+        XCTAssertFalse(plans(.brake, major, near).isEmpty)
+        XCTAssertTrue(plans(.brake, major, far).isEmpty)
+        // It opens straight on its beat.
+        XCTAssertTrue(plans(.brake, out, Self.track(bpm: 156, kicks: [0..<400, 432..<560], drops: [(432, 32)])).isEmpty)
+    }
+
     func testADropIsDancedToBeforeItIsTakenBack() throws {
         // A second drop near the end: 64 beats of it, or its place.
         let late = Self.track(bpm: 154, kicks: [0..<32, 64..<336, 384..<560], drops: [(64, 32), (384, 48)])

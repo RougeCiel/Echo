@@ -57,9 +57,15 @@ enum DJCheck {
         let plan = take.plan, clock = take.clock, ms = clock.rate / 1000
         // `dropSwap` leaves in a break: it was laid on the kicks of a drop that is not heard.
         guard clock.before == nil, plan.recipe != .dropSwap else { return [] }
-        func at(_ beats: Range<Int>) -> [Double] { plan.kicks(in: beats).map { clock.sample($0) + Double(take.drop) } }
+        func at(_ beats: [Double]) -> [Double] { beats.map { clock.sample($0) + Double(take.drop) } }
+        func at(_ beats: Range<Int>) -> [Double] { at(plan.kicks(in: beats)) }
         let meeting = plan.meeting, after = meeting.theirs.map { clock.sample(Double($0)) + Double(take.drop) }
-        let both: Range<Int>? = plan.recipe == .loopRide ? -plan.beats..<(-4) : plan.recipe == .doubleDrop ? 0..<28 : nil
+        let both: [Double]? = switch plan.recipe {
+        case .loopRide: plan.kicks(in: -plan.beats..<(-4))
+        case .doubleDrop: plan.kicks(in: 0..<28)
+        case .hotCueTrade: take.answers
+        default: nil
+        }
         var doubled = 0, compared = both == nil
         for click in [false, true] {
             let a = DJAttacks(take.outgoing, rate: clock.rate, click: click), b = DJAttacks(take.incoming, rate: clock.rate, click: click)

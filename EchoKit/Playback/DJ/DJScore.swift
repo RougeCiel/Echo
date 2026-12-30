@@ -57,7 +57,7 @@ enum DJScore {
     private static let off = -80.0
 
     /// When the incoming answers in `hotCueTrade`, and for how many beats: one long question and answer, or a quicker exchange.
-    static let trades: [[(Double, Double)]] = [[(-24, 4), (-12, 4), (-6, 2), (-3, 1)], [(-28, 4), (-20, 4), (-14, 2), (-10, 2), (-6, 2), (-3, 1)]]
+    static let trades: [[(Double, Double)]] = [[(-24, 4), (-16, 4), (-8, 4)], [(-28, 4), (-20, 4), (-14, 2), (-10, 2), (-6, 2)]]
 
     /// `open`: beat where the bridge starts. `roll`: the outgoing bars worth looping, from their place on the timeline.
     static func lanes(_ plan: DJPlan, open: Double, roll bars: Double?, phrase: DJPhrase?) -> [DJLane] {
@@ -137,12 +137,18 @@ enum DJScore {
             return [out, DJLane(deck: .incoming, cuts: [DJCut(at: -4, from: -4, beats: 4 + tail)], gain: DJCurve([(-4, -14), (-1, -4), (0, -4), (0, 0)]),
                                 low: killed(until: 0), highPass: DJCurve([(-4, 250), (0, 250), (0, 20)]))]
 
-        // The beat falls to the ground, everyone knows that sound: no rise at all, the drop does it alone.
+        // The next track is already breathing under the beat; a hand on the record for a beat, and the drop catches the fall.
         case .brake:
-            let stop = random.pick([-4.0, -4, -3, -2]), end = random.pick([-0.25, -0.5])
-            return [DJLane(deck: .outgoing, cuts: running(stop) + [DJCut(at: stop, from: plan.source(stop), beats: end - stop, release: 0.03, brake: true)],
-                           gain: DJCurve([(stop, 0), (end, -4)]), low: DJCurve([(stop, 0), (stop, -6), (end, off)]),
-                           sends: [DJSend(from: stop, to: stop + 1, until: -0.15, delay: 0, feedback: 0, level: -12, room: 1.2)]), slam]
+            let stop = random.pick([-1.0, -1, -0.75]), build = plan.build
+            let out = DJLane(deck: .outgoing, cuts: running(stop) + [DJCut(at: stop, from: plan.source(stop), beats: -stop, release: 0.03, brake: true)],
+                             gain: DJCurve([(stop, 0), (0, -3)]), low: killed(from: -4), mid: build > 0 ? DJCurve([(-n / 2, 0), (-4, -4)]) : nil,
+                             highPass: thinner(from: -4, to: stop, 350),
+                             sends: [DJSend(from: stop, to: 0, until: 0, delay: 0, feedback: 0, level: -12, room: 0.8)])
+            guard build > 0 else { return [out, slam] }
+            let top = plan.pickup > -7 ? -5.0 : -1
+            return [out, DJLane(deck: .incoming, cuts: [DJCut(at: -build, from: -build, beats: build + tail)],
+                                gain: DJCurve([(-build, -20), (-4, top - 3), (stop, top), (0, top), (0, 0)]), low: killed(until: 0),
+                                highPass: DJCurve([(-build, 500), (-4, 200), (0, 200), (0, 20)]))]
 
         // The next track's own beat takes the floor halfway: the energy never drops until the last bars.
         case .loopRide:
@@ -159,19 +165,21 @@ enum DJScore {
                                gain: DJCurve([(-16, -8), (-4, -1), (0, -1), (0, 0)]), low: killed(until: 0))
             return [out, ride, build]
 
-        // Two beats that answer each other at full power, sooner and sooner.
+        // The next track answers from behind, thin and far at first, nearer each time: the kick and the bass never change hands.
         case .hotCueTrade:
-            let turns = random.pick(trades), kill = random.pick([4.0, 4, 8])
-            var cuts = running(turns[0].0)
-            for (i, turn) in turns.enumerated() where i + 1 < turns.count {
-                // The outgoing ran on meanwhile, unheard: its phrase stays whole.
-                cuts += Self.running(plan, from: turn.0 + turn.1, to: turns[i + 1].0)
+            let turns = random.pick(trades), first = turns[0].0
+            var mids = [(first, 0.0)], levels: [(Double, Double)] = []
+            for (i, turn) in turns.enumerated() {
+                let end = turn.0 + turn.1, level = -12 + 10 * Double(i) / Double(turns.count - 1), share = -5 * Double(i + 1) / Double(turns.count)
+                levels += [(turn.0, level), (end, level)]
+                mids += [(turn.0, share), (end, share), (end, 0)] + (i + 1 < turns.count ? [(turns[i + 1].0, 0)] : [])
             }
             let stabs = stride(from: -2.0, to: -0.6, by: 0.5).map { DJCut(at: $0, from: 0, beats: 0.5) }
-            let thin = thinner(from: -kill, to: -0.5, 400), down = DJCurve([(-4, 0), (-2, -2)])
-            return [DJLane(deck: .outgoing, cuts: cuts, gain: down, low: killed(from: -kill), highPass: thin),
-                    DJLane(deck: .cue, cuts: turns.map { DJCut(at: $0.0, from: 0, beats: $0.1) } + stabs, gain: down,
-                           low: killed(from: -kill), highPass: thin), slam]
+            let cue = DJLane(deck: .cue, cuts: turns.map { DJCut(at: $0.0, from: 0, beats: $0.1, release: 0.05) } + stabs, gain: DJCurve(levels),
+                             low: DJCurve([(0, off)]), highPass: DJCurve([(first, 900), (-8, 300), (-0.5, 300)]),
+                             sends: [DJSend(from: first, to: -2, until: 0, delay: 0.75, feedback: 0.4, level: -9, lowCut: 500)])
+            return [DJLane(deck: .outgoing, cuts: running(-4) + roll(from: -4, to: -0.5, source: plan.source(-4), steps: [(1, 2), (0.5, 3)]),
+                           gain: DJCurve([(-4, 0), (-0.5, -2)]), low: killed(from: -4), mid: DJCurve(mids), highPass: thinner(from: -4, to: -0.5, 400)), cue, slam]
 
         // Two builds at once, and the drop the crowd was waiting for with another one on top of it.
         case .doubleDrop:
@@ -259,6 +267,13 @@ enum DJScore {
 extension DJPlan {
     /// Beats of the incoming loop, for `loopRide`.
     var loop: Double { (DJPlanner.hook(incoming, after: drop)?.beats ?? 4) >= 8 ? 8 : 4 }
+
+    /// Beats of the incoming's build, without a kick, that can be heard under the outgoing: 0 when there is none, or no common tempo. For `brake`.
+    var build: Double {
+        guard DJTempo(from: outgoing, to: incoming).rate != nil, pickup > -20 else { return 0 }
+        let at = Int(incoming.beat(at: drop).rounded()), long = incoming.kick[..<min(at, incoming.kick.count)].reversed().prefix { !$0 }.count
+        return Double(min(beats, long / 4 * 4))
+    }
 
     /// Level of the incoming's last bar before its drop, in dB against its groove.
     var pickup: Double {

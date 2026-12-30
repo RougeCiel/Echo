@@ -101,6 +101,8 @@ struct DJTake {
     var edits: [Int] = []
     /// Beats where the outgoing's kick comes from elsewhere in it: a loop, a held ending.
     var looped: [Double] = []
+    /// Beats where a cue of the incoming plays over the outgoing's kick, for `hotCueTrade`.
+    var answers: [Double] = []
 }
 
 /// Makes a plan heard: the lanes of `DJScore`, mixed in one file.
@@ -289,7 +291,10 @@ enum DJRenderer {
                           voice: stems[2], effects: stems[3], limiter: limiter, outgoingGain: base, incomingGain: trim, ride: settled, groove: ourLevel + settled, usual: ourLevel,
                           untouched: rampStart - start,
                           edits: Set(lanes.flatMap { $0.cuts.flatMap { [$0.at, $0.at + $0.beats] } }.map { Int(clock.sample($0).rounded()) - start }).sorted(),
-                          looped: lanes.filter { $0.deck == .outgoing }.flatMap(\.cuts).flatMap { plan.looped($0) })
+                          looped: lanes.filter { $0.deck == .outgoing }.flatMap(\.cuts).flatMap { plan.looped($0) },
+                          answers: plan.recipe != .hotCueTrade ? [] : lanes.filter { $0.deck == .cue }.flatMap(\.cuts).filter { $0.beats >= 2 }.flatMap { cut in
+                              stride(from: cut.at, to: cut.at + cut.beats, by: 1).filter { plan.kicks(at: $0) }
+                          })
         let bridge = DJBridge(recipe: plan.recipe, file: request.incoming, exit: Double(quiet) / rate, drop: Double(-start) / rate,
                               verbatim: Double(count) / rate, shift: Double(source + start) / rate, trimDB: Float(trimDB),
                               outgoingTimes: times(plan, warp: warp, start: start, clock: clock))
@@ -445,6 +450,7 @@ enum DJRenderer {
         case .rollSlam: -Double(plan.beats)
         case .fakeDrop: -16
         case .doubleDrop, .dropSwap: 0
+        case .brake: -1
         default: -4
         }
         let from = warp.rampStart, to = warp.overlap, stop = clock.sample(plan.hold > 0 ? min(held, -Double(plan.hold)) : max(held, -Double(plan.beats)))
@@ -691,7 +697,7 @@ extension DJPlan {
         case .echoOut: (-28..<(-12), 0..<16)
         case .loopRide: (-beats..<(-beats / 2), 0..<16)
         case .fakeDrop: (-beats..<(-16), 0..<16)
-        // Before its turns: it is silent during the incoming's.
+        // Before most of the answers, whose clicks come over it.
         case .hotCueTrade: (-beats - 16..<(-beats + 4), 0..<16)
         // Its own drop, not heard.
         case .dropSwap: (0..<16, 0..<16)
