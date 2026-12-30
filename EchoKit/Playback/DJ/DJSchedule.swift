@@ -9,7 +9,7 @@ public enum DJSchedule {
     /// `chance` seconds, and AutoMix never less than `shortest`.
     public static func answerBy(from remaining: Double) -> Double { min(window, max(shortest, remaining - chance)) }
     public static let window: Double = 125
-    public static let chance: Double = 30
+    public static let chance: Double = 40
     public static let shortest: Double = 60
     /// The render starts this long before the exit: earlier, a skip or a queue
     /// edit would waste it.

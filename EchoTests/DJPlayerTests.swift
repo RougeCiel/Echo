@@ -129,11 +129,11 @@ final class DJPlayerTests: XCTestCase {
 
     func testAShortTrackHasItsChance() {
         XCTAssertEqual(DJSchedule.answerBy(from: 300), 125)
-        // Entered on its drop with 110 s to go: half a minute to be ready.
+        // Entered on its drop with 110 s to go: 40 s to be ready.
         let answerBy = DJSchedule.answerBy(from: 110)
-        XCTAssertEqual(answerBy, 80)
+        XCTAssertEqual(answerBy, 70)
         XCTAssertEqual(DJSchedule.step(.planned(exit: 90), now: 42, remaining: 108, answerBy: answerBy), .render)
-        XCTAssertEqual(DJSchedule.step(.rendering(exit: 90), now: 70, remaining: 80, answerBy: answerBy), .giveUp)
+        XCTAssertEqual(DJSchedule.step(.rendering(exit: 90), now: 80, remaining: 70, answerBy: answerBy), .giveUp)
         XCTAssertEqual(DJSchedule.answerBy(from: 70), 60)
     }
 
