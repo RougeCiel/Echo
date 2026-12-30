@@ -1,53 +1,114 @@
+import Accelerate
 import AVFoundation
-import SoundAnalysis
 
-/// Where a voice is, by the system's own sound classifier: about half a
-/// second precise, enough to find the zones but never to cut on.
+/// The incoming's phrase, taken out of its music where the system can.
 enum DJVoice {
-    struct Window {
-        var start: Double
-        var duration: Double
-        var score: Float
+    struct Take {
+        /// Sample 0 is where the voice comes in, less `head`.
+        var channels: [[Float]]
+        var head: Int
+        var phrase: DJPhrase
+        /// Mean energy while it speaks.
+        var energy: Float
     }
 
-    private static let labels = ["singing", "choir_singing", "rapping", "speech", "shout", "yell", "screaming"]
-
-    /// Empty when the classifier fails or is refused (it may be, in the
-    /// background): the track is then used without its voice.
-    static func windows(_ url: URL) throws -> [Window] {
-        guard let file = try? AVAudioFile(forReading: url), let request = try? SNClassifySoundRequest(classifierIdentifier: .version1) else { return [] }
-        let format = file.processingFormat
-        request.windowDuration = CMTime(seconds: 0.975, preferredTimescale: 48_000)
-        request.overlapFactor = 0.5
-        let analyzer = SNAudioStreamAnalyzer(format: format), observer = Observer()
-        guard (try? analyzer.add(request, withObserver: observer)) != nil else { return [] }
-        while file.framePosition < file.length, !observer.failed {
-            try Task.checkCancellation()
-            let more = autoreleasepool { () -> Bool in
-                // The analyzer may still hold the last buffer: a new one each time.
-                guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 1 << 16) else { return false }
-                let position = file.framePosition
-                guard (try? file.read(into: buffer, frameCount: AVAudioFrameCount(min(1 << 16, file.length - position)))) != nil,
-                      buffer.frameLength > 0 else { return false }
-                analyzer.analyze(buffer, atAudioFramePosition: position)
-                return true
-            }
-            if !more { break }
+    /// `window`: the phrase with half a second before it and one after.
+    static func prepare(_ window: DJWindow, clip: DJClip, beat: Double, rate: Double) throws -> Take {
+        var voice = window.channels
+        #if !os(tvOS)
+        if let alone = isolate(window.channels, rate: rate) {
+            let mix = window.channels.map { DJEffects.energy($0, 0, $0.count) }.reduce(0, +)
+            let kept = alone.map { DJEffects.energy($0, 0, $0.count) }.reduce(0, +)
+            // Mostly music: what is left of it would only be scraps.
+            guard DJEffects.dB(kept) - DJEffects.dB(mix) > -10 else { throw DJRefusal("no clear voice in the phrase") }
+            voice = alone
         }
-        analyzer.completeAnalysis()
-        return observer.failed ? [] : observer.windows
-    }
-
-    private final class Observer: NSObject, SNResultsObserving {
-        var windows: [Window] = []
-        var failed = false
-
-        func request(_ request: SNRequest, didProduce result: SNResult) {
-            guard let result = result as? SNClassificationResult else { return }
-            let score = labels.map { result.classification(forIdentifier: $0)?.confidence ?? 0 }.max() ?? 0
-            windows.append(Window(start: result.timeRange.start.seconds, duration: result.timeRange.duration.seconds, score: Float(score)))
+        #endif
+        let n = voice[0].count, hop = Int(rate / 100)
+        let mono = DJWindow(start: 0, channels: voice).mono
+        let speech = DJEffects.filter(mono, DJEffects.section(highPass: true, cutoff: 250, q: 0.7071, rate: rate)
+            + DJEffects.section(highPass: false, cutoff: 4000, q: 0.7071, rate: rate))
+        // 30 ms windows every 10 ms.
+        let level = (0..<max(0, n / hop - 2)).map { DJEffects.dB(DJEffects.energy(speech, $0 * hop, ($0 + 3) * hop)) }
+        guard level.count > 20 else { throw DJRefusal("phrase too short") }
+        let loud = level.sorted()[level.count * 95 / 100], threshold = loud - 14
+        var words: [(from: Int, to: Int)] = []
+        for (k, l) in level.enumerated() where l > threshold {
+            if let last = words.last, k - last.to <= 5 { words[words.count - 1].to = k } else { words.append((k, k)) }
         }
-
-        func request(_ request: SNRequest, didFailWithError error: Error) { failed = true }
+        words.removeAll { $0.to - $0.from < 7 }
+        // Those of the clip, not what sticks out from the half second around it.
+        let margin = Int(0.35 * 100)
+        words.removeAll { $0.from < margin - 25 || $0.from > level.count - margin }
+        guard let first = words.first else { throw DJRefusal("no word in the phrase") }
+        let head = Int(0.02 * rate), zero = max(0, (first.from + 1) * hop - Int(0.01 * rate)), longest = Int(min(8, clip.beats + 1.5) * beat)
+        // Whole words only.
+        let last = words.last { ($0.to + 5) * hop - zero <= longest } ?? first
+        let end = min(n, (last.to + 5) * hop)
+        guard end - zero <= longest, end < n else { throw DJRefusal("the phrase runs on") }
+        // The word to hammer: short enough to be whole within a beat, and strong.
+        func energy(_ w: (from: Int, to: Int)) -> Double { level[w.from...w.to].reduce(0, +) / Double(w.to - w.from + 1) }
+        let short = words.filter { ($0.to - $0.from + 4) * hop <= Int(beat) && $0.to <= last.to }
+        let word = short.max { energy($0) + Double($0.to - $0.from) * 0.2 < energy($1) + Double($1.to - $1.from) * 0.2 } ?? first
+        let from = max(0, (word.from + 1) * hop - Int(0.01 * rate) - zero)
+        // None short enough: cut where that one is the quietest.
+        let least = word.from + Int(0.4 * beat) / hop, most = min(level.count - 1, word.from + Int(beat) / hop - 4)
+        let stop = short.isEmpty && most > least ? (least...most).min { level[$0] < level[$1] }! : word.to
+        guard Double(end - zero) > 0.5 * beat else { throw DJRefusal("no word in the phrase") }
+        // Cut where the voice has gone down, all of it as it will be heard.
+        let heard = DJEffects.filter(mono, DJEffects.section(highPass: true, cutoff: 200, q: 0.7071, rate: rate))
+        func loudness(_ at: Int) -> Double { DJEffects.dB(DJEffects.energy(heard, at, at + 3 * hop)) }
+        let top = words.map { loudness(($0.from + $0.to) / 2 * hop) }.max() ?? 0
+        guard max(loudness((stop + 2) * hop), loudness(end - 2 * hop)) < top - 11 else { throw DJRefusal("no word short enough in the phrase") }
+        let phrase = DJPhrase(beats: Double(end - zero) / beat, word: Double(from) / beat,
+                              wordBeats: min(1, Double((stop - word.from + 4) * hop) / beat))
+        let a = max(0, zero - head), b = min(n, end + Int(0.1 * rate))
+        var spoken: Float = 0, count: Float = 0
+        for w in words where w.to <= last.to {
+            spoken += DJEffects.energy(mono, w.from * hop, w.to * hop) * Float(w.to - w.from)
+            count += Float(w.to - w.from)
+        }
+        return Take(channels: voice.map { Array($0[a..<b]) }, head: zero - a, phrase: phrase, energy: spoken / max(1, count))
     }
+
+    #if !os(tvOS)
+    /// The system's voice isolation, offline; nil when it is missing.
+    static func isolate(_ channels: [[Float]], rate: Double) -> [[Float]]? {
+        let n = channels[0].count
+        let kind = AudioComponentDescription(componentType: kAudioUnitType_Effect, componentSubType: kAudioUnitSubType_AUSoundIsolation,
+                                             componentManufacturer: kAudioUnitManufacturer_Apple, componentFlags: 0, componentFlagsMask: 0)
+        guard withUnsafePointer(to: kind, { AudioComponentFindNext(nil, $0) }) != nil,
+              let format = AVAudioFormat(standardFormatWithSampleRate: rate, channels: 2),
+              let input = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(n)),
+              let output = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 4096) else { return nil }
+        let engine = AVAudioEngine(), player = AVAudioPlayerNode(), effect = AVAudioUnitEffect(audioComponentDescription: kind)
+        engine.attach(player)
+        engine.attach(effect)
+        guard (try? engine.enableManualRenderingMode(.offline, format: format, maximumFrameCount: 4096)) != nil else { return nil }
+        engine.connect(player, to: effect, format: format)
+        engine.connect(effect, to: engine.mainMixerNode, format: format)
+        // 0: high quality, from iOS 18 and macOS 15; 1: the only one before.
+        var type: Float = 1
+        if #available(iOS 18, macOS 15, *) { type = 0 }
+        guard AudioUnitSetParameter(effect.audioUnit, AudioUnitParameterID(kAUSoundIsolationParam_SoundToIsolate), kAudioUnitScope_Global, 0, type, 0) == noErr,
+              AudioUnitSetParameter(effect.audioUnit, AudioUnitParameterID(kAUSoundIsolationParam_WetDryMixPercent), kAudioUnitScope_Global, 0, 100, 0) == noErr
+        else { return nil }
+        input.frameLength = AVAudioFrameCount(n)
+        for c in 0..<2 {
+            channels[min(c, channels.count - 1)].withUnsafeBufferPointer { input.floatChannelData![c].update(from: $0.baseAddress!, count: n) }
+        }
+        guard (try? engine.start()) != nil else { return nil }
+        defer { engine.stop() }
+        player.scheduleBuffer(input)
+        player.play()
+        // Its delay is a fraction of a sample over a whole number: rounded, 11 µs at most, it only plays words.
+        let delay = Int((effect.auAudioUnit.latency * rate).rounded())
+        var out = [[Float]](repeating: [], count: 2)
+        while out[0].count < n + delay {
+            guard !Task.isCancelled, (try? engine.renderOffline(4096, to: output)) == .success, output.frameLength > 0 else { return nil }
+            for c in 0..<2 { out[c].append(contentsOf: UnsafeBufferPointer(start: output.floatChannelData![c], count: Int(output.frameLength))) }
+        }
+        return out.map { Array($0[delay..<delay + n]) }
+    }
+    #endif
 }

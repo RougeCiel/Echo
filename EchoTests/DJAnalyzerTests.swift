@@ -142,7 +142,7 @@ final class DJAnalyzerTests: XCTestCase {
         let envelopes = try XCTUnwrap(DJEnvelopes.read(url)), finder = DJGridFinder(envelopes)
         let grid = try XCTUnwrap(finder.grid(XCTUnwrap(DJAudioSource(url))))
         let windows = stride(from: 0.0, to: envelopes.duration, by: 0.5).map {
-            DJVoice.Window(start: $0, duration: 0.975, score: song.voice!.contains($0 + 0.5) ? 0.9 : 0)
+            DJVocals.Window(start: $0, duration: 0.975, score: song.voice!.contains($0 + 0.5) ? 0.9 : 0)
         }
         var cues = DJCues(finder, grid)
         cues.hear(windows)

@@ -42,7 +42,7 @@ struct DJCues {
     }
 
     /// Lays what the voice detector heard on the beats.
-    mutating func hear(_ voice: [DJVoice.Window]) {
+    mutating func hear(_ voice: [DJVocals.Window]) {
         vocal = (0..<count).map { n in
             let t = time(Double(n) + 0.5)
             let over = voice.filter { $0.start <= t && t < $0.start + $0.duration }.map(\.score)

@@ -23,7 +23,7 @@ public enum DJAnalyzer {
         guard let grid = try finder.grid(source) else { throw DJRefusal("no steady beat") }
         try Task.checkCancellation()
         var cues = DJCues(finder, grid)
-        if voice { cues.hear(try DJVoice.windows(url)) }
+        if voice { cues.hear(try DJVocals.windows(url)) }
         try Task.checkCancellation()
         let drops = cues.drops(source)
         let floor = cues.groove * 1e-4, heard = stride(from: 0, to: e.count, by: 50).filter {
