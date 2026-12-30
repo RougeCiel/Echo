@@ -127,6 +127,20 @@ public struct MixPoolLoader: Sendable {
         return out
     }
 
+    /// Where the excerpt of each Deezer track can be read for the next
+    /// minutes (nil: it has none), at the same pace; nil if cancelled.
+    public func previews(ofTracks ids: [String]) async -> [String: URL?]? {
+        var seen = Set<String>()
+        let unique = ids.filter { TempoCache.isDeezerId($0) && seen.insert($0).inserted }
+        let catalog = self.catalog
+        guard let results = await paced(unique, width: width * 2, { try await catalog.previewURL(trackId: $0) }) else { return nil }
+        var out: [String: URL?] = [:]
+        for (id, result) in zip(unique, results) {
+            if case .success(let url) = result { out[id] = .some(url) }
+        }
+        return out
+    }
+
     private func fetch(_ source: MixFetchPlan.Source) async throws -> [MixCandidate] {
         switch source {
         case .moodRadio(let id, let energy):

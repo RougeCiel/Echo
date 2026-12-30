@@ -183,6 +183,33 @@ public enum AudioAnalyzer {
         return (bpm, confidence, beats, phase)
     }
 
+    /// The window's tempo, a beat read at two thirds of its speed put right.
+    /// Syncopated kicks make techno at 155 read as 103 (one window in
+    /// fifteen, on 250 real tracks): when the kick falls about as often on
+    /// the faster beat, that is the one. For what is said of a track;
+    /// AutoMix keeps its own reading.
+    public static func dancedTempo(_ a: AudioAnalysis) -> Double? {
+        guard let bpm = a.bpm, (99...112).contains(bpm) else { return a.bpm }
+        let low = normalized(a.lowOnset)
+        let pulse = zip(normalized(a.onset), low).map { $0 + 1.5 * $1 }
+        let sorted = low.sorted()
+        let floor = max(0.08, sorted[sorted.count * 9 / 10] / 2)
+        // The share of the beats at `tempo` that a kick falls on.
+        func kicked(_ tempo: Double) -> (share: Double, bpm: Double) {
+            let (period, first) = grid(pulse, period: 60 / tempo / a.hop)
+            var hits = 0.0, beats = 0.0, t = first
+            while t < Double(low.count) {
+                let i = Int(t.rounded())
+                if (max(0, i - 1)...min(low.count - 1, i + 1)).contains(where: { low[$0] > floor }) { hits += 1 }
+                beats += 1
+                t += period
+            }
+            return (beats > 0 ? hits / beats : 0, 60 / (period * a.hop))
+        }
+        let read = kicked(bpm), faster = kicked(bpm * 1.5)
+        return faster.share > 0 && faster.share >= 0.65 * read.share ? faster.bpm : bpm
+    }
+
     /// Tempo from the onset envelope's autocorrelation, 70–180 BPM, weighted
     /// toward 120 to settle double/half ambiguity, or tightly toward `hint`
     /// (its double or half too, whichever reads best).

@@ -286,6 +286,8 @@ final class MixStore {
         if kind.request.map(SoundTaste.applies) == true {
             let unasked = SoundTaste.lookups(context(kind: kind, now: now))
             if !unasked.isEmpty { _ = await TempoStore.shared.learn(unasked) }
+            // Their tempos, the most played songs first: a few more each time.
+            _ = await TempoStore.shared.listen(SoundTaste.excerpts(context(kind: kind, now: now), limit: 32), limit: .seconds(20))
             guard !Task.isCancelled else { return .failed }
         }
         func currentContext() -> MixContext { context(kind: kind, now: now, toppingUp: mode == .topUp) }
@@ -322,7 +324,7 @@ final class MixStore {
         guard !Task.isCancelled else { return .failed }
         var made = await Self.make(kind, c, pool: pool, seed: seed)
         if let request = kind.request, !degraded {
-            made = await settled(made, request, &c, context: currentContext) { await Self.make(kind, $0, pool: pool, seed: seed) }
+            made = await settled(made, request, &c, patience: .seconds(60), context: currentContext) { await Self.make(kind, $0, pool: pool, seed: seed) }
         }
         made = made.map(withoutRemovals)
         guard !Task.isCancelled else { return .failed }
@@ -361,15 +363,21 @@ final class MixStore {
         return .failed
     }
 
-    /// A mix whose tracks' levels are all known: those Deezer was never asked
-    /// about are looked up and the mix made again, three times at most.
-    private func settled(_ first: GeneratedMix?, _ request: MixRequest, _ c: inout MixContext, context: () -> MixContext,
+    /// A mix whose tracks' levels and tempos are known: those Deezer was never
+    /// asked about are looked up, the tempos it does not know measured on its
+    /// excerpts, and the mix made again, three times at most. `patience`:
+    /// how long the measures may take in all.
+    private func settled(_ first: GeneratedMix?, _ request: MixRequest, _ c: inout MixContext, patience: Duration, context: () -> MixContext,
                          again: (MixContext) async -> GeneratedMix?) async -> GeneratedMix? {
         var made = first
+        let clock = ContinuousClock()
+        let deadline = clock.now + patience
         for _ in 0..<3 {
             guard let mix = made else { break }
             let unasked = SoundTaste.lookups(of: mix, request, c)
-            guard !unasked.isEmpty, await TempoStore.shared.learn(unasked), !Task.isCancelled else { break }
+            let learned = unasked.isEmpty ? false : await TempoStore.shared.learn(unasked)
+            let listened = await TempoStore.shared.listen(SoundTaste.excerpts(of: mix, request, context()), limit: deadline - clock.now)
+            guard learned || listened, !Task.isCancelled else { break }
             c = context()
             made = await again(c)
         }
@@ -446,7 +454,7 @@ final class MixStore {
                 MixEngine.make(request, snapshot, pool: candidates, seed: seed, avoid: avoid)
             }.value
         }
-        let made = await settled(await draw(c), request, &c, context: wishContext, again: draw)
+        let made = await settled(await draw(c), request, &c, patience: .seconds(8), context: wishContext, again: draw)
         guard !Task.isCancelled else { return .failure(.cancelled) }
         // Offline, the listener's own tracks may still make it; with a
         // source missing, nothing found is no answer.

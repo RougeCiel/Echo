@@ -38,7 +38,7 @@ public struct TrackSound: Codable, Equatable, Sendable {
             peaks += 1
             last = i
         }
-        return TrackSound(bpm: a.bpm, pulse: a.confidence, loudnessDB: loudness, bassDB: bass,
+        return TrackSound(bpm: AudioAnalyzer.dancedTempo(a), pulse: a.confidence, loudnessDB: loudness, bassDB: bass,
                           onsetRate: Double(peaks) / (a.end - a.start))
     }
 
@@ -66,6 +66,8 @@ public struct TrackTempo: Codable, Equatable, Sendable {
     /// When Deezer was asked: never asked again.
     public var deezerCheckedAt: Date?
     public var sound: TrackSound?
+    /// When Deezer's excerpt was asked for: it has none, or it was measured.
+    public var excerptCheckedAt: Date?
 
     public init(deezerBPM: Double? = nil, deezerGain: Double? = nil, deezerCheckedAt: Date? = nil, sound: TrackSound? = nil) {
         self.deezerBPM = deezerBPM.flatMap { $0 > 0 && $0.isFinite ? $0 : nil }
@@ -96,6 +98,16 @@ public struct TrackTempo: Codable, Equatable, Sendable {
         }
     }
 
+    /// The tempo as danced to, 100 to 200: a beat read at half its speed
+    /// counts as the whole one. Only a tempo worth trusting.
+    public var pace: Double? {
+        guard let bpm, bpm.trust >= 0.5 else { return nil }
+        var value = bpm.value
+        while value < 100 { value *= 2 }
+        while value > 200 { value /= 2 }
+        return value
+    }
+
     /// The average level Deezer gives, in dB; its 0 is « unknown ».
     public var level: Double? { deezerGain.flatMap { $0 < 0 && $0.isFinite ? $0 : nil } }
 
@@ -117,6 +129,22 @@ public struct TempoCache: Codable, Equatable, Sendable {
     /// A Deezer track id (digits only) not asked about yet.
     public func needsDeezer(_ id: String) -> Bool {
         Self.isDeezerId(id) && tracks[id]?.deezerCheckedAt == nil
+    }
+
+    /// A Deezer track whose tempo nothing tells yet, and whose excerpt was
+    /// never listened to.
+    public func needsExcerpt(_ id: String) -> Bool {
+        Self.isDeezerId(id) && tracks[id]?.bpm == nil && tracks[id]?.sound == nil && tracks[id]?.excerptCheckedAt == nil
+    }
+
+    /// What a track's excerpt measured (nil: it has none, or says nothing).
+    /// A file measured since is a better source: kept.
+    public mutating func record(excerpt sound: TrackSound?, for id: String, at date: Date) {
+        guard !id.isEmpty else { return }
+        var t = tracks[id] ?? TrackTempo()
+        if t.sound == nil { t.sound = sound }
+        t.excerptCheckedAt = date
+        tracks[id] = t
     }
 
     /// Other sources' ids hold a « : » (« yt:… »).

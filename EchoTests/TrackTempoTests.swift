@@ -47,6 +47,55 @@ final class TrackTempoTests: XCTestCase {
         XCTAssertEqual(TrackTempo(deezerBPM: 124, sound: sound(128, pulse: 0.2)).bpm?.value, 124)
     }
 
+    func testPaceCountsHalfTimeAsWhole() {
+        XCTAssertEqual(TrackTempo(sound: sound(77.5, pulse: 0.6)).pace, 155)
+        XCTAssertEqual(TrackTempo(sound: sound(128, pulse: 0.6)).pace, 128)
+        XCTAssertNil(TrackTempo(deezerBPM: 124, sound: sound(100, pulse: 0.5)).pace, "the two disagree")
+        XCTAssertNil(TrackTempo().pace)
+    }
+
+    /// Kicks heard as three every two beats: 103 is 155.
+    func testTwoThirdsOfTheTempoIsPutRight() throws {
+        let sr = AudioAnalyzer.sampleRate
+        func a(_ beats: [Double], read bpm: Double) -> AudioAnalysis {
+            var x = [Float](repeating: 0, count: Int(30 * sr))
+            for b in beats {
+                let i = Int(b * sr)
+                for k in 0..<1500 where i + k < x.count {
+                    x[i + k] += Float(0.8 * exp(-Double(k) / 400) * sin(2 * .pi * 60 * Double(k) / sr))
+                }
+            }
+            var a = AudioAnalyzer.analyze(x)
+            a.bpm = bpm
+            return a
+        }
+        let period = 60.0 / 155
+        let danced = AudioAnalyzer.dancedTempo(a((0..<75).map { Double($0) * period }, read: 103.3))
+        XCTAssertEqual(try XCTUnwrap(danced), 155, accuracy: 0.7)
+        // Really at 104: kept.
+        let slow = AudioAnalyzer.dancedTempo(a((0..<50).map { Double($0) * 60 / 104 }, read: 104))
+        XCTAssertEqual(try XCTUnwrap(slow), 104, accuracy: 0.7)
+    }
+
+    func testExcerptsAreMeasuredOnce() {
+        var cache = TempoCache()
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        XCTAssertTrue(cache.needsExcerpt("1"))
+        XCTAssertFalse(cache.needsExcerpt("yt:x"))
+        cache.record(deezerBPM: 0, gain: -6, for: "1", at: now)
+        XCTAssertTrue(cache.needsExcerpt("1"), "Deezer does not know it")
+        cache.record(excerpt: sound(155, pulse: 0.6), for: "1", at: now)
+        XCTAssertEqual(cache["1"]?.pace, 155)
+        XCTAssertFalse(cache.needsExcerpt("1"))
+        cache.record(excerpt: nil, for: "2", at: now)
+        XCTAssertFalse(cache.needsExcerpt("2"), "it has none")
+        cache.record(sound(128, pulse: 0.6), for: "3")
+        cache.record(excerpt: sound(100, pulse: 0.6), for: "3", at: now)
+        XCTAssertEqual(cache["3"]?.sound?.bpm, 128, "the file itself is a better source")
+        cache.record(deezerBPM: 126, gain: nil, for: "4", at: now)
+        XCTAssertFalse(cache.needsExcerpt("4"))
+    }
+
     func testCacheRoundTripAndDamagedFile() throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: dir) }

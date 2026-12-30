@@ -7,6 +7,9 @@
 - **Sets YouTube.** La recherche montre une étagère « Sets · YouTube » : vidéos de 20 min à 6 h, avec miniature, chaîne et nombre de vues. Un set se lit en flux HLS, audio seul. Il ne passe ni par les torrents, ni par la fabrication d'un fichier, ni par l'AutoMix. Il reste hors des mix, des goûts et des scrobbles.
 - **Bouton « Enchaîner ».** Il est à côté d'« Aléatoire » sur les playlists, les listes de titres, les playlists Deezer, les téléchargements, les mix du jour et « J'ai envie de… ». Les titres sont rangés par tempo (le double et la moitié comptent comme proches) et par énergie, en vague, sans saut brusque. Le tempo vient de Deezer quand il le donne, sinon des analyses de l'AutoMix. Il est gardé dans `track-tempo.json`.
 - Les mix du jour tiennent aussi compte du tempo dans leur ordre.
+- **Tempo mesuré par Echo.** Deezer ne donne presque jamais le BPM de la techno (3 titres sur 257 vérifiés). Echo mesure donc lui-même le tempo et l'énergie sur l'extrait de 30 s de Deezer, une seule fois par titre, en Wi-Fi seulement (environ 500 Ko). Un tempo lu aux deux tiers est corrigé (103 devient 155), et un tempo lu à la moitié compte comme le vrai.
+  - Une nouveauté nettement plus lente que les titres écoutés en entier est écartée des mix, dans les mêmes cas que les titres trop doux.
+  - L'ordre des mix et « Enchaîner » profitent de ces tempos.
 
 ### Changements
 - **« Faits pour vous » change vraiment chaque jour.**

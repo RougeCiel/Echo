@@ -52,6 +52,9 @@ public protocol MusicCatalog: Sendable {
     func artistSummary(id: String) async throws -> ArtistSummary?
     /// A track's tempo and gain, which only its own page gives (no list does).
     func audioFacts(trackId: String) async throws -> TrackAudioFacts
+    /// A 30 s excerpt of the track (an MP3), nil when there is none. The
+    /// address holds for some 15 minutes: to be read at once.
+    func previewURL(trackId: String) async throws -> URL?
 }
 
 /// What the catalog says of how a track sounds; nil: it does not say.
@@ -91,6 +94,7 @@ public extension MusicCatalog {
     func genreId(ofArtist id: String) async throws -> String? { nil }
     func artistSummary(id: String) async throws -> ArtistSummary? { nil }
     func audioFacts(trackId: String) async throws -> TrackAudioFacts { TrackAudioFacts(bpm: nil, gain: nil) }
+    func previewURL(trackId: String) async throws -> URL? { nil }
 }
 
 /// The home page's catalog shelves.
@@ -365,6 +369,12 @@ public actor DeezerCatalog: MusicCatalog {
     public func audioFacts(trackId: String) async throws -> TrackAudioFacts {
         let t: DTrack = try await get("track/\(trackId)")
         return TrackAudioFacts(bpm: t.bpm, gain: t.gain)
+    }
+
+    public func previewURL(trackId: String) async throws -> URL? {
+        // Not from the cache, which outlives the address.
+        let t: DTrack = try await get("track/\(trackId)", cached: false)
+        return t.preview.flatMap { $0.isEmpty ? nil : URL(string: $0) }
     }
 
     public func matchTrack(title: String, artist: String, isrc: String?, duration: TimeInterval?) async throws -> Track? {
@@ -668,6 +678,8 @@ struct DTrack: Decodable {
     /// Only on a track's own page (`track/{id}`); 0 when Deezer does not know.
     let bpm: Double?
     let gain: Double?
+    /// A 30 s excerpt; empty when there is none.
+    let preview: String?
 
     /// A track as search results and top tracks list it, with its album.
     func track(in release: DAlbum? = nil) -> Track {

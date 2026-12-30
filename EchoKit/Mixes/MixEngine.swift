@@ -287,7 +287,8 @@ public enum MixEngine {
         for (s, bonus) in others {
             let taste = affinity.of(s.track.artists.first?.id ?? "")
             guard bonus > 0 || taste >= 0.3 else { continue }
-            picks.append(Pick(song: s, track: s.track, score: bonus + 0.35 * taste - (sound?.cost(s.level(c)) ?? 0)))
+            picks.append(Pick(song: s, track: s.track, score: bonus + 0.35 * taste
+                - max(sound?.cost(s.level(c)) ?? 0, sound?.cost(pace: s.pace(c)) ?? 0)))
         }
         var recipe = Recipe(maxTracks: 30, target: 110 * 60, minimum: PersonalMix.Kind.onRepeat.minimumTracks,
                             perArtist: 4, perRelease: 3, tau: 0.08, quota: nil, maxLong: maxSets)
@@ -474,10 +475,10 @@ public enum MixEngine {
         let styleFit: Double
         /// What a sped-up or slowed copy loses.
         let editPenalty: Double
-        /// What a track softer than what they hear through loses, and a song
+        /// What a track softer or slower than what they hear through loses, and a song
         /// given up on.
         let soundCost: Double
-        /// New to the listener and far softer than what they hear through.
+        /// New to the listener and far softer, or slower, than what they hear through.
         let tooSoft: Bool
     }
 
@@ -602,7 +603,7 @@ public enum MixEngine {
                 }
             }
             let editPenalty = !s.familiar && !playsEdits && TrackMood.isEdit(t) ? Self.editPenalty : 0
-            let soft = s.liked || s.plays >= 2 ? 0 : sound?.cost(s.level(c)) ?? 0
+            let soft = s.liked || s.plays >= 2 ? 0 : max(sound?.cost(s.level(c)) ?? 0, sound?.cost(pace: s.pace(c)) ?? 0)
             prepared.append(Prepared(song: s, estimate: estimate, genres: genres, likeness: likeness, taste: taste,
                                      focusBonus: focusBonus, staleness: staleness, styleFit: styleFit,
                                      editPenalty: editPenalty,
@@ -1138,6 +1139,11 @@ extension MixEngine {
         /// Its average level, by any of its ids.
         func level(_ c: MixContext) -> Double? {
             c.tempos[track.id]?.level ?? ids.lazy.compactMap { c.tempos[$0]?.level }.first
+        }
+
+        /// Its tempo, by any of its ids.
+        func pace(_ c: MixContext) -> Double? {
+            c.tempos[track.id]?.pace ?? ids.lazy.compactMap { c.tempos[$0]?.pace }.first
         }
 
         var familiar: Bool { plays >= 1 || liked || playlists > 0 }

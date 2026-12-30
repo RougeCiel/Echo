@@ -104,6 +104,38 @@ final class MixRotationTests: XCTestCase {
         }
     }
 
+    /// As loud as what they hear, but at 122 BPM for someone who hears 150.
+    func testSlowTracksAreLeftOutUnlessAskedFor() throws {
+        var (w, pool) = soundWorld()
+        for id in w.stats.tracks.keys { w.tempos[id]?.sound = sound(150) }
+        for (i, c) in pool.enumerated() {
+            w.tempos[c.track.id] = TrackTempo(deezerGain: -6, deezerCheckedAt: w.now, sound: sound(i % 2 == 0 ? 152 : 122))
+        }
+        let taste = try XCTUnwrap(SoundTaste(w.context))
+        XCTAssertEqual(taste.tempos, 150...150)
+        XCTAssertEqual(taste.cost(pace: 147), 0)
+        XCTAssertEqual(taste.cost(pace: nil), 0)
+        XCTAssertGreaterThan(taste.cost(pace: 122), 0.25)
+        XCTAssertLessThan(taste.cost(pace: 184), taste.cost(pace: 122))
+        func slow(_ mix: GeneratedMix?) throws -> Double {
+            let mix = try XCTUnwrap(mix)
+            return Double(mix.tracks.count { w.tempos[$0.id]?.sound?.bpm == 122 }) / Double(mix.tracks.count)
+        }
+        XCTAssertLessThan(try slow(MixEngine.make(.discover, w.context, pool: pool, seed: 1)), 0.1)
+        // Only those nothing tells the tempo of are listened to.
+        let mix = try XCTUnwrap(MixEngine.make(.discover, w.context, pool: pool, seed: 1))
+        XCTAssertEqual(SoundTaste.excerpts(of: mix, MixRequest(), w.context), [])
+        w.tempos[mix.tracks[0].id]?.sound = nil
+        XCTAssertEqual(SoundTaste.excerpts(of: mix, MixRequest(), w.context), [mix.tracks[0].id])
+        XCTAssertEqual(SoundTaste.excerpts(of: mix, MixRequest(mood: .chill), w.context), [])
+        w.tempos[mix.tracks[0].id]?.excerptCheckedAt = now
+        XCTAssertEqual(SoundTaste.excerpts(of: mix, MixRequest(), w.context), [], "asked once")
+    }
+
+    private func sound(_ bpm: Double) -> TrackSound {
+        TrackSound(bpm: bpm, pulse: 0.6, loudnessDB: -9, bassDB: -12, onsetRate: 5)
+    }
+
     func testLevelsAskedForAMix() throws {
         var (w, pool) = soundWorld()
         let mix = try XCTUnwrap(MixEngine.make(.discover, w.context, pool: pool, seed: 1))

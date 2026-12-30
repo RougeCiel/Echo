@@ -3,8 +3,10 @@ import Foundation
 
 /// What is known of each track's tempo and energy (`TempoCache`), kept in
 /// Application Support/Monochrome/track-tempo.json. Filled by AutoMix's
-/// analyses of track middles, and by Deezer's track pages, asked lazily
-/// when a page of tracks opens, at the mixes' pace (`MixStore.loader`).
+/// analyses of track middles, by Deezer's track pages, asked lazily when a
+/// page of tracks opens, at the mixes' pace (`MixStore.loader`), and, as
+/// Deezer knows the tempo of hardly any techno, by measuring its 30 s
+/// excerpts here (`listen`).
 @MainActor
 final class TempoStore {
     static let shared = TempoStore()
@@ -65,6 +67,53 @@ final class TempoStore {
         for (id, f) in facts { cache.record(deezerBPM: f.bpm, gain: f.gain, for: id, at: now) }
         scheduleSave()
         return true
+    }
+
+    /// Measures the tempo and energy of these on their 30 s excerpts (some
+    /// 500 KB each), on Wi-Fi only; those left when `limit` is up wait for
+    /// another time. False when nothing new came.
+    func listen(_ ids: [String], limit: Duration) async -> Bool {
+        let network = UploadControl.shared.network
+        guard !network.isExpensive, !network.isConstrained else { return false }
+        let wanted = ids.filter(cache.needsExcerpt)
+        let clock = ContinuousClock()
+        let deadline = clock.now + limit
+        var learned = false
+        var start = 0
+        while start < wanted.count, clock.now < deadline, !Task.isCancelled {
+            let chunk = Array(wanted[start..<min(start + Self.warmChunk, wanted.count)])
+            start += chunk.count
+            guard let previews = await MixStore.shared.loader.previews(ofTracks: chunk) else { break }
+            await withTaskGroup(of: (String, TrackSound?, Bool).self) { group in
+                for (id, url) in previews {
+                    group.addTask {
+                        // None: not asked again. Not fetched: another time.
+                        guard let url else { return (id, nil, true) }
+                        let sound = await Self.measure(excerpt: url)
+                        return (id, sound, sound != nil)
+                    }
+                }
+                for await (id, sound, done) in group where done {
+                    cache.record(excerpt: sound, for: id, at: Date())
+                    learned = learned || sound != nil
+                }
+            }
+            scheduleSave()
+        }
+        return learned
+    }
+
+    private nonisolated static func measure(excerpt url: URL) async -> TrackSound? {
+        var request = URLRequest(url: url, timeoutInterval: 10)
+        request.allowsExpensiveNetworkAccess = false
+        guard let (file, response) = try? await URLSession.shared.download(for: request) else { return nil }
+        defer { try? FileManager.default.removeItem(at: file) }
+        guard (response as? HTTPURLResponse)?.statusCode == 200 else { return nil }
+        // AVAudioFile goes by the extension.
+        let mp3 = file.deletingLastPathComponent().appendingPathComponent(UUID().uuidString + ".mp3")
+        guard (try? FileManager.default.moveItem(at: file, to: mp3)) != nil else { return nil }
+        defer { try? FileManager.default.removeItem(at: mp3) }
+        return AudioAnalyzer.analyze(file: mp3, from: 0, seconds: 30).flatMap { TrackSound.measure($0.analysis) }
     }
 
     // MARK: Storage

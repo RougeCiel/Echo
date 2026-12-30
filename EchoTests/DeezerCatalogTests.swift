@@ -388,4 +388,22 @@ final class DeezerCatalogTests: XCTestCase {
         let known = try await DeezerCatalog(transport: Known()).audioFacts(trackId: "3648679232")
         XCTAssertEqual(known, TrackAudioFacts(bpm: 151.5, gain: -4.6))
     }
+
+    /// The excerpt's address expires within minutes: never from the cache.
+    func testPreviewAddressIsAlwaysFresh() async throws {
+        final class Pages: HTTPTransport, @unchecked Sendable {
+            private let lock = NSLock()
+            private var asked = 0
+            func get(_ url: URL, headers: [String: String]) async throws -> (Data, Int) {
+                let n = lock.withLock { asked += 1; return asked }
+                return (Data(#"{"id":7,"title":"T","preview":"\#(n > 2 ? "" : "https://example.com/\(n).mp3")"}"#.utf8), 200)
+            }
+        }
+        let c = DeezerCatalog(transport: Pages())
+        let first = try await c.previewURL(trackId: "7"), second = try await c.previewURL(trackId: "7")
+        XCTAssertEqual(first?.lastPathComponent, "1.mp3")
+        XCTAssertEqual(second?.lastPathComponent, "2.mp3")
+        let none = try await c.previewURL(trackId: "7")
+        XCTAssertNil(none)
+    }
 }
