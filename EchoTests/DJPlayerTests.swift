@@ -32,6 +32,14 @@ final class DJPlayerTests: XCTestCase {
         XCTAssertEqual(map.reopensBefore, .infinity)
     }
 
+    func testLockScreenFollowsTheLoops() {
+        let map = ItemTimeMap.leaving(bridge)
+        XCTAssertEqual(map.rate(atItem: 5), 1)
+        XCTAssertEqual(map.rate(atItem: 15), 0)
+        XCTAssertEqual(map.rate(atItem: 25), 1)
+        XCTAssertEqual(ItemTimeMap.entered(bridge).rate(atItem: 40), 1)
+    }
+
     func testIncomingTimeFromTheDropOn() {
         let map = ItemTimeMap.entered(bridge)
         XCTAssertEqual(map.fileTime(forItem: 30), 60)
@@ -78,22 +86,67 @@ final class DJPlayerTests: XCTestCase {
 
     func testProbeIsFedAcrossBuffers() {
         let probe = TapProbe()
+        var clock = TapClock()
         let samples = (0..<6000).map { Float($0) }
-        func feed(_ from: Int, _ count: Int, time: Double) {
-            samples.withUnsafeBufferPointer { probe.feed($0.baseAddress! + from, frames: count, time: time, rate: 1000) }
+        func feed(_ from: Int, _ count: Int, told: Double) {
+            let time = clock.start(told: told, rate: 1000)
+            clock.advance(count)
+            samples.withUnsafeBufferPointer { probe.feed($0.baseAddress! + from, frames: count, time: time, rate: 1000, clock: clock) }
         }
-        feed(0, 1000, time: 0)
+        feed(0, 1000, told: 0)
         XCTAssertNil(probe.take())
         probe.ask()
-        feed(0, 1000, time: 7)
-        // A seek in between: from the start again.
-        feed(1000, 3000, time: 20)
-        feed(4000, 2000, time: 23)
+        feed(0, 1000, told: 1)
+        // A seek in between: from the start again. Then a time that wanders.
+        feed(1000, 3000, told: 20)
+        feed(4000, 2000, told: 23.009)
         let taken = probe.take()
         XCTAssertEqual(taken?.time, 20)
+        XCTAssertEqual(taken?.clock.jumps, 1)
         XCTAssertEqual(taken?.samples.first, 1000)
         XCTAssertEqual(taken?.samples.last, Float(1000 + TapProbe.length - 1))
         XCTAssertNil(probe.take())
+    }
+
+    func testTapClockCountsSamplesAndSeesJumps() {
+        var clock = TapClock()
+        // As macOS tells them: nothing at first, then up to 11 ms off.
+        XCTAssertEqual(clock.start(told: .nan, rate: 1000), 0)
+        clock.advance(100)
+        for (n, told) in [0.092, 0.211, 0.299].enumerated() {
+            XCTAssertEqual(clock.start(told: told, rate: 1000), 0.1 * Double(n + 1), accuracy: 1e-9)
+            clock.advance(100)
+        }
+        XCTAssertEqual(clock.jumps, 0)
+        XCTAssertEqual(clock.start(told: 61.2, rate: 1000), 61.2)
+        clock.advance(100)
+        XCTAssertEqual(clock.start(told: 61.29, rate: 1000), 61.3, accuracy: 1e-9)
+        XCTAssertEqual(clock.jumps, 1)
+    }
+
+    func testAnItemOpenedWithoutPreciseTiming() {
+        XCTAssertTrue(TapProbe.seeksExactly(URL(fileURLWithPath: "/a.M4A")))
+        XCTAssertFalse(TapProbe.seeksExactly(URL(fileURLWithPath: "/a.flac")))
+        XCTAssertFalse(TapProbe.seeksExactly(URL(fileURLWithPath: "/a.mp3")))
+        // As measured, then one AAC packet away on either side.
+        XCTAssertTrue(TapProbe.holds(late: -0.0106, rate: 44100, spectral: false))
+        XCTAssertTrue(TapProbe.holds(late: -0.0005, rate: 48000, spectral: false))
+        XCTAssertFalse(TapProbe.holds(late: -0.0005 - 1024 / 48000, rate: 48000, spectral: false))
+        XCTAssertFalse(TapProbe.holds(late: -0.0106 + 1024 / 48000, rate: 48000, spectral: false))
+        XCTAssertTrue(TapProbe.holds(late: 4096 / 44100, rate: 44100, spectral: true))
+        XCTAssertFalse(TapProbe.holds(late: 5120 / 44100, rate: 44100, spectral: true))
+    }
+
+    func testALevelTakenOverIsGivenBackSlowly() throws {
+        XCTAssertNil(TapGlide(decibels: 0, from: 0))
+        let glide = try XCTUnwrap(TapGlide(decibels: -3, from: 40))
+        func decibels(_ time: Double) -> Double { 20 * log10(Double(glide.gain(at: time))) }
+        XCTAssertEqual(decibels(0), -3, accuracy: 1e-3)
+        XCTAssertEqual(decibels(40), -3, accuracy: 1e-3)
+        XCTAssertEqual(decibels(55), -1.5, accuracy: 1e-3)
+        XCTAssertEqual(glide.gain(at: 70), 1)
+        XCTAssertEqual(glide.gain(at: 300), 1)
+        XCTAssertGreaterThan(try XCTUnwrap(TapGlide(decibels: 1.5, from: 0)).gain(at: 1), 1)
     }
 
     // MARK: Timing
@@ -112,6 +165,16 @@ final class DJPlayerTests: XCTestCase {
         XCTAssertEqual(step(.ready(exit: 200), 194), .arm)
         XCTAssertEqual(step(.ready(exit: 200), 197), .arm)
         XCTAssertEqual(step(.ready(exit: 200), 197.1), .missed)
+    }
+
+    func testAnOutputPreparedFurtherAheadIsArmedEarlier() {
+        XCTAssertEqual(DJSchedule.armLead(tapLead: 0.1), 6)
+        XCTAssertEqual(DJSchedule.startLead(tapLead: 0.1), 2.5)
+        let lead = DJSchedule.armLead(tapLead: 4)
+        XCTAssertEqual(lead, 8)
+        XCTAssertEqual(DJSchedule.startLead(tapLead: 4), 5)
+        XCTAssertEqual(DJSchedule.step(.ready(exit: 200), now: 192.5, remaining: 200, armLead: lead), .arm)
+        XCTAssertEqual(DJSchedule.step(.ready(exit: 200), now: 192.5, remaining: 200), .wait)
     }
 
     func testAutoMixKeepsItsWindow() {

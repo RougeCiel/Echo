@@ -2151,6 +2151,7 @@ final class PlayerController {
         if let end = clipEnd { item.forwardPlaybackEndTime = CMTime(seconds: end, preferredTimescale: 600) }
         observe(item)
         player.replaceCurrentItem(with: item)
+        dj.opened(item, atStart: clipStart + offset <= 0)
         dj.release()
         if clipStart + offset > 0 {
             item.seek(to: CMTime(seconds: clipStart + offset, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero, completionHandler: nil)
@@ -2347,7 +2348,7 @@ final class PlayerController {
             break
         case .enqueue:
             guard let url else { return }
-            let item = makeItem(url)
+            let item = makeItem(url, glide: TapGlide(decibels: trimDB, from: 0))
             player.insert(item, after: player.currentItem)
             queuedItem = item
         case .crossfade(let seconds):
@@ -2361,8 +2362,14 @@ final class PlayerController {
         guard let current = playing else { return false }
         let now = currentFileSeconds
         guard now.isFinite else { return true }
-        let pair = DJTransition.Pair(outgoingId: current.track.id, outgoingFile: current.url, incomingId: upcoming.track.id, incomingFile: url)
-        if let reason = DJSchedule.refusal(outgoing: current.track, outgoingFile: current.url, outgoingDuration: duration,
+        // Streamed at first: its complete file once there, the same samples (checked before the hand-over).
+        let file = analysableFile() ?? current.url
+        let pair = DJTransition.Pair(outgoingId: current.track.id, outgoingFile: file, incomingId: upcoming.track.id, incomingFile: url)
+        if youtubeHLS != nil {
+            dj.refuse(pair, "no audio tap on YouTube's stream")
+            return false
+        }
+        if let reason = DJSchedule.refusal(outgoing: current.track, outgoingFile: file, outgoingDuration: duration,
                                            incoming: upcoming.track, incomingFile: url) {
             dj.refuse(pair, reason)
             return false
@@ -2488,8 +2495,12 @@ final class PlayerController {
         let incomingBass = BassControl()
         incomingBass.gainDB = plan.mix(at: 0).incomingBassDB
         let curve = plan.tempoCurve
+        // Item time: past the lead of a stretched item.
+        let entrySeconds = curve.itemTime(forFile: plan.entry)
+        // After AutoMix DJ: at the outgoing track's level through the overlap, its own after it.
+        let glide = TapGlide(decibels: trimDB, from: entrySeconds + plan.length)
         // A blend or a fade (no stretch): the usual item, ready at once.
-        let plain = curve.segments.isEmpty ? makeItem(url, bass: incomingBass) : nil
+        let plain = curve.segments.isEmpty ? makeItem(url, bass: incomingBass, glide: glide) : nil
         plain?.audioTimePitchAlgorithm = .spectral
         incoming.volume = 0
         if let plain { incoming.insert(plain, after: nil) }
@@ -2501,8 +2512,6 @@ final class PlayerController {
             }
         }
         pendingMix = (incoming, work)
-        // Item time: past the lead of a stretched item.
-        let entrySeconds = curve.itemTime(forFile: plan.entry)
         let entry = CMTime(seconds: entrySeconds, preferredTimescale: 44100)
         Task { [weak self] in
             let item: AVPlayerItem
@@ -2510,7 +2519,7 @@ final class PlayerController {
                 item = plain
             } else {
                 do {
-                    item = try await Self.makeAutoMixItem(url, curve: curve, bass: incomingBass)
+                    item = try await Self.makeAutoMixItem(url, curve: curve, bass: incomingBass, glide: glide)
                 } catch {
                     log.error("AutoMix composition failed: \(error.localizedDescription, privacy: .public)")
                     guard let self, self.pendingMix?.player === incoming else { return }
@@ -2561,7 +2570,7 @@ final class PlayerController {
     /// some 170 ms of audio, at each step of the glide); the pitch algorithm
     /// applies to scaled edits, so the pitch holds. Past the glide, item time
     /// is file time, plus `curve.tail` for a slow-down (no lead then).
-    private static func makeAutoMixItem(_ url: URL, curve: TempoCurve, bass: BassControl) async throws -> AVPlayerItem {
+    private static func makeAutoMixItem(_ url: URL, curve: TempoCurve, bass: BassControl, glide: TapGlide?) async throws -> AVPlayerItem {
         // Precise timing: the composition's edits land on the analysed beats.
         let asset = AVURLAsset(url: url, options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
         guard let source = try await asset.loadTracks(withMediaType: .audio).first else {
@@ -2587,7 +2596,7 @@ final class PlayerController {
         let item = AVPlayerItem(asset: composition)
         item.audioTimePitchAlgorithm = .spectral
         // The tap goes on the composition's track; ReplayGain is read from the file.
-        EqualizerTap.attach(to: item, url: url, box: EqualizerStore.shared.box, bass: bass)
+        EqualizerTap.attach(to: item, url: url, box: EqualizerStore.shared.box, bass: bass, glide: glide)
         return item
     }
 
@@ -2661,7 +2670,7 @@ final class PlayerController {
 
     private func startCrossfade(to upcoming: Upcoming, url: URL, over seconds: TimeInterval) {
         let incoming = AVQueuePlayer()
-        let item = makeItem(url)
+        let item = makeItem(url, glide: TapGlide(decibels: trimDB, from: seconds))
         incoming.volume = 0
         incoming.insert(item, after: nil)
         incoming.play()
@@ -2952,8 +2961,8 @@ final class PlayerController {
     }
 
     /// An item for `url`, pitch kept when the speed changes, through the equalizer.
-    /// `trimDB`: the level AutoMix DJ gave its track.
-    private func makeItem(_ url: URL, bass: BassControl? = nil, trimDB: Float = 0) -> AVPlayerItem {
+    /// `trimDB`: the level AutoMix DJ gave its track; `glide`: the one the track before leaves it.
+    private func makeItem(_ url: URL, bass: BassControl? = nil, trimDB: Float = 0, glide: TapGlide? = nil) -> AVPlayerItem {
         if let stream = youtubeHLS, stream.url == url {
             // YouTube's HLS (its file could not be built): the signing client's headers on
             // every request. No equalizer (an HLS asset has no audio track to tap) and no
@@ -2962,8 +2971,9 @@ final class PlayerController {
         }
         // An HLS stream (a long SoundCloud set): no audio track to tap, no tags to read.
         if url.pathExtension.lowercased() == "m3u8" { return AVPlayerItem(url: url) }
-        let item = url.isFileURL ? AVPlayerItem.local(url) : AVPlayerItem(url: url)
-        EqualizerTap.attach(to: item, url: url, box: EqualizerStore.shared.box, bass: bass ?? self.bass, gain: pow(10, trimDB / 20))
+        // One opened before the mode changed plays on: `DJTransition` checks its clock.
+        let item = url.isFileURL && transitionMode == .dj ? AVPlayerItem.local(url) : AVPlayerItem(url: url)
+        EqualizerTap.attach(to: item, url: url, box: EqualizerStore.shared.box, bass: bass ?? self.bass, gain: pow(10, trimDB / 20), glide: glide)
         return item
     }
 
@@ -3265,6 +3275,7 @@ final class PlayerController {
             StatsStore.shared.heard(step)
         }
         elapsed = position
+        if dj.isBridging { updateShownRate() }
     }
 
     // MARK: System integration
@@ -3441,6 +3452,25 @@ final class PlayerController {
         center.changeShuffleModeCommand.currentShuffleType = isShuffled ? .items : .off
     }
 
+    /// The speed the lock screen runs the position at: in a DJ mix, the
+    /// outgoing track's own, which stands still in its loops. Never 0, which
+    /// would show it paused.
+    private var shownRate: Double {
+        guard let map = tempoMap, map.item === player.currentItem, map.map.isLeaving else { return 1 }
+        return max(0.01, map.map.rate(atItem: player.currentTime().seconds))
+    }
+
+    /// Twice a second in a DJ mix: a loop begins or ends, a tempo changes.
+    private func updateShownRate() {
+        guard phase == .playing, var info = MPNowPlayingInfoCenter.default().nowPlayingInfo,
+              let shown = info[MPNowPlayingInfoPropertyPlaybackRate] as? Double else { return }
+        let rate = shownRate
+        guard abs(rate - shown) > 0.02 else { return }
+        info[MPNowPlayingInfoPropertyPlaybackRate] = rate
+        info[MPNowPlayingInfoPropertyElapsedPlaybackTime] = elapsed
+        MPNowPlayingInfoCenter.default().nowPlayingInfo = info
+    }
+
     private func updateNowPlaying() {
         #if os(iOS)
         WidgetBridge.update(track: current, isPlaying: phase == .playing)
@@ -3458,7 +3488,7 @@ final class PlayerController {
             MPMediaItemPropertyAlbumTitle: track.releaseTitle ?? "",
             MPMediaItemPropertyPlaybackDuration: duration,
             MPNowPlayingInfoPropertyElapsedPlaybackTime: elapsed,
-            MPNowPlayingInfoPropertyPlaybackRate: phase == .playing ? 1.0 : 0.0,
+            MPNowPlayingInfoPropertyPlaybackRate: phase == .playing ? shownRate : 0.0,
             MPNowPlayingInfoPropertyDefaultPlaybackRate: 1.0,
         ]
         ArtworkLoader.shared.nowPlayingArtwork(for: track.artworkURL) { artwork in
