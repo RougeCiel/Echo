@@ -147,7 +147,8 @@ enum DJRenderer {
         let theirLevel = loudness(inWindow, zero: source, step: clock.beat, beats: (0..<16).map(Double.init), rate: rate)
         // Where they meet, the two together make the level: the outgoing comes down to what the incoming is once alone, not to a softer phrase it comes in on.
         let lift = plan.lift
-        let trimDB = trim(ours: ourLevel, theirs: theirLevel, from: plan.outgoing, to: plan.incoming, request: request)
+        // Where it opens up as the outgoing leaves, what comes in is less than its beat: hardly lower than the outgoing, for the rest to stand over it.
+        let trimDB = trim(ours: ourLevel, theirs: theirLevel, under: plan.pays ? 0.5 : 1, from: plan.outgoing, to: plan.incoming, request: request)
         let trim = DJEffects.gain(trimDB), ride = min(highestRide, max(-5, theirLevel + lift + trimDB - ourLevel - 0.5))
         let settled = abs(ride) < 0.1 ? 0 : ride
         guard ride >= DJPlanner.deepestRide - 0.05 else { throw DJRefusal(String(format: "drop too quiet, %.1f dB to come down", ride)) }
@@ -299,7 +300,7 @@ enum DJRenderer {
         settle(&mix, &stems, under: busy, before: -start, beats: together, clock: clock)
         // Where the two meet nothing gets smaller: nobody should tell when.
         if plan.match == nil { tighten(&mix, &stems, before: -start, clock: clock) }
-        if riding.count == 2 { DJPeak.balance(&mix, &stems, &riding, under: ceiling * 0.96, plan: plan, clock: clock, drop: -start) }
+        if riding.count == 2 { DJPeak.balance(&mix, &stems, &riding, usual: ourLevel, under: ceiling * 0.96, plan: plan, clock: clock, drop: -start) }
         let limiter = DJEffects.limit(&mix, rate: rate, top: ceiling) { at in
             // Untouched at both ends: each file's own peaks pass.
             if at < quietUntil || at >= -512 - start && !after || at >= Int(32 * clock.beat) - start { return ceiling }
@@ -394,10 +395,10 @@ enum DJRenderer {
 
     /// The incoming's gain for its whole file: every track's beat as loud to
     /// the ear, unless ReplayGain already sees to it, and never far from the
-    /// outgoing. `ours`, `theirs`: loudness of each beat, gains included.
-    static func trim(ours: Double, theirs: Double, from out: DJTrack, to inc: DJTrack, request: DJRequest) -> Double {
+    /// outgoing. `ours`, `theirs`: loudness of each beat, gains included; `under`: how far the second may stay below the first.
+    static func trim(ours: Double, theirs: Double, under: Double = 1, from out: DJTrack, to inc: DJTrack, request: DJRequest) -> Double {
         let tagged = abs(request.outgoingGain - request.incomingGain) > 0.001
-        let wanted = min(max(tagged ? 0 : usualLoudness - theirs, ours - 1 - theirs), ours + 1.5 - theirs)
+        let wanted = min(max(tagged ? 0 : usualLoudness - theirs, ours - under - theirs), ours + 1.5 - theirs)
         // A quiet track has room for more: up to the peaks of most files as they come, or of the one just heard.
         let heard = Double(out.peak * request.outgoingGain / max(1e-4, request.incomingGain) * DJEffects.gain(Double(request.outgoingTrimDB)))
         let peak = Double(max(0.1, inc.peak)), most = min(highestTrim, 20 * log10(max(usualPeak, min(1.7, heard)) / peak))

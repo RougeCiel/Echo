@@ -342,7 +342,10 @@ final class DJRendererTests: XCTestCase {
         let out = try DJFixture(bpm: 150, beats: 360, kicks: [0..<32, 64..<360], drop: 64, note: 55, isKnown: true, shaker: 0.7, in: folder, name: "fast")
         let inc = try DJFixture(bpm: 130, beats: 280, kicks: [0..<280], drop: 64, note: 55, isKnown: true, in: folder, name: "slow")
         let (plan, request) = try plan((out, inc), .meeting), match = try XCTUnwrap(plan.match)
-        let made = try DJRenderer.mix(plan, request: request, outgoing: DJReader(request.outgoing), incoming: DJReader(request.incoming)), bridge = made.1, take = made.0
+        let made = try DJRenderer.mix(plan, request: request, outgoing: DJReader(request.outgoing), incoming: DJReader(request.incoming)), bridge = made.1
+        var take = made.0
+        // These two repeat themselves to the sample, and any change is their greatest. Music moves by 3 to 6 dB from two bars to the next.
+        for track in [\DJPlan.outgoing, \DJPlan.incoming] { for n in take.plan[keyPath: track].bands.indices { take.plan[keyPath: track].bands[n] = take.plan[keyPath: track].bands[n].map { $0 - [0, 3, 0, 6, 0, 4, 0, 5][n / 8 % 8] } } }
         XCTAssertEqual(DJCheck.faults(take), [])
         let clock = take.clock, rate = clock.rate, sides = [take.outgoing, take.incoming].map { DJAttacks($0, rate: rate) }
         XCTAssertGreaterThan(take.slid.count, 20)
@@ -367,12 +370,33 @@ final class DJRendererTests: XCTestCase {
         XCTAssertLessThan(level(take.outgoing, Double(match.ride) + 1, 38), -80)
 
         // Together they are more than either alone; without the outgoing on top, there is no meeting.
-        let moment = try XCTUnwrap(DJPeak.moment(take.mix, incoming: take.incoming, plan: take.plan, clock: clock, drop: take.drop))
+        let moment = try XCTUnwrap(DJPeak.moment(take.mix, incoming: take.incoming, usual: take.usual, plan: take.plan, clock: clock, drop: take.drop))
         XCTAssertGreaterThanOrEqual(moment.louder, 0)
         XCTAssertNil(moment.fault)
         var alone = take
         for c in 0..<2 { for i in take.drop..<take.seam { alone.mix[c][i] = take.incoming[i] } }
         XCTAssertTrue(DJCheck.faults(alone).contains { $0.contains(DJPeak.lostBeat) || $0.hasPrefix("the meeting ") }, "\(DJCheck.faults(alone))")
+        // Gone halfway: it is the whole ride that counts.
+        var short = take
+        for c in 0..<2 { for i in take.drop + Int(clock.sample(Double(match.ride) / 2))..<take.seam { short.mix[c][i] = take.incoming[i] } }
+        XCTAssertTrue(DJCheck.faults(short).contains { $0.contains(DJPeak.lostBeat) || $0.hasPrefix("the meeting ") }, "\(DJCheck.faults(short))")
+        // The same notes up to the drop, others once both are at full level: most keys would do better.
+        var astray = take
+        func chord(_ notes: [Double], _ i: Int) -> Float { notes.reduce(0) { $0 + 0.1 * Float(sin(2 * .pi * $1 * Double(i) / rate)) } }
+        for i in 0..<take.seam {
+            astray.outgoing[i] = chord([440, 523.25, 659.26], i)
+            astray.incoming[i] = i < take.drop ? astray.outgoing[i] : chord([493.88, 587.33, 739.99, 783.99], i)
+        }
+        XCTAssertTrue(DJCheck.faults(astray).contains { $0.contains("other keys would do better") }, "\(DJCheck.faults(astray))")
+        // One bar of it 2 dB down: a hole, however full the rest.
+        var hole = take
+        for c in 0..<2 { for i in take.drop + Int(clock.sample(8))..<take.drop + Int(clock.sample(12)) { hole.mix[c][i] *= 0.79 } }
+        XCTAssertTrue(DJCheck.faults(hole).contains { $0.contains("under the beat at 8") }, "\(DJCheck.faults(hole))")
+        // What was softer and duller before the bass changes hands: the moment shows.
+        var plain = take
+        for c in 0..<2 { let low = DJEffects.low(DJSamples(take.mix[c][..<take.drop]), cutoff: 900, rate: rate); for i in 0..<take.drop { plain.mix[c][i] = low[i] * 0.6 } }
+        XCTAssertLessThanOrEqual(try XCTUnwrap(DJCheck.step(take)), DJCheck.mostStep)
+        XCTAssertTrue(DJCheck.faults(plain).contains { $0.contains("the hand-over shows") }, "\(DJCheck.faults(plain))")
         // Half of it 3 dB lower just as the bass changes hands: heard too.
         var sagging = take
         let eight = take.drop..<take.drop + Int(clock.sample(8))
@@ -414,9 +438,9 @@ final class DJRendererTests: XCTestCase {
         for _ in 0..<2 { riding.append(DJSamples((0..<16 * 9000).map { noise[(drop + $0 + 5000) % count] * 0.1 })) }
         let plan = DJPlan(recipe: .meeting, drop: 64 * 60 / 150, target: 64 * 60 / 150, beats: 16, rampBeats: 16, exit: 0, outgoing: try Self.pair.get().outgoing.track,
                           incoming: try Self.pair.get().incoming.track, seed: 1, match: DJMatch(entry: 16, ride: 16, loop: 0, fit: 1))
-        func louder(_ x: [DJSamples]) throws -> Double { try XCTUnwrap(DJPeak.moment(x, incoming: stems[1], plan: plan, clock: clock, drop: drop)).louder }
+        func louder(_ x: [DJSamples]) throws -> Double { try XCTUnwrap(DJPeak.moment(x, incoming: stems[1], usual: -90, plan: plan, clock: clock, drop: drop)).louder }
         let before = try louder(made)
-        DJPeak.balance(&made, &stems, &riding, under: 2, plan: plan, clock: clock, drop: drop)
+        DJPeak.balance(&made, &stems, &riding, usual: -90, under: 2, plan: plan, clock: clock, drop: drop)
         XCTAssertGreaterThan(try louder(made), before + 0.2)
         XCTAssertLessThanOrEqual(try louder(made), DJPeak.wanted + 0.1)
         // Nothing before the drop has moved.

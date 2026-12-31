@@ -4,7 +4,7 @@ import Foundation
 public struct DJMatch: Equatable, Sendable {
     /// Beats before the drop from which the incoming is heard.
     public var entry: Int
-    /// Beats after it that the outgoing stays, its bass gone: the two as one, then it leaves piece by piece.
+    /// Beats after it that the outgoing stays, its bass gone: up to a phrase the incoming holds on its own.
     public var ride: Int
     /// Before the drop, bars of the incoming's beat over and over: where the first ones start, in beats from its drop. nil: it runs on by itself.
     public var loop: Int?
@@ -30,6 +30,10 @@ public struct DJMatch: Equatable, Sendable {
         var rhythm = 0.0
         /// The lowest bar, against the outgoing's groove.
         var low = 0.0
+        /// How much the music changes as the bass changes hands, among the changes of the two tracks alone: 0 the least, 1 the most.
+        var step = 0.0
+        /// The same as the outgoing leaves; 0 where the incoming opens up there: that one is meant to be heard.
+        var leave = 0.0
     }
 
     public init(entry: Int, ride: Int, loop: Int?, pitched: Bool = false, fit: Double) {
@@ -66,10 +70,15 @@ struct DJMeeting {
     static let agreeing = 0.15
     /// How much louder than the phrase it comes in on the incoming may be once alone, for the outgoing to stay at that level, in dB.
     static let mostLift = 1.5
+    /// How far up among the changes of the two tracks alone a hand-over is foreseen: over it, three renders in four show it plainly (`DJCheck.step` hears the others).
+    static let mostStep = 0.7
     /// Under it, better no meeting.
     static let least = 0.3
-    /// Seconds during which the two may be heard, at most.
-    static let longest = 32.0
+    /// Seconds during which the two may be heard, at most; and when the outgoing rides up to where the incoming opens up.
+    static let longest = 32.0, longestToPayoff = 40.0
+    /// Once alone, the incoming never falls back by more than that many dB for two phrases: a groove moves by one or two,
+    /// a break takes four at least. One that comes later is its own music, marked down up to `enjoyed` seconds.
+    static let fallen = 2.5, held = 32, enjoyed = 20.0
 
     let out: Passages, inc: Passages, tempo: DJTempo
 
@@ -77,6 +86,16 @@ struct DJMeeting {
         // Beat for beat: a track counted at half its tempo has other phrases.
         guard tempo.rate != nil, abs(tempo.beat - out.beat) < 1e-9, let ours = Passages(out), let theirs = Passages(inc) else { return nil }
         (self.out, self.inc, self.tempo) = (ours, theirs, tempo)
+    }
+
+    /// Whether the incoming opens up as the outgoing leaves, `ride` beats after that one: 3 dB more above 600 Hz, or 1.5 louder.
+    static func pays(_ track: DJTrack, _ n: Int, _ ride: Int) -> Bool {
+        func high(_ beats: Range<Int>) -> Double {
+            let found = beats.filter { track.bands.indices.contains($0) && track.bands[$0].count == 5 }
+            return 10 * log10(found.reduce(0) { $0 + track.bands[$1][2...].reduce(0) { $0 + pow(10, Double($1) / 10) } } / Double(max(1, found.count)) + 1e-9)
+        }
+        let under = n..<n + ride, alone = n + ride..<n + ride + 16
+        return high(alone) - high(under) >= 3 || track.loudness(alone) - track.loudness(under) >= 1.5
     }
 
     static func lift(_ track: DJTrack, _ n: Int, _ ride: Int) -> Double {
@@ -99,11 +118,16 @@ struct DJMeeting {
         let payoffs = out.track.drops.filter { $0.breakBeats >= 12 && $0.kickBeats >= 16 }.map { Int(out.track.beat(at: $0.time).rounded()) }
         // The turntable does it by itself, or goes the other way.
         let tunes = turned == 0 ? [0, 1, -1] : [0, turned]
-        var found: [Place] = []
+        var found: [Place] = [], pays: [[Int]: Bool] = [:], later: [[Int]: Double] = [:]
+        for n in landings { for ride in [16, 24, 32] { (pays[[n, ride]], later[[n, ride]]) = (Self.pays(inc.track, n, ride), alone(n, ride)) } }
         for shape in Self.shapes(tempo) {
             let sliding = max(0, min(shape.ramp, shape.entry - shape.steady))
             let leads = Dictionary(uniqueKeysWithValues: landings.map { ($0, self.leads($0, shape.entry)) })
-            for ride in [16, 32] where Double(sliding) * (tempo.beat + inc.track.beat) / 2 + Double(shape.entry - sliding + ride) * inc.track.beat <= Self.longest {
+            for ride in [16, 24, 32] {
+                let long = Double(sliding) * (tempo.beat + inc.track.beat) / 2 + Double(shape.entry - sliding + ride) * inc.track.beat
+                // It leaves where the incoming holds the floor alone, not after so many beats.
+                let landings = landings.filter { long <= (pays[[$0, ride]] == true ? Self.longestToPayoff : Self.longest) && later[[$0, ride]] != nil }
+                if landings.isEmpty { continue }
                 // It opens a phrase there, or ends one as it leaves.
                 for ours in Set(out.turns + out.turns.map { $0 - ride }).sorted() where Double(ours - shape.steady - shape.ramp) - DJPlanner.lead >= Double(first) {
                     // Its beat up to there; or its own build, the incoming's beat under it, both drops at once.
@@ -132,12 +156,14 @@ struct DJMeeting {
                                 let apart = kicks ?? self.apart(ours, theirs, match, shape)
                                 kicks = apart
                                 guard apart.0 <= 1.4, apart.1 <= 5 else { break }
-                                if moment == nil { moment = .some(worth(ours, theirs, match)) }
+                                if moment == nil { moment = .some(worth(ours, theirs, match, shape)) }
                                 guard case .some(.some(var worth)) = moment, worth.low >= -2.6 else { break }
                                 (worth.notes, worth.beside, worth.kick, worth.stray) = (notes, beside, apart.0, apart.1)
+                                (worth.step, worth.leave) = steps(ours, theirs, match, up: up, pays: pays[[theirs, ride]]!)
+                                guard worth.step <= Self.mostStep, worth.leave <= Self.mostStep else { continue }
                                 match.worth = worth
                                 // The sooner in each track the better, a little.
-                                match.fit = value(ours, theirs, match, shape) - Double(ours - first) * 0.0003 - Double(theirs - start) * 0.0003
+                                match.fit = value(ours, theirs, match, shape, pays: pays[[theirs, ride]]!, later: later[[theirs, ride]]!) - Double(ours - first) * 0.0003 - Double(theirs - start) * 0.0003
                                 found.append(Place(ours: ours, theirs: theirs, shape: shape, match: match))
                             }
                         }
@@ -161,6 +187,20 @@ struct DJMeeting {
         let track = inc.track
         return inc.has(n - 1..<n + 48) && inc.kicks(n..<n + 16) >= 0.9 && inc.kicks(n..<n + 32) >= 0.8 && inc.kicks(n..<n + 4) == 1 && track.opensFull(n)
             && track.loudness(n..<n + 16) >= inc.loud - 1.5 && track.musicEnd - track.time(ofBeat: Double(n)) >= 85
+    }
+
+    /// What becomes of the incoming once the outgoing has left, `ride` beats after `n`: the share of its beats fallen back
+    /// after the first two phrases (`held`), up to `enjoyed` seconds. nil: it must not be left alone there.
+    private func alone(_ n: Int, _ ride: Int) -> Double? {
+        let track = inc.track, from = n + ride, end = max(from + Self.held, from + Int((Self.enjoyed / track.beat / 8).rounded()) * 8)
+        // A phrase opens there, a whole number of them after the one it came in on or where its music turns, as full as it gets or nearly.
+        guard ride % 16 == 0 || inc.turns.contains(from), inc.has(n..<end), inc.kicks(from..<from + Self.held) >= 0.75, track.loudness(from..<from + 16) >= inc.loud - 1.5,
+              inc.high(from..<from + 16) >= inc.high - 4 else { return nil }
+        // Against the level the two were heard at.
+        let level = track.loudness(n..<n + 16) + Self.lift(track, n, ride)
+        let fallen = stride(from: from, to: end, by: 8).filter { track.loudness($0..<$0 + 8) < level - Self.fallen }
+        guard fallen.first ?? end >= from + Self.held else { return nil }
+        return Double(fallen.count * 8) / Double(max(8, end - from - Self.held))
     }
 
     /// Whether the outgoing holds the beat up to there (false), or builds up to its own drop there, for four bars at most (true); nil: neither.
@@ -205,9 +245,6 @@ struct DJMeeting {
     /// Voices, breaks: what no level can make up for.
     private func suits(_ ours: Int, _ theirs: Int, _ match: DJMatch, _ shape: Shape) -> Bool {
         let ride = match.ride, entry = match.entry
-        // The incoming holds the floor once alone: no break of its own right after the peak.
-        let after = theirs + ride..<theirs + 2 * ride
-        guard inc.has(theirs..<theirs + ride + 32), inc.kicks(after) >= 0.75, inc.track.loudness(after) >= inc.loud - 4 else { return false }
         // Something of the outgoing to ride on the other's beat, to the end.
         guard stride(from: 0, to: ride, by: 8).allSatisfy({ out.body(ours + $0..<ours + $0 + 8) >= -9 }) else { return false }
         // One voice at a time, and none bent far from its tempo.
@@ -218,9 +255,9 @@ struct DJMeeting {
 
     // MARK: What the moment is worth
 
-    /// The sum of the two for the first half of the ride, against each alone. nil: not known.
-    private func worth(_ ours: Int, _ theirs: Int, _ match: DJMatch) -> DJMatch.Worth? {
-        let ride = match.ride, entry = match.entry, peak = ride / 2
+    /// The sum of the two for the whole ride, against each alone. nil: not known.
+    private func worth(_ ours: Int, _ theirs: Int, _ match: DJMatch, _ shape: Shape) -> DJMatch.Worth? {
+        let ride = match.ride, entry = match.entry, peak = ride
         let a = ours..<ours + peak, b = theirs..<theirs + peak
         var w = DJMatch.Worth()
         // Both at the level they are played at: the outgoing half a decibel under the incoming's first phrase.
@@ -234,10 +271,11 @@ struct DJMeeting {
         func sum(_ p: [Double]) -> Double { zip(p, [0.5, 0.95, 1.3, 2.3, 2.5]).reduce(1e-12) { $0 + $1.0 * $1.1 } }
         func loud(_ p: [Double]) -> Double { 10 * log10(sum(p)) }
         func top(_ p: [Double]) -> Double { 10 * log10(p[2...].reduce(0, +) + 1e-12) }
-        let before = max(0, ours - entry - 16)..<max(1, ours - entry), later = theirs + ride + 4..<theirs + ride + 20
-        guard out.has(before), inc.has(later), before.count >= 8 else { return nil }
-        // A break of its own just after is no measure of it: its phrase there, then.
-        let after = inc.track.loudness(later) < inc.loud - 2 ? theirs..<theirs + 16 : later
+        // The beats of the bridge before the incoming comes in, as `DJPeak` measures them.
+        let opening = max(-entry - 16, -shape.steady - shape.ramp - 5), before = max(0, ours + opening)..<max(1, ours + max(-entry, opening + 6)), later = theirs + ride + 4..<theirs + ride + 20
+        guard out.has(before), inc.has(later), before.count >= 6 else { return nil }
+        // What it opens up to as the outgoing leaves is what the moment leads to, no measure of it: its phrase there, then.
+        let after = Self.pays(inc.track, theirs, ride) || inc.track.loudness(later) < inc.loud - 2 ? b : later
         let alone = [powers(out, before, ourGain), powers(inc, after, theirGain)], most = max(loud(alone[0]), loud(alone[1]))
         let yours = powers(inc, b, theirGain + lift)
         var mine = powers(out, a, ourGain, gains)
@@ -259,11 +297,72 @@ struct DJMeeting {
         w.rhythm = DJCues.correlation(out.rhythm(ours..<ours + ride * 3 / 4), inc.rhythm(theirs..<theirs + ride * 3 / 4))
         // The incoming's own fills count as well.
         let fill = stride(from: 0, to: ride, by: 4).map { k -> Double in
-            let less = k < ride / 2 ? 0.0 : k < ride * 3 / 4 ? -4 : -10
+            let less = k < ride - 4 ? 0.0 : -5
             return loud(zip(powers(out, ours + k..<ours + k + 4, ourGain + less, gains), powers(inc, theirs + k..<theirs + k + 4, theirGain)).map(+))
         }.min() ?? 0
         w.low = min(fill, stride(from: -entry, to: 0, by: 4).filter { out.kicks(ours + $0..<ours + $0 + 4) >= 0.5 }.map { out.track.loudness(ours + $0..<ours + $0 + 4) - out.loud }.min() ?? 0)
         return w
+    }
+
+    /// How visible the hand-over and the leaving will be: the eight beats before against the eight after, both tracks as `DJScore` plays them.
+    private func steps(_ ours: Int, _ theirs: Int, _ match: DJMatch, up: Int, pays: Bool) -> (Double, Double) {
+        let theirGain = -inc.track.loudness(theirs..<theirs + 16) + Self.lift(inc.track, theirs, match.ride), ourGain = -out.loud - 0.5
+        let from = theirs + match.source(-8), led = from..<from + 8
+        // The incoming's melodies a hair under the outgoing's by then, half of the way back up in the first beats of its own.
+        let level = out.body(ours - 8..<ours) + out.body + ourGain - 1.2 - (inc.body(led) + inc.body), ease = min(6, max(0, theirGain - level)) / 2
+        let riding = min(0, max(-8, inc.body(theirs..<theirs + match.ride / 2) - out.body(ours..<ours + match.ride / 2) - 3)) / 2
+        var before = Moment(out, ours - 8..<ours, [Double](repeating: ourGain, count: 5), up: up), after = Moment(inc, theirs..<theirs + 8, [theirGain] + [Double](repeating: theirGain - ease, count: 4))
+        before.add(Moment(inc, led, [-90, level - 2, level, level, level]))
+        after.add(Moment(out, ours..<ours + 8, [-90, riding - 2, riding, riding * 0.75, riding / 2].map { $0 + ourGain }, up: up))
+        func rank(_ change: Double) -> Double { Self.rank(change, among: [out.changes, inc.changes]) }
+        let step = rank(before.change(to: after))
+        guard !pays else { return (step, 0) }
+        let ride = match.ride, flat = [Double](repeating: theirGain, count: 5)
+        var last = Moment(inc, theirs + ride - 8..<theirs + ride, flat)
+        last.add(Moment(out, ours + ride - 8..<ours + ride, [-90, 2 * riding - 5, 2 * riding - 3, 1.5 * riding - 2, riding - 2].map { $0 + ourGain }, up: up))
+        return (step, rank(last.change(to: Moment(inc, theirs + ride..<theirs + ride + 8, flat))))
+    }
+
+    /// Share of those changes, sorted, that are smaller. Tracks that hardly change leave room for a small one all the same.
+    static func rank(_ change: Double, among own: [[Double]]) -> Double {
+        let count = own.reduce(0) { $0 + $1.count }
+        guard change > unnoticed, count > 0 else { return 0 }
+        let under = own.reduce(0) { sum, changes in
+            var low = 0, high = changes.count
+            while low < high { let middle = (low + high) / 2; if changes[middle] < change { low = middle + 1 } else { high = middle } }
+            return sum + low
+        }
+        return Double(under) / Double(count)
+    }
+    /// A decibel or so of level and of colour, a few notes: what eight beats of nearly any track do to the next eight.
+    static let unnoticed = 0.8
+
+    /// What is heard over a few beats: the power of each band, the notes, the strikes of a bar.
+    struct Moment {
+        var powers: [Double], notes: [Double], rhythm: [Double]
+
+        init(powers: [Double], notes: [Double], rhythm: [Double]) { (self.powers, self.notes, self.rhythm) = (powers, notes, rhythm) }
+
+        /// `gains`: one for each band, in dB.
+        init(_ side: Passages, _ beats: Range<Int>, _ gains: [Double], up: Int = 0) {
+            powers = (0..<5).map { side.power($0, beats) * pow(10, gains[$0] / 10) }
+            let middle = pow(10, gains[1] / 20), high = pow(10, gains[3] / 20)
+            notes = side.notes(beats, up: up).map { $0 * middle * (side.power(1, beats) + side.power(2, beats)).squareRoot() }
+            rhythm = side.rhythm(beats).map { $0 * high * (side.power(3, beats) + side.power(4, beats)).squareRoot() }
+        }
+
+        mutating func add(_ other: Moment) {
+            powers = zip(powers, other.powers).map(+)
+            notes = zip(notes, other.notes).map(+)
+            rhythm = zip(rhythm, other.rhythm).map(+)
+        }
+
+        /// Level, colour, notes and rhythm, each worth one for a change that nobody misses.
+        func change(to next: Moment) -> Double {
+            func loud(_ p: [Double]) -> Double { 10 * log10(zip(p, [0.5, 0.95, 1.3, 2.3, 2.5]).reduce(1e-9) { $0 + $1.0 * $1.1 }) }
+            let colour = zip(powers, next.powers).reduce(0) { $0 + min(15, abs(10 * log10(($1.0 + 1e-9) / ($1.1 + 1e-9)))) } / 5
+            return abs(loud(next.powers) - loud(powers)) / 3 + colour / 4 + 2 * (1 - DJCues.correlation(notes, next.notes)) + 2 * (1 - DJCues.correlation(rhythm, next.rhythm))
+        }
     }
 
     /// Their notes in common, over the beats the render will be judged on, and with either a semitone off.
@@ -321,21 +420,25 @@ struct DJMeeting {
     }
 
     /// How much stronger the moment should be than either track alone, times the chance that its render is let through.
-    /// Weights from 1136 renders of 142 pairs, and 402 more for what the moment gives.
-    private func value(_ ours: Int, _ theirs: Int, _ match: DJMatch, _ shape: Shape) -> Double {
+    /// Weights from 1136 renders of 142 pairs, and 410 more for what the moment gives.
+    private func value(_ ours: Int, _ theirs: Int, _ match: DJMatch, _ shape: Shape, pays: Bool, later: Double) -> Double {
         let w = match.worth
         func chance(_ x: Double) -> Double { 1 / (1 + exp(-x)) }
         let notes = chance(2.74 * min(0.8, w.notes) + 1.7 * min(0.6, w.notes - w.beside) - 1.37)
         let kicks = chance(2.31 - 0.74 * min(3, w.kick) - 0.32 * min(10, w.stray))
         let rest = chance(3.37 + 0.81 * max(-6, min(-1, w.low)) + 0.8 * Double(match.ride) / 32 + 0.37 * Double(match.entry) / 32 - 10.2 * abs(tempo.gap))
         // What the renders measure when that is foreseen.
-        let louder = 0.6 * w.louder - 0.31, hits = 0.68 * w.hits - 0.19, fuller = 0.79 * w.fuller - 0.63
+        let louder = 0.55 * w.louder - 0.3, hits = 0.6 * w.hits - 0.18, fuller = 0.75 * w.fuller - 0.7
         // In all three ways rather than a lot in one.
         var worth = 1.5 + tanh(louder / 0.6) + 1.5 * tanh(hits / 0.5) + tanh(fuller) + 0.3 * max(0, w.rhythm)
         // A wall of sound over a dense beat hides it: louder, with less rhythm.
         worth -= 0.8 * max(0, -hits - 0.3)
-        // Longer when it is as good.
-        if match.ride == 32 { worth += 0.25 }
+        // Nobody should tell when the music changes.
+        worth -= 2 * max(0, w.step - 0.25) + max(0, w.leave - 0.4)
+        // The outgoing rides up to where the incoming opens up: the best way to leave.
+        if pays { worth += 0.8 }
+        // A break of the incoming's before anyone has enjoyed it.
+        worth -= 0.8 * later
         // What people know of either: the bars the incoming comes in on, the recognisable beat of each.
         if match.bars(at: -1) == 0 { worth += 0.1 }
         if inc.hooked(theirs..<theirs + 16) { worth += 0.7 }
@@ -353,7 +456,11 @@ struct DJMeeting {
         let track: DJTrack
         /// First beats of its phrases.
         let turns: [Int]
+        /// How much it changes by itself from eight beats to the next eight, at each of its bars, the least first.
+        private(set) var changes: [Double] = []
         let body: Double, loud: Double
+        /// Its usual level above 600 Hz.
+        let high: Double
         private let notes: [[Double]], powers: [[Double]], tops: [[Double]], rises: [Double], struck: [Int]
 
         init?(_ track: DJTrack) {
@@ -369,6 +476,8 @@ struct DJMeeting {
             let linear = track.bands.map { $0.count == 5 ? $0.map { pow(10, Double($0) / 10) } : [Double](repeating: 1e-6, count: 5) }
             powers = (0..<5).map { band in linear.reduce(into: [0.0]) { $0.append($0.last! + $1[band]) } }
             tops = linear.map { Array($0[2...]) }
+            let usual = track.usualPhrases.flatMap { Array($0..<$0 + 16) }
+            high = 10 * log10(usual.reduce(0) { $0 + linear[$1][2...].reduce(0, +) } / Double(max(1, usual.count)) + 1e-9)
             rises = track.rhythm.map { pow(10, Double($0) / 200) }
             // 3 dB at least.
             struck = track.rhythm.enumerated().reduce(into: [0]) { sums, x in
@@ -393,6 +502,8 @@ struct DJMeeting {
             turns = stride(from: first, to: count, by: 4).filter { n in
                 drops.contains(n) || stride(from: max(first, n - 4), through: min(count - 1, n + 8), by: 4).allSatisfy { sure[$0] < sure[n] || $0 == n }
             }
+            let flat = [Double](repeating: 0, count: 5)
+            changes = stride(from: 8 + first, through: count - 8, by: 4).map { Moment(self, $0 - 8..<$0, flat).change(to: Moment(self, $0..<$0 + 8, flat)) }.sorted()
         }
 
         func has(_ range: Range<Int>) -> Bool { range.lowerBound >= 0 && range.upperBound <= track.level.count }
@@ -403,6 +514,7 @@ struct DJMeeting {
         /// Level of its melodies there, against what it usually has.
         func body(_ range: Range<Int>) -> Double { track.body(Array(range)) - body }
         func power(_ band: Int, _ range: Range<Int>) -> Double { (powers[band][range.upperBound] - powers[band][range.lowerBound]) / Double(range.count) }
+        func high(_ range: Range<Int>) -> Double { 10 * log10((2..<5).reduce(0) { $0 + power($1, range) } + 1e-9) }
         /// Power above 600 Hz of a beat, through those three faders.
         func top(_ n: Int, _ faders: [Double]) -> Double { tops[n][0] * faders[0] + tops[n][1] * faders[1] + tops[n][2] * faders[2] }
         func rise(_ n: Int, _ k: Int) -> Double { rises[4 * n + k] }

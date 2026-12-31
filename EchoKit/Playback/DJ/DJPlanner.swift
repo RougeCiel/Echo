@@ -301,7 +301,8 @@ enum DJPlanner {
                 let shape = place.shape
                 let drop = DJDrop(time: inc.time(ofBeat: Double(place.theirs)), breakBeats: 0, kickBeats: 32, level: 0), target = out.time(ofBeat: Double(place.ours))
                 // Its render may be refused for either track's passage: another of both, or at least another way in.
-                if found.contains(where: { abs($0.plan.target - target) < 1 && abs($0.plan.drop - drop.time) < 1 && $0.plan.match?.tune == place.match.tune }) { continue }
+                let same = found.filter { abs($0.plan.target - target) < 1 && abs($0.plan.drop - drop.time) < 1 && $0.plan.match?.ride == place.match.ride }
+                guard !same.contains(where: { $0.plan.match?.tune == place.match.tune && $0.plan.match?.entry == place.match.entry }), same.count < 3 else { continue }
                 guard found.count(where: { abs($0.plan.drop - drop.time) < 1 }) < 8, found.count(where: { abs($0.plan.target - target) < 1 }) < 8 else { continue }
                 guard drop.time >= 0, ride(drop) > DJPlanner.deepestRide - 1 else { continue }
                 found.append((DJPlan(recipe: .meeting, drop: drop.time, target: target, beats: shape.steady, rampBeats: shape.ramp,
@@ -553,6 +554,9 @@ extension DJPlan {
         let n = Int(incoming.beat(at: drop).rounded())
         return DJMeeting.lift(incoming, n, match.ride)
     }
+
+    /// Whether the incoming opens up as the outgoing leaves a `meeting`.
+    var pays: Bool { match.map { DJMeeting.pays(incoming, Int(incoming.beat(at: drop).rounded()), $0.ride) } ?? false }
 
     /// Where the outgoing's recognisable beat is on its own timeline, for `longBlend`; nil: none in phase.
     var reminder: Double? {

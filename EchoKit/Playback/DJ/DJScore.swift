@@ -284,14 +284,24 @@ enum DJScore {
             var lead = DJLane(deck: match.loop == nil ? .incoming : .cue, cuts: cuts, gain: under([(entry, rise[0].1 - 6)] + rise + [(0, rise.last!.1), (0, 0)], to: 0),
                               low: killed(until: 0), highPass: DJCurve([(entry, 350), (max(entry + 1, -n), 180), (0, 150), (0, 20)]))
             let half = plan.bodies(0, ride / 2), riding = min(0, max(-8, half.incoming - half.outgoing - 3))
+            // It stays whole, or the moment would be over before it is enjoyed: it goes in a bar, two of a long one; at once
+            // where the incoming opens up, thinned out by the filter just before.
+            let pays = plan.pays, going = ride - (ride > 16 && !pays ? 8 : 4)
+            // The basses change hands at once, the melodies over two bars.
+            let ease = min(6, max(0, plan.body(0, 8) - own(-8) - rise.last!.1))
             let out = DJLane(deck: .outgoing, cuts: [DJCut(at: open, from: open, beats: ride - open)],
-                             gain: under([(0, 0), (ride - 4, 0), (ride, -8)], from: 0), low: killed(from: 0),
-                             mid: DJCurve([(-8, 0), (0, riding), (ride / 2, riding), (ride * 3 / 4, riding - 7), (ride, riding - 14)]),
-                             high: DJCurve([(-8, 0), (0, riding / 2), (ride * 3 / 4, riding / 2), (ride, riding / 2 - 8)]),
-                             highPass: DJCurve([(0, 20), (0, 150), (ride / 2, 250), (ride * 3 / 4, 500), (ride, 1200)]))
-            // A softer phrase of the incoming is held up at the level of its louder ones while the two are together, then let go.
+                             gain: under([(0, pays ? -1 : 0), (ride - 4, 0), (ride, pays ? -1 : -8)], from: 0), low: killed(from: 0),
+                             mid: DJCurve([(0, 0), (8, riding), (going, riding), (ride, pays ? riding : riding - 12)]),
+                             high: DJCurve([(0, 0), (8, riding / 2), (going, riding / 2), (ride, pays ? riding / 2 : riding / 2 - 6)]),
+                             highPass: DJCurve([(0, 20), (0, 150), (going, 250), (ride, pays ? 600 : 1000)]))
+            // A softer phrase of the incoming is held up at the level of its louder ones while the two are together, then let go;
+            // not where it opens up as the outgoing leaves: that step up must be heard, and the outgoing leans into it.
             var beat = slam
-            let top = plan.lift, held = [(0, top), (ride / 2, top), (ride, 0)]
+            let top = pays ? 0 : plan.lift, held = [(0, top), (ride * 3 / 4, top), (ride, 0)]
+            let eased = [(0.0, -ease), (8, 0)]
+            if ease > 0.5 {
+                if match.loop == nil { (lead.mid, lead.high) = (DJCurve([(0, 0)] + eased), DJCurve([(0, 0)] + eased)) } else { (beat.mid, beat.high) = (DJCurve(eased), DJCurve(eased)) }
+            }
             if top > 0 {
                 if match.loop == nil { lead.gain = DJCurve(lead.gain.points.dropLast().map { ($0.beat, $0.value) } + held) } else { beat.gain = DJCurve(held) }
             }

@@ -63,7 +63,7 @@ public struct DJMixer: DJMixing {
         var later = request
         later.earliestExit = max(request.earliestExit, plan.exit)
         let others = (try? DJPlanner.plans(from: plan.outgoing, to: plan.incoming, request: later)) ?? []
-        let new = others.filter { $0.recipe != plan.recipe || abs($0.target - plan.target) > 1 || $0.drop != plan.drop || $0.match?.loop != plan.match?.loop }
+        let new = others.filter { $0.recipe != plan.recipe || abs($0.target - plan.target) > 1 || $0.drop != plan.drop || $0.match?.entry != plan.match?.entry || $0.match?.lead != plan.match?.lead || $0.match?.tune != plan.match?.tune }
         // Two tracks that may meet have several places for it, before anything else is tried.
         let again = plan.recipe == .meeting ? new.filter { $0.recipe == .meeting } : []
         return [plan] + (again.prefix(1) + new.filter { $0.recipe != .meeting || again.isEmpty } + again.dropFirst(1)).prefix(5)
@@ -76,10 +76,13 @@ public struct DJMixer: DJMixing {
         func theirs(_ other: DJPlan) -> Bool { abs(other.drop - plan.drop) < 1 }
         // The same two passages have the same notes.
         var left = why.contains("melodies") ? left.filter { !(ours($0) && theirs($0) && $0.match?.tune == match.tune && $0.match?.pitched == match.pitched) } : left
-        if why.contains(DJPeak.lostBeat) {
-            // One of the two hides the other's beat there: two other passages first.
+        // One of the two hides the other's beat there: two other passages first. Whatever else is heard of the two together,
+        // another way in does not change it: other passages first. Only the kicks may be better laid by other bars,
+        // and the notes by another pitch.
+        let last: ((DJPlan) -> Bool)? = why.contains(DJPeak.lostBeat) ? { ours($0) || theirs($0) } : why.contains("kicks") || why.contains("melodies") ? nil : { ours($0) && theirs($0) }
+        if let last {
             let places = left.indices.filter { left[$0].match != nil }, meetings = places.map { left[$0] }
-            for (place, plan) in zip(places, meetings.filter { !ours($0) && !theirs($0) } + meetings.filter { ours($0) || theirs($0) }) { left[place] = plan }
+            for (place, plan) in zip(places, meetings.filter { !last($0) } + meetings.filter(last)) { left[place] = plan }
         }
         return left
     }

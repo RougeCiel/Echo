@@ -28,7 +28,8 @@ final class DJPlannerTests: XCTestCase {
                 XCTAssertEqual(plan.recipe, .meeting)
                 // The incoming is there before anything slows down, and it all holds in half a minute or so.
                 XCTAssertGreaterThan(match.entry, plan.beats + plan.rampBeats)
-                XCTAssertLessThanOrEqual(Double(match.entry + match.ride) * fast.beat, DJMeeting.longest)
+                XCTAssertLessThanOrEqual(Double(match.entry + match.ride) * fast.beat, plan.pays ? DJMeeting.longestToPayoff : DJMeeting.longest)
+                XCTAssertLessThanOrEqual(plan.longestBridge, 60)
                 XCTAssertGreaterThanOrEqual(plan.exit, 60)
                 XCTAssertEqual(fast.beat(at: plan.target).truncatingRemainder(dividingBy: 4), 0, accuracy: 0.001)
             }
@@ -59,6 +60,57 @@ final class DJPlannerTests: XCTestCase {
         XCTAssertEqual(places(sung, answered).count, 0)
         // An analysis without notes: no meeting, the others as before.
         XCTAssertNil(DJMeeting(from: out, to: theirs, tempo: tempo))
+    }
+
+    /// The outgoing leaves where the incoming holds on its own: no break of its own for two phrases, a later one being its music, marked down.
+    func testTheOutgoingLeavesWhereTheIncomingHolds() throws {
+        let ours = Self.played(out)
+        func places(resting: Range<Int>) throws -> [DJMeeting.Place] {
+            var theirs = Self.played(Self.track(bpm: 156, kicks: [64..<560], drops: [(64, 64)]))
+            for n in resting { theirs.bands[n] = theirs.bands[n].map { $0 - 4 } }
+            return try XCTUnwrap(DJMeeting(from: ours, to: theirs, tempo: DJTempo(from: ours, to: theirs))).places(from: 200)
+        }
+        let whole = try places(resting: 0..<0), broken = try places(resting: 160..<192)
+        XCTAssertTrue(whole.contains { $0.theirs + $0.match.ride == 144 })
+        XCTAssertFalse(broken.isEmpty)
+        XCTAssertFalse(broken.contains { (129..<192).contains($0.theirs + $0.match.ride) }, "\(Set(broken.map { $0.theirs + $0.match.ride }).sorted())")
+        // Two phrases and a bit later: allowed, not as good.
+        func best(_ found: [DJMeeting.Place], leaving: Int) -> Double? { found.filter { $0.theirs + $0.match.ride == leaving && $0.match.ride == 16 }.map(\.match.fit).max() }
+        XCTAssertLessThan(try XCTUnwrap(best(broken, leaving: 128)), try XCTUnwrap(best(whole, leaving: 128)))
+    }
+
+    /// A bare beat that opens up 32 beats later: the outgoing rides on it up to there, even across a wide gap, and never leaves it alone before.
+    func testTheOutgoingRidesUpToWhereTheIncomingOpensUp() throws {
+        var fast = Self.played(Self.track(bpm: 145, kicks: [0..<32, 64..<560], drops: [(64, 32)]))
+        var slow = Self.played(Self.track(bpm: 126, kicks: [64..<560], drops: [(64, 64)]))
+        for n in 64..<96 { slow.bands[n] = [-9.5, -16, -26, -29, -34] }
+        // Further on, their hats change every two bars, as music does: a change is judged against each track's own.
+        let hats: [[UInt8]] = [[20, 0, 80, 0], [0, 80, 0, 20], [80, 0, 0, 80]]
+        fast.rhythm = Data(fast.kick.indices.flatMap { $0 < 300 ? hats[0] : hats[$0 / 8 % 3] })
+        slow.rhythm = Data(slow.kick.indices.flatMap { $0 < 200 ? hats[0] : hats[$0 / 8 % 3] })
+        let places = try XCTUnwrap(DJMeeting(from: fast, to: slow, tempo: DJTempo(from: fast, to: slow))).places(from: 150), opening = places.filter { $0.theirs == 64 }
+        XCTAssertFalse(opening.isEmpty)
+        XCTAssertTrue(opening.allSatisfy { $0.match.ride == 32 })
+        XCTAssertTrue(DJMeeting.pays(slow, 64, 32))
+        XCTAssertFalse(DJMeeting.pays(slow, 128, 32))
+        for place in opening {
+            let long = Double(place.match.entry) * fast.beat + 32 * slow.beat
+            XCTAssertGreaterThan(long, 30)
+            XCTAssertLessThanOrEqual(long, DJMeeting.longestToPayoff)
+        }
+    }
+
+    /// The longest meeting takes no more disk nor time than the minute asked for, at any tempo dance music has.
+    func testTheLongestMeetingHoldsInAMinute() {
+        for (a, b) in [(100.0, 100.0), (115, 100), (145, 126), (100, 115), (160, 139)] {
+            let ours = Self.track(bpm: a, kicks: [0..<560], drops: [(64, 32)]), theirs = Self.track(bpm: b, kicks: [0..<560], drops: [(64, 32)])
+            for shape in DJMeeting.shapes(DJTempo(from: ours, to: theirs)) {
+                let plan = DJPlan(recipe: .meeting, drop: 60, target: 200, beats: shape.steady, rampBeats: shape.ramp, exit: 150, outgoing: ours, incoming: theirs, seed: 1,
+                                  match: DJMatch(entry: shape.entry, ride: 32, loop: nil, fit: 1))
+                XCTAssertLessThanOrEqual(plan.longestBridge, 60)
+                XCTAssertGreaterThanOrEqual(DJPlanner.tail(.meeting), 32 + 8)
+            }
+        }
     }
 
     /// Nobody hears the same eight beats over and over: they change, up to the bars the incoming comes in on.
@@ -95,6 +147,9 @@ final class DJPlannerTests: XCTestCase {
         let left = [plan(100, 30), plan(100, 60), other, plan(100, 30, tune: 1), plan(150, 60)]
         XCTAssertEqual(DJMixer.others(left, after: plan(100, 30), refused: "meeting: melodies that do not go together (0.10)"), Array(left.dropFirst()))
         XCTAssertEqual(DJMixer.others(left, after: plan(100, 30), refused: "meeting: \(DJPeak.lostBeat)"), [left[4], left[0], other, left[1], left[3]])
+        // Too soft together: another way in changes nothing, other passages first. Kicks beside each other: other bars may do.
+        XCTAssertEqual(DJMixer.others(left, after: plan(100, 30), refused: "meeting: the meeting 0.4 LU under one track alone"), [left[1], left[4], other, left[0], left[3]])
+        XCTAssertEqual(DJMixer.others(left, after: plan(100, 30), refused: "meeting: kicks 2.1 ms apart, up to 3.3"), left)
         XCTAssertEqual(DJMixer.others(left, after: other, refused: "\(DJPeak.lostBeat), melodies"), left)
     }
 

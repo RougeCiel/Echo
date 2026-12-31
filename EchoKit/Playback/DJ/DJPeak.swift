@@ -8,6 +8,9 @@ enum DJPeak {
     /// how much the outgoing may be turned up for it once it rides on the incoming, in dB.
     static let wanted = 1.0, mostPush = 5.0
 
+    /// How far under the outgoing's usual level nobody hears it: a beat is measured to that, not better.
+    static let unheard = 0.3
+
     static let lostBeat = "the beat lost in the meeting"
 
     struct Moment {
@@ -59,33 +62,33 @@ enum DJPeak {
     }
 
     /// The beats of the outgoing alone, of the moment, of the incoming alone.
-    /// `rests`: the incoming has a break of its own just after, no measure of it: its part in the moment, then.
+    /// `rests`: the incoming has a break of its own just after, or opens up there, no measure of it: its part in the moment, then.
     private static func beats(_ plan: DJPlan, _ match: DJMatch, clock: DJClock, drop: Int) -> (ours: Range<Int>, peak: Range<Int>, theirs: Range<Int>, rests: Bool) {
         let first = max(Int(clock.beats(at: Double(-drop)).rounded(.up)), -match.entry - 16), last = min(match.ride + 20, DJPlanner.tail(.meeting))
-        let there = Int(plan.incoming.beat(at: plan.drop).rounded()), rests = plan.incoming.loudness(there + match.ride + 2..<there + last) < plan.incoming.usualLoudness - 2
+        let there = Int(plan.incoming.beat(at: plan.drop).rounded()), rests = plan.pays || plan.incoming.loudness(there + match.ride + 2..<there + last) < plan.incoming.usualLoudness - 2
         // The incoming's first beats are a hint only.
-        return (first..<max(-match.entry, first + 6), 0..<match.ride / 2, match.ride + 2..<last, rests)
+        return (first..<max(-match.entry, first + 6), 0..<match.ride, match.ride + 2..<last, rests)
     }
 
-    /// `incoming`: its part alone, one channel.
-    static func moment(_ mix: [DJSamples], incoming: DJSamples, plan: DJPlan, clock: DJClock, drop: Int) -> Moment? {
+    /// `incoming`: its part alone, one channel. `usual`: how loud the outgoing's beat was before anyone touched it, by the mean of its channels: what it plays just before may be a softer bar.
+    static func moment(_ mix: [DJSamples], incoming: DJSamples, usual: Double, plan: DJPlan, clock: DJClock, drop: Int) -> Moment? {
         guard let match = plan.match else { return nil }
         let (ours, peak, theirs, rests) = beats(plan, match, clock: clock, drop: drop)
         let all = Listener(mix, clock: clock, drop: drop, beats: ours.lowerBound..<theirs.upperBound)
         let own = rests ? Listener([incoming], clock: clock, drop: drop, beats: -1..<peak.upperBound + 1) : all, after = rests ? peak : theirs
-        return Moment(louder: all.loud(peak) - max(all.loud(ours), own.loud(after)), hits: all.hits(peak) - max(all.hits(ours), own.hits(after)),
+        return Moment(louder: all.loud(peak) - max(all.loud(ours), own.loud(after), usual + 3 - unheard), hits: all.hits(peak) - max(all.hits(ours), own.hits(after)),
                       fuller: all.high(peak) - max(all.high(ours), own.high(after)))
     }
 
     /// Turns the outgoing up while it rides on the incoming, until the two stand over either alone, and makes it give way
     /// where both would hit the limiter: the beat itself must not move. `riding`: its part from the drop on, both channels.
-    static func balance(_ mix: inout [DJSamples], _ stems: inout [DJSamples], _ riding: inout [DJSamples], under ceiling: Float, plan: DJPlan, clock: DJClock, drop: Int) {
+    static func balance(_ mix: inout [DJSamples], _ stems: inout [DJSamples], _ riding: inout [DJSamples], usual: Double, under ceiling: Float, plan: DJPlan, clock: DJClock, drop: Int) {
         guard let match = plan.match else { return }
         var left = pow(10, mostPush / 20)
         // What makes way is given back once, where there is room.
         for turn in 0..<2 {
-            guard let moment = moment(mix, incoming: stems[1], plan: plan, clock: clock, drop: drop) else { break }
-            let gain = moment.louder < wanted ? min(left, push(mix, riding, by: wanted - moment.louder, until: Int(clock.sample(Double(match.ride / 2))), clock: clock, drop: drop)) : 1
+            guard let moment = moment(mix, incoming: stems[1], usual: usual, plan: plan, clock: clock, drop: drop) else { break }
+            let gain = moment.louder < wanted ? min(left, push(mix, riding, by: wanted - moment.louder, until: Int(clock.sample(Double(match.ride))), clock: clock, drop: drop)) : 1
             if turn > 0, gain < 1.02 { break }
             left /= gain
             var faded = riding
