@@ -290,7 +290,7 @@ enum DJScore {
             // The basses change hands at once, the melodies over two bars.
             let ease = min(6, max(0, plan.body(0, 8) - own(-8) - rise.last!.1))
             let out = DJLane(deck: .outgoing, cuts: [DJCut(at: open, from: open, beats: ride - open)],
-                             gain: under([(0, pays ? -1 : 0), (ride - 4, 0), (ride, pays ? -1 : -8)], from: 0), low: killed(from: 0),
+                             gain: under([(0, 0), (ride - 4, 0), (ride, pays ? -1 : -8)], from: 0), low: killed(from: 0),
                              mid: DJCurve([(0, 0), (8, riding), (going, riding), (ride, pays ? riding : riding - 12)]),
                              high: DJCurve([(0, 0), (8, riding / 2), (going, riding / 2), (ride, pays ? riding / 2 : riding / 2 - 6)]),
                              highPass: DJCurve([(0, 20), (0, 150), (going, 250), (ride, pays ? 600 : 1000)]))

@@ -93,6 +93,11 @@ final class DJPlannerTests: XCTestCase {
         XCTAssertTrue(opening.allSatisfy { $0.match.ride == 32 })
         XCTAssertTrue(DJMeeting.pays(slow, 64, 32))
         XCTAssertFalse(DJMeeting.pays(slow, 128, 32))
+        // Until the bass changes hands the outgoing plays at its own level, here too: a curve holds its first value all the way back.
+        let place = try XCTUnwrap(opening.first), plan = DJPlan(recipe: .meeting, drop: slow.time(ofBeat: 64), target: fast.time(ofBeat: Double(place.ours)), beats: 16, rampBeats: 32, exit: 0, outgoing: fast, incoming: slow, seed: 1, match: place.match)
+        XCTAssertTrue(plan.pays)
+        let level = try XCTUnwrap(DJScore.lanes(plan, open: -80, roll: nil, phrase: nil).first { $0.deck == .outgoing }).gain
+        XCTAssertEqual(try XCTUnwrap(level.points.first).value, 0)
         for place in opening {
             let long = Double(place.match.entry) * fast.beat + 32 * slow.beat
             XCTAssertGreaterThan(long, 30)
