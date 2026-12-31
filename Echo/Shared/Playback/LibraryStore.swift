@@ -58,6 +58,7 @@ final class LibraryStore {
 
     private func scheduleSave() {
         SyncCenter.shared.localChanged()
+        DJPreparation.shared.follow(library)
         saveTask?.cancel()
         let snapshot = library
         let url = url

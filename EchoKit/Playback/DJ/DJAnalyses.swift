@@ -45,11 +45,16 @@ public struct DJAnalyses: Sendable {
         return track
     }
 
-    func keep(_ track: DJTrack, for url: URL) {
-        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        if let data = try? JSONEncoder().encode(track) {
-            try? data.write(to: directory.appendingPathComponent(DJAnalyzer.name(of: url)), options: .atomic)
-        }
+    /// The disk takes no analysis: full, most likely.
+    struct NotKept: Error {}
+
+    /// Throws `NotKept` when it cannot be written.
+    func keep(_ track: DJTrack, for url: URL) throws {
+        let data = try JSONEncoder().encode(track)
+        do {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            try data.write(to: directory.appendingPathComponent(DJAnalyzer.name(of: url)), options: .atomic)
+        } catch { throw NotKept() }
     }
 
     /// Deletes the least recently used ones beyond `limit`; none when it is 0.

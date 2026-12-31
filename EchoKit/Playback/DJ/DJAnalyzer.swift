@@ -71,18 +71,21 @@ public enum DJAnalyzer {
         try await cached(url, in: analyses, limit: limit, hears: DJVocals.works, analyse: analyse)
     }
 
-    /// The same before it plays, for a file the mixer has not checked.
+    /// The same before it plays, for a file the mixer has not checked. Of no
+    /// use if it is not kept: throws `DJAnalyses.NotKept`.
     public static func prepared(_ url: URL, in analyses: DJAnalyses, limit: Int) async throws -> DJTrack {
         try DJMixer.check(url)
-        return try await cached(url, in: analyses, limit: limit)
+        return try await cached(url, in: analyses, limit: limit, mustKeep: true, hears: DJVocals.works, analyse: analyse)
     }
 
     /// `hears`: whether the voice detector runs right now. One analysis made
     /// while it was refused serves until it does.
-    static func cached(_ url: URL, in analyses: DJAnalyses, limit: Int, hears: () -> Bool, analyse: (URL) async throws -> DJTrack) async throws -> DJTrack {
+    static func cached(_ url: URL, in analyses: DJAnalyses, limit: Int, mustKeep: Bool = false, hears: () -> Bool,
+                       analyse: (URL) async throws -> DJTrack) async throws -> DJTrack {
         if let track = analyses.track(for: url, hears: hears) { return track }
         let track = try await analyse(url)
-        analyses.keep(track, for: url)
+        // Playing, the transition only needs it now.
+        do { try analyses.keep(track, for: url) } catch { if mustKeep { throw error } }
         analyses.prune(to: limit)
         return track
     }

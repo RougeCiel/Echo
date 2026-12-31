@@ -37,7 +37,7 @@ final class DJPreparerTests: XCTestCase {
         let old = folder.appendingPathComponent("Caches/analysis"), new = folder.appendingPathComponent("Support/DJAnalyses")
         let before = DJAnalyses(directory: old)
         let items = try songs(3)
-        for item in items { before.keep(Self.track(), for: item.url) }
+        for item in items { try before.keep(Self.track(), for: item.url) }
         let date = Date(timeIntervalSince1970: 1_000_000)
         let first = old.appendingPathComponent(DJAnalyzer.name(of: items[0].url))
         try FileManager.default.setAttributes([.modificationDate: date], ofItemAtPath: first.path)
@@ -57,7 +57,7 @@ final class DJPreparerTests: XCTestCase {
     func testOnlyOtherVersionsAreOutdated() throws {
         let analyses = DJAnalyses(directory: folder.appendingPathComponent("analyses"))
         let items = try songs(2)
-        for item in items { analyses.keep(Self.track(), for: item.url) }
+        for item in items { try analyses.keep(Self.track(), for: item.url) }
         var older = Self.track()
         older.version = DJTrack.version - 1
         try JSONEncoder().encode(older).write(to: analyses.directory.appendingPathComponent("track-older.json"))
@@ -137,7 +137,7 @@ final class DJPreparerTests: XCTestCase {
         DJPreparer(kept: { analyses.track(for: $0, hears: { true }) }, analyse: { url in
             await log.note(url)
             let track = try await analyse(url)
-            analyses.keep(track, for: url)
+            try analyses.keep(track, for: url)
             return track
         }, wait: wait, poll: .milliseconds(5))
     }
@@ -152,8 +152,8 @@ final class DJPreparerTests: XCTestCase {
     func testSkipsThoseAlreadyDoneAndCountsTheRest() async throws {
         let analyses = DJAnalyses(directory: folder.appendingPathComponent("analyses")), log = Log()
         let items = try songs(5)
-        analyses.keep(Self.track(), for: items[1].url)
-        analyses.keep(Self.track(refusal: "no kick"), for: items[2].url)
+        try analyses.keep(Self.track(), for: items[1].url)
+        try analyses.keep(Self.track(refusal: "no kick"), for: items[2].url)
         let preparer = preparer(analyses, log, analyse: { url in
             if url.lastPathComponent == "song 3.flac" { throw DJRefusal("no steady beat") }
             return Self.track()
@@ -225,6 +225,42 @@ final class DJPreparerTests: XCTestCase {
         XCTAssertEqual(preparer.progress?.isHot, false)
         asked = await log.asked
         XCTAssertEqual(asked.count, 2)
+    }
+
+    /// A disk that takes nothing more, made up with a folder closed to writing.
+    @MainActor
+    func testStopsWhenNothingCanBeKept() async throws {
+        let analyses = DJAnalyses(directory: folder.appendingPathComponent("analyses")), log = Log()
+        let items = try songs(4), directory = analyses.directory.path
+        func close(_ closed: Bool) throws { try FileManager.default.setAttributes([.posixPermissions: closed ? 0o500 : 0o700], ofItemAtPath: directory) }
+        defer { try? close(false) }
+        let preparer = DJPreparer(kept: { analyses.track(for: $0, hears: { true }) }, analyse: { url in
+            await log.note(url)
+            if url.lastPathComponent == "song 1.flac" { try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: directory) }
+            return try await DJAnalyzer.cached(url, in: analyses, limit: 0, mustKeep: true, hears: { true }) { _ in Self.track() }
+        }, wait: { nil }, poll: .milliseconds(5))
+        var found: [String] = [], overs = 0
+        preparer.start(items, found: { id, _ in found.append(id) }, over: { _ in overs += 1 })
+        try await until { preparer.progress?.isOver == true }
+        var progress = try XCTUnwrap(preparer.progress)
+        XCTAssertTrue(progress.isNotKept)
+        XCTAssertEqual([progress.total, progress.ready, progress.left, analyses.usage().count, overs], [4, 1, 0, 1, 1])
+        XCTAssertEqual(found, ["0"])
+        let asked = await log.asked
+        XCTAssertEqual(asked, ["song 0.flac", "song 1.flac"], "no work for nothing")
+
+        // Playing, the transition does without the file.
+        _ = try await DJAnalyzer.cached(items[2].url, in: analyses, limit: 0, hears: { true }) { _ in Self.track() }
+        XCTAssertEqual(analyses.usage().count, 1)
+
+        // Room again: the rest is done.
+        try close(false)
+        let again = self.preparer(analyses, log)
+        again.start(items)
+        try await until { again.progress?.isOver == true }
+        progress = try XCTUnwrap(again.progress)
+        XCTAssertFalse(progress.isNotKept)
+        XCTAssertEqual(progress.ready, 4)
     }
 
     @MainActor

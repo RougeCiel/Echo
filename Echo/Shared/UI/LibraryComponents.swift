@@ -721,7 +721,8 @@ struct DJPrepareStatus: View {
             parts.append("\(Format.titles(p.done)) sur \(p.total)")
             if p.isHot { parts.append("en pause, l'appareil est chaud") }
         } else {
-            parts.append("DJ : \(Format.titles(p.ready)) \(p.ready > 1 ? "prêts" : "prêt")")
+            parts.append("DJ : \(Format.titles(p.ready)) \(p.ready > 1 ? "prêts" : "prêt")" + (p.isNotKept ? " sur \(p.total)" : ""))
+            if p.isNotKept { parts.append("enregistrement impossible, vérifiez l'espace libre") }
             if p.left > 0 { parts.append("\(p.left) \(p.left > 1 ? "laissés" : "laissé") à AutoMix") }
             if p.beyond > 0 { parts.append("\(p.beyond) au-delà du nombre gardé") }
         }

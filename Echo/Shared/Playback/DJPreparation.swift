@@ -77,6 +77,10 @@ final class DJPreparation {
             } over: { progress in
                 self.keepAwake(false)
                 self.refresh()
+                guard !progress.isNotKept else {
+                    ToastCenter.shared.show("Analyses impossibles à enregistrer", symbol: "exclamationmark.circle")
+                    return
+                }
                 ToastCenter.shared.show(progress.ready > 0 ? "Playlist prête pour le DJ" : "Aucun titre à préparer",
                                         symbol: progress.ready > 0 ? "checkmark" : "exclamationmark.circle")
             }
@@ -90,6 +94,13 @@ final class DJPreparation {
         playlist = nil
         keepAwake(false)
         refresh()
+    }
+
+    /// The library changed, here or by the sync: a playlist deleted meanwhile
+    /// has no page left to stop its preparation from.
+    func follow(_ library: UserLibrary) {
+        guard let playlist, isPreparing(playlist), !library.playlists.contains(where: { $0.id == playlist }) else { return }
+        stop()
     }
 
     /// Locked, the device would stop the work.

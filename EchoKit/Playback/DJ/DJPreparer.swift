@@ -28,6 +28,8 @@ public final class DJPreparer {
         public var missing: Int
         /// Waits for the device to cool down.
         public var isHot = false
+        /// Ended early: the analyses can no longer be written.
+        public var isNotKept = false
         public var isOver = false
 
         public var done: Int { ready + left }
@@ -65,7 +67,8 @@ public final class DJPreparer {
     /// Starts on `items`, instead of the list under way. `limit`: how many
     /// analyses are kept (0: all), no more are made. `left`, `missing`: tracks
     /// of the list already known not to be analysed. `found`: each analysis,
-    /// new or not. `over`: every item was seen (not after `stop`).
+    /// new or not. `over`: every item was seen, or none can be
+    /// kept any more (not after `stop`).
     public func start(_ items: [Item], limit: Int = 0, left: Int = 0, missing: Int = 0,
                       found: @escaping @MainActor (String, DJTrack) -> Void = { _, _ in },
                       over: @escaping @MainActor (Progress) -> Void = { _ in }) {
@@ -96,7 +99,7 @@ public final class DJPreparer {
             guard !Task.isCancelled else { return }
             if let track { note(item, track) } else { todo.append(item) }
         }
-        for item in todo {
+        list: for item in todo {
             while true {
                 await untilFree()
                 guard !Task.isCancelled else { return }
@@ -109,6 +112,9 @@ public final class DJPreparer {
                 case .success(let track): note(item, track)
                 // Playback took over: this one again, after.
                 case .failure where work.isCancelled: continue
+                case .failure(is DJAnalyses.NotKept):
+                    progress?.isNotKept = true
+                    break list
                 case .failure: progress?.left += 1
                 }
                 break
