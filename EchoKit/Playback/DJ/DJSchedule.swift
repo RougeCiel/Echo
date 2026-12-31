@@ -85,10 +85,10 @@ public enum DJSchedule {
     }
 
     /// The soonest exit of what may stand in for that plan, its render starting now. On time, it does not depend on
-    /// which moment of that second it is: the same two tracks have the same stand-ins.
+    /// which moment of that second it is: the same two tracks have the same stand-ins. Late, one may still leave where that plan does.
     public static func soonestStandIn(exit: Double, now: Double, remaining: Double, answerBy: Double) -> Double {
         let due = min(exit - renderLead, now + remaining - answerBy - renderMargin)
-        return (now < due + 2 ? due + 2 : now) + planLead
+        return min(exit, (now < due + 2 ? due + 2 : now) + planLead)
     }
 
     /// Why these two tracks have no DJ transition, known before any analysis; nil: they may.

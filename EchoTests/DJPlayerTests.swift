@@ -222,6 +222,8 @@ final class DJPlayerTests: XCTestCase {
         XCTAssertEqual(soonest(125.99), 147)
         // Asked for late: from there on.
         XCTAssertEqual(soonest(170), 190)
+        // Later still: where the plan itself leaves, not after it.
+        XCTAssertEqual(soonest(189), 200)
         // An exit near the end is rendered long before it: more is still ahead.
         XCTAssertEqual(soonest(235.5, exit: 380), 257)
         // Given up when the player's step says so.

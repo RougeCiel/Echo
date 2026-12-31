@@ -303,7 +303,8 @@ public struct DJRequest: Sendable {
 public struct DJDeadline: Sendable {
     /// Where the outgoing was when this was made.
     private let now: Double
-    private let since = ContinuousClock.now
+    /// Not a clock that goes on while the device sleeps: the outgoing does not.
+    private let since = SuspendingClock.now
     public var end: Double
 
     public init(now: Double, end: Double) {
@@ -312,7 +313,7 @@ public struct DJDeadline: Sendable {
     }
 
     /// Where the outgoing is, if it has not been paused since: it is never further.
-    var time: Double { now + (ContinuousClock.now - since) / .seconds(1) }
+    var time: Double { now + (SuspendingClock.now - since) / .seconds(1) }
 }
 
 /// Why there is no DJ transition: AutoMix takes over.
