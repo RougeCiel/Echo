@@ -443,7 +443,7 @@ public enum MixEngine {
         let upbeat: Bool
         /// nil: best first with artist spacing. Focus and melancholy stay
         /// level: as ranks, a flat curve has no shape to follow.
-        let arc: ((Double) -> Double)?
+        let arc: (@Sendable (Double) -> Double)?
 
         init(_ mood: MixRequest.Mood) {
             switch mood {
@@ -456,7 +456,7 @@ public enum MixEngine {
             }
         }
 
-        private init(_ center: Double, _ halfWidth: Double, upbeat: Bool, arc: ((Double) -> Double)?) {
+        private init(_ center: Double, _ halfWidth: Double, upbeat: Bool, arc: (@Sendable (Double) -> Double)?) {
             self.center = center
             self.halfWidth = halfWidth
             self.upbeat = upbeat
@@ -464,7 +464,7 @@ public enum MixEngine {
         }
 
         /// Starts mid-energy and climbs over the first third.
-        static func rise(_ x: Double) -> Double {
+        @Sendable static func rise(_ x: Double) -> Double {
             let t = min(1, max(0, x / 0.35))
             return 0.35 + 0.55 * t * t * (3 - 2 * t)
         }
@@ -1050,6 +1050,20 @@ public enum MixEngine {
     static func keyCost(_ a: Pick?, _ b: Pick) -> Double {
         guard let a else { return 0 }
         return arcTempoWeight / FlowOrder.tempoWeight * FlowOrder.keyWeight * FlowOrder.keyCost((a.musicKey, a.keyTrust), (b.musicKey, b.keyTrust))
+    }
+
+    /// A mix in the order of « Enchaîner » (`FlowOrder`): the same tracks,
+    /// each leading into the next. A mood with a curve of its own keeps it
+    /// (Énergie climbs, Détente calms down); the others follow the wave of a playlist.
+    public static func flowing(_ mix: GeneratedMix, tempos: [String: TrackTempo], library: UserLibrary,
+                               settings: TasteSettings, now: Date = Date()) -> GeneratedMix {
+        let mood = (mix.request ?? mix.kind?.request)?.mood
+        let arc = mood.flatMap { MoodShape($0).arc }
+        var out = mix
+        out.tracks = FlowOrder.order(mix.tracks, tempos: tempos, library: library, settings: settings,
+                                     shape: arc.map(FlowShape.curve) ?? .wave, now: now)
+        out.leadArtists = leadArtists(out.tracks)
+        return out
     }
 
     static func mix(_ picks: [Pick], kind: PersonalMix.Kind?, request: MixRequest?, title: String,

@@ -157,5 +157,24 @@ final class FlowOrderTests: XCTestCase {
         XCTAssertEqual(FlowOrder.order(many, shape: .wave).count, 1000)
         XCTAssertLessThan(Date().timeIntervalSince(started), 5)
     }
-}
 
+    func testAMixFlows() {
+        let tracks = (0..<20).map { Track(id: "\($0)", title: "T\($0)", artists: [ArtistRef(id: "a\($0)", name: "A\($0)")], duration: 200) }
+        var cache = TempoCache()
+        for (i, t) in tracks.enumerated() { cache.record(deezerBPM: i % 2 == 0 ? 125 : 155, gain: nil, for: t.id, at: Date()) }
+        func mix(_ kind: PersonalMix.Kind?, _ request: MixRequest?) -> GeneratedMix {
+            GeneratedMix(id: "m", kind: kind, request: request, title: "M", tracks: tracks, leadArtists: [], notes: [],
+                         period: "", reroll: 0, inputKey: "", generatedAt: Date())
+        }
+        func flowing(_ m: GeneratedMix) -> GeneratedMix { MixEngine.flowing(m, tempos: cache.tracks, library: UserLibrary(), settings: TasteSettings()) }
+        for m in [mix(.favorites, nil), mix(nil, MixRequest())] {
+            let out = flowing(m)
+            XCTAssertEqual(Set(out.tracks.map(\.id)), Set(tracks.map(\.id)))
+            XCTAssertEqual(out.tracks, FlowOrder.order(tracks, tempos: cache.tracks, library: UserLibrary(), settings: TasteSettings()), "the order of « Enchaîner »")
+            XCTAssertEqual(flowing(out).tracks, out.tracks, "again, the same order")
+            XCTAssertEqual(out.leadArtists, MixEngine.leadArtists(out.tracks))
+            let slow = out.tracks.map { Int($0.id)! % 2 == 0 }
+            XCTAssertLessThan(zip(slow, slow.dropFirst()).filter { $0 != $1 }.count, 8, "\(slow)")
+        }
+    }
+}

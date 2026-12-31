@@ -26,7 +26,7 @@ final class MixStore {
     enum Renewal: Equatable {
         /// A new draw is on show.
         case renewed
-        /// The new draw holds the same tracks, in the same order: nothing to renew.
+        /// The new draw holds the same tracks: nothing to renew.
         case unchanged
         /// Offline, or too few tracks: the mix on show stays.
         case failed
@@ -242,7 +242,35 @@ final class MixStore {
             }
             _ = await build(kind, releases, mode: .scheduled)
         }
+        await reflow(learning: catalog)
     }
+
+    /// The mixes on show in the order of « Enchaîner », again with the tempos
+    /// learned since they were made. The same tempos give the same order.
+    /// `learning`: En boucle and Favoris did not wait for theirs, asked now.
+    private func reflow(learning: Bool) async {
+        for kind in Self.refreshOrder {
+            guard !Task.isCancelled else { return }
+            if learning, !kind.usesCatalog, let ids = mixes[kind]?.tracks.map(\.id) {
+                await TempoStore.shared.learnTempos(ids, limit: .seconds(20))
+            }
+            guard !Task.isCancelled, let mix = mixes[kind] else { continue }
+            let ordered = await flowing(mix)
+            // Changed meanwhile (« Retirer du mix »): next time.
+            guard !Task.isCancelled, ordered.tracks != mix.tracks, mixes[kind] == mix else { continue }
+            mixes[kind] = ordered
+            persist()
+        }
+    }
+
+    /// A mix in the order of « Enchaîner »; off the main actor.
+    private func flowing(_ mix: GeneratedMix) async -> GeneratedMix {
+        let (tempos, library, settings) = (TempoStore.shared.tempos, LibraryStore.shared.library, TasteStore.shared.settings)
+        return await Task.detached(priority: .userInitiated) {
+            MixEngine.flowing(mix, tempos: tempos, library: library, settings: settings)
+        }.value
+    }
+
 
     /// Why a mix is made.
     private enum BuildMode {
@@ -326,6 +354,12 @@ final class MixStore {
         if let request = kind.request, !degraded {
             made = await settled(made, request, &c, patience: .seconds(60), context: currentContext) { await Self.make(kind, $0, pool: pool, seed: seed) }
         }
+        // En boucle and Favoris wait for nothing (Siri asks for them): `reflow`
+        // orders them again once their tempos are known.
+        if let mix = made {
+            if kind.usesCatalog, !degraded { await TempoStore.shared.learnTempos(mix.tracks.map(\.id), limit: .seconds(20)) }
+            made = await flowing(mix)
+        }
         made = made.map(withoutRemovals)
         guard !Task.isCancelled else { return .failed }
 
@@ -341,7 +375,7 @@ final class MixStore {
             return .renewed
         }
         if let made {
-            if mode == .renew, let old, made.tracks.map(\.id) == old.tracks.map(\.id) { return .unchanged }
+            if mode == .renew, let old, Set(made.tracks.map(\.id)) == Set(old.tracks.map(\.id)) { return .unchanged }
             attempted[kind] = period
             commit(made, kind: kind, reroll: reroll, toppedUp: mode == .topUp)
             return .renewed
@@ -458,14 +492,17 @@ final class MixStore {
         guard !Task.isCancelled else { return .failure(.cancelled) }
         // Offline, the listener's own tracks may still make it; with a
         // source missing, nothing found is no answer.
-        guard var made else { return .failure(failures ? .network : .nothing) }
-        made.reroll = reroll
-        note(made, for: Self.wishId)
-        lastWish = made
+        guard let made else { return .failure(failures ? .network : .nothing) }
+        if !failures { await TempoStore.shared.learnTempos(made.tracks.map(\.id), limit: .seconds(6)) }
+        var ordered = await flowing(made)
+        guard !Task.isCancelled else { return .failure(.cancelled) }
+        ordered.reroll = reroll
+        note(ordered, for: Self.wishId)
+        lastWish = ordered
         // A new « Créer » starts afresh.
         if reroll == 0 { removed[Self.wishId] = nil }
         persist()
-        return .success(made)
+        return .success(ordered)
     }
 
     /// The song keys of a mix's tracks: what « Régénérer » avoids.
@@ -473,7 +510,7 @@ final class MixStore {
 
     // MARK: Using
 
-    /// In the mix's order (its energy curve), or shuffled.
+    /// In the mix's order (« Enchaîner »'s), or shuffled.
     func play(_ mix: GeneratedMix, startAt: Int = 0, shuffled: Bool = false) {
         guard !mix.tracks.isEmpty else { return }
         let player = PlayerController.shared

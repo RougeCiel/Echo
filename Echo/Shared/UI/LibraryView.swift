@@ -1162,10 +1162,10 @@ struct PlaylistView: View {
         .monoSecondaryButtonStyle()
         .disabled(playlist.tracks.count < 2)
         .monoIconLabel("Aléatoire")
-        FlowButton(tracks: playlist.tracks, iconOnly: iconOnly)
         TracksDownloadButton(tracks: playlist.tracks, iconOnly: iconOnly)
         Menu {
             Button { addingTracks = true } label: { Label("Ajouter des titres", systemImage: "plus") }
+            FlowMenuItem(tracks: playlist.tracks)
             QueueMenuItems(tracks: playlist.tracks)
             DJPrepareMenuItem(playlist: playlist)
             #if !os(tvOS)
@@ -1199,6 +1199,7 @@ struct PlaylistView: View {
         }
         .monoMoreMenuStyle()
         .monoIconLabel("Plus")
+        .learnsTempos(of: playlist.tracks)
         #if !os(tvOS)
         // From the button that asked (not over the cover); the name in
         // the message, where a long one wraps well.

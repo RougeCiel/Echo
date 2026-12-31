@@ -626,45 +626,48 @@ private struct PinMark: View {
 
 // MARK: - Actions
 
-/// « Enchaîner », next to « Aléatoire »: the tracks in an order that flows,
-/// by tempo and energy (`PlayerController.playFlowing`). Shown, it asks
-/// Deezer for the tempos not known yet.
+/// « Enchaîner », next to « Aléatoire » on the lists of tracks: an order that
+/// flows, by tempo and energy (`PlayerController.playFlowing`).
 struct FlowButton: View {
     @Environment(PlayerController.self) private var player
     let tracks: [Track]
     var iconOnly = false
-    /// Instead of playing them here (a mix in a sheet that closes).
-    var action: (() -> Void)?
 
     static let title = "Enchaîner"
     static let symbol = "metronome"
     static let hint = "Lit les titres dans un ordre qui suit le tempo, la tonalité et l'énergie."
 
     var body: some View {
-        Button { if let action { action() } else { player.playFlowing(tracks) } } label: {
+        Button { player.playFlowing(tracks) } label: {
             Label(Self.title, systemImage: Self.symbol).labelStyle(CompactLabelStyle(iconOnly: iconOnly))
         }
         .monoSecondaryButtonStyle()
         .disabled(tracks.count < 3)
         .monoIconLabel(Self.title)
         .accessibilityHint(Self.hint)
-        .task(id: FlowButton.key(tracks)) { TempoStore.shared.warm(tracks) }
+        .learnsTempos(of: tracks)
     }
 
     /// Changes when the list does, cheaply.
-    static func key(_ tracks: [Track]) -> String {
+    fileprivate static func key(_ tracks: [Track]) -> String {
         "\(tracks.count)|\(tracks.first?.id ?? "")|\(tracks.last?.id ?? "")"
     }
 }
 
-/// « Enchaîner » in a menu.
+extension View {
+    /// Shown, asks Deezer for the tempos « Enchaîner » does not know yet.
+    func learnsTempos(of tracks: [Track]) -> some View {
+        task(id: FlowButton.key(tracks)) { TempoStore.shared.warm(tracks) }
+    }
+}
+
+/// « Enchaîner » in a menu (a playlist's « … »).
 struct FlowMenuItem: View {
     @Environment(PlayerController.self) private var player
     let tracks: [Track]
-    var action: (() -> Void)?
 
     var body: some View {
-        Button { if let action { action() } else { player.playFlowing(tracks) } } label: {
+        Button { player.playFlowing(tracks) } label: {
             Label(FlowButton.title, systemImage: FlowButton.symbol)
         }
         .disabled(tracks.count < 3)

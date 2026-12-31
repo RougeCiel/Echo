@@ -92,6 +92,17 @@ final class TempoStore {
         await hear(ids.filter(cache.needsExcerpt), limit: limit)
     }
 
+    /// The tempos of a mix to put in order: asked of Deezer (40 at most, some
+    /// 5 s), then measured on the excerpts within `limit`, on Wi-Fi and within
+    /// the day's `dailyKeys`.
+    func learnTempos(_ ids: [String], limit: Duration) async {
+        let unasked = Array(ids.filter(cache.needsDeezer).prefix(40))
+        if !unasked.isEmpty { _ = await learn(unasked) }
+        guard !Task.isCancelled else { return }
+        let unheard = ids.filter { cache.needsExcerpt($0) && !missed.contains($0) }
+        _ = await hear(cache.keysToLearn(unheard, limit: Self.keyLimit, daily: Self.dailyKeys, now: Date()), limit: limit)
+    }
+
     private func hear(_ wanted: [String], limit: Duration) async -> Bool {
         let network = UploadControl.shared.network
         guard !network.isExpensive, !network.isConstrained else { return false }

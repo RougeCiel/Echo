@@ -97,9 +97,9 @@ struct CatalogPlaylistView: View {
             }
             .monoSecondaryButtonStyle()
             .monoIconLabel("Aléatoire")
-            FlowButton(tracks: tracks, iconOnly: iconOnly)
             saveButton(tracks)
             Menu {
+                FlowMenuItem(tracks: tracks)
                 QueueMenuItems(tracks: tracks)
                 Button { store.addToPlaylist(tracks, name: playlist.title) } label: {
                     Label("Ajouter à une playlist", systemImage: "text.badge.plus")
@@ -116,6 +116,7 @@ struct CatalogPlaylistView: View {
             }
             .monoMoreMenuStyle()
             .monoIconLabel("Plus")
+            .learnsTempos(of: tracks)
         }
         .disabled(tracks.isEmpty)
     }
