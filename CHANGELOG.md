@@ -41,10 +41,9 @@
   - Quand aucune transition n'est possible et que les titres se suivent simplement, le blanc entre eux n'est plus allongé de 55 ms par ce mode.
   - Ce que le DJ coupe au début ou à la fin d'un titre ne compte pas comme un abandon dans les mix.
 - **Bouton « Enchaîner ».** Il est à côté d'« Aléatoire » sur les playlists, les listes de titres, les playlists Deezer, les téléchargements, les mix du jour et « J'ai envie de… ». Les titres sont rangés par tempo (le double et la moitié comptent comme proches) et par énergie, en vague, sans saut brusque. Le tempo vient de Deezer quand il le donne, sinon des analyses de l'AutoMix. Il est gardé dans `track-tempo.json`.
-- Les mix du jour tiennent aussi compte du tempo dans leur ordre.
 - **Tempo mesuré par Echo.** Deezer ne donne presque jamais le BPM de la techno (3 titres sur 257 vérifiés). Echo mesure donc lui-même le tempo et l'énergie sur l'extrait de 30 s de Deezer, une seule fois par titre, en Wi-Fi seulement (environ 500 Ko). Un tempo lu aux deux tiers est corrigé (103 devient 155), et un tempo lu à la moitié compte comme le vrai.
   - Une nouveauté nettement plus lente que les titres écoutés en entier est écartée des mix, dans les mêmes cas que les titres trop doux.
-  - L'ordre des mix et « Enchaîner » profitent de ces tempos.
+  - « Enchaîner » et l'ordre des mix du jour profitent de ces tempos.
 - **Les titres qui s'accordent se suivent.** « Enchaîner » et l'ordre des mix par ambiance tiennent compte de la tonalité : à tempo et énergie proches, un titre qui partage les notes du précédent passe devant, un titre qui jure passe derrière. Le tempo et l'énergie restent prioritaires.
   - La tonalité vient du fichier quand AutoMix ou AutoMix DJ l'analyse, sinon de l'extrait de 30 s de Deezer, dans le même téléchargement que le tempo. Elle est gardée avec sa confiance dans `track-tempo.json` ; les anciens fichiers sont relus sans perte.
   - Une tonalité douteuse, fréquente en techno (un extrait sur deux), compte comme inconnue : ni bonus ni malus.

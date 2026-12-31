@@ -34,6 +34,10 @@ final class DJPlannerTests: XCTestCase {
                 XCTAssertEqual(fast.beat(at: plan.target).truncatingRemainder(dividingBy: 4), 0, accuracy: 0.001)
             }
         }
+        // No echo, stop nor slam to hide the jump, even asked for by name.
+        for recipe in DJRecipe.allCases where recipe != .meeting {
+            XCTAssertThrowsError(try DJPlanner.plans(from: fast, to: slow, request: request(seed: 1), only: recipe), "\(recipe)")
+        }
         // 128 up to 156, 126 up to 150: no.
         XCTAssertThrowsError(try DJPlanner.plan(from: slow, to: Self.played(Self.track(bpm: 150, kicks: [64..<560], drops: [(64, 64)])), request: request(seed: 1)))
     }
@@ -116,6 +120,17 @@ final class DJPlannerTests: XCTestCase {
                 XCTAssertGreaterThanOrEqual(DJPlanner.tail(.meeting), 32 + 8)
             }
         }
+    }
+
+    /// The melody kept over a bare drop makes the bridge longer: the disk asked for follows.
+    func testTheBridgeCountsWhatStaysOverABareDrop() {
+        func plan(_ recipe: DJRecipe, cover: Int) -> DJPlan {
+            DJPlan(recipe: recipe, drop: 60, target: 200, beats: 32, rampBeats: 32, exit: 150, outgoing: out, incoming: inc, seed: 1, cover: cover)
+        }
+        XCTAssertEqual(plan(.bassSwap, cover: 0).tail, 16)
+        XCTAssertEqual(plan(.bassSwap, cover: 32).tail, 40)
+        XCTAssertEqual(plan(.bassSwap, cover: 32).longestBridge - plan(.bassSwap, cover: 0).longestBridge, 24 * out.beat, accuracy: 0.001)
+        XCTAssertEqual([DJRecipe.doubleDrop, .meeting].map { plan($0, cover: 0).tail }, [48, 40])
     }
 
     /// Nobody hears the same eight beats over and over: they change, up to the bars the incoming comes in on.

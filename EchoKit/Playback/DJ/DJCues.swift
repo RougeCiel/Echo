@@ -229,13 +229,7 @@ struct DJCues {
     /// so that breaks, where the melody is bare, weigh as much as the drops.
     func key() -> DJKey? {
         guard let chroma = Self.notes(e.wave, rate: e.waveRate) else { return nil }
-        // Krumhansl and Kessler's profiles of how much each degree is heard.
-        let major = [6.35, 2.23, 3.48, 2.33, 4.38, 4.09, 2.52, 5.19, 2.39, 3.66, 2.29, 2.88]
-        let minor = [6.33, 2.68, 3.52, 5.38, 2.60, 3.53, 2.54, 4.75, 3.98, 2.69, 3.34, 3.17]
-        let all = (0..<12).flatMap { tonic -> [(key: DJKey, fit: Double)] in
-            let turned = (0..<12).map { chroma[($0 + tonic) % 12] }
-            return [(DJKey(tonic: tonic, minor: false), Self.correlation(turned, major)), (DJKey(tonic: tonic, minor: true), Self.correlation(turned, minor))]
-        }.sorted { $0.fit > $1.fit }
+        let all = TrackKey.fits(chroma)
         return all[0].fit > 0.6 && all[0].fit - all[1].fit > 0.03 ? all[0].key : nil
     }
 
@@ -267,11 +261,13 @@ struct DJCues {
         return c / ((a.reduce(0) { $0 + ($1 - ma) * ($1 - ma) } * b.reduce(0) { $0 + ($1 - mb) * ($1 - mb) }).squareRoot() + 1e-12)
     }
 
-    /// How much each of the twelve notes stands out above `lowest` Hz in audio sampled at about 5500 Hz; nil: too short.
+    /// How much each of the twelve notes stands out above `lowest` Hz, by windows of `size` samples (a power of two), 0.75 s
+    /// or so; nil: fewer than `least` of them. A window quieter than `quiet` does not count.
     /// `held`: only what stands far above its surroundings, as a note does and a drum does not. `each`: those of every moment, as loud as they are.
-    static func notes(_ wave: DJSamples, rate: Double, lowest: Double = 110, step: Int = 4096, held: Bool = false, each: ((_ at: Double, _ notes: [Double]) -> Void)? = nil) -> [Double]? {
-        let size = 4096, bins = size / 2
-        guard wave.count > size * 8, let fft = vDSP.FFT(log2n: 12, radix: .radix2, ofType: DSPSplitComplex.self) else { return nil }
+    static func notes(_ wave: DJSamples, rate: Double, lowest: Double = 110, size: Int = 4096, step: Int = 4096, least: Int = 8, quiet: Float = 1e-6, held: Bool = false,
+                      each: ((_ at: Double, _ notes: [Double]) -> Void)? = nil) -> [Double]? {
+        let bins = size / 2
+        guard wave.count > size * least, let fft = vDSP.FFT(log2n: vDSP_Length(size.trailingZeroBitCount), radix: .radix2, ofType: DSPSplitComplex.self) else { return nil }
         let window = vDSP.window(ofType: Float.self, usingSequence: .hanningDenormalized, count: size, isHalfWindow: false)
         var chroma = [Double](repeating: 0, count: 12)
         var real = [Float](repeating: 0, count: bins), imaginary = real, power = real
@@ -287,7 +283,7 @@ struct DJCues {
             }
             let low = Int(lowest * Double(size) / rate), high = min(bins - 2, Int(1800 * Double(size) / rate))
             let top = vDSP.maximum(power[low...high])
-            guard top > 1e-6 else { continue }
+            guard top > quiet else { continue }
             var notes = [Double](repeating: 0, count: 12)
             for b in low...high where power[b] > 0.0025 * top && power[b] > power[b - 1] && power[b] >= power[b + 1] {
                 if held {

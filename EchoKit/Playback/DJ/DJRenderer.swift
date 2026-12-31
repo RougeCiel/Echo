@@ -128,11 +128,8 @@ enum DJRenderer {
 
     static func mix(_ plan: DJPlan, request: DJRequest, outgoing: DJReader, incoming: DJReader) throws -> (DJTake, DJBridge) {
         let rate = incoming.rate, plan = try steady(plan), tempo = DJTempo(from: plan.outgoing, to: plan.incoming)
+        guard tempo.rate != nil else { throw DJRefusal("tempos too far apart") }
         var clock = DJClock(rate: rate, beat: plan.incoming.beat * rate)
-        if tempo.rate == nil {
-            clock.before = tempo.beat * rate
-            clock.pivot = plan.recipe == .echoOut ? -4 : 0
-        }
         if plan.match != nil { clock.slide = DJClock.Slide(end: -Double(plan.beats), beats: Double(plan.rampBeats), from: tempo.beat * rate) }
         let tail = Double(plan.tail)
         // Half a beat later: between two kicks.
@@ -183,13 +180,11 @@ enum DJRenderer {
             theirs = coming.offset(entering(16), within: reach) ?? coming.offset(entering(32), within: reach)
             ours = DJAttacks(raw.mono, rate: rate, click: true).offset(leaving, within: reach)
         }
-        if tempo.rate != nil {
-            if let ours, let theirs {
-                guard abs(ours) <= 0.012 * rate, abs(theirs) <= 0.012 * rate else { throw DJRefusal("kicks off the grid") }
-                warp.zero += ours - theirs * warp.rate
-            } else if DJPlanner.isTight(plan.recipe) {
-                throw DJRefusal("kicks not clear enough to align")
-            }
+        if let ours, let theirs {
+            guard abs(ours) <= 0.012 * rate, abs(theirs) <= 0.012 * rate else { throw DJRefusal("kicks off the grid") }
+            warp.zero += ours - theirs * warp.rate
+        } else if DJPlanner.isTight(plan.recipe) {
+            throw DJRefusal("kicks not clear enough to align")
         }
         warp.settle()
 
@@ -214,7 +209,7 @@ enum DJRenderer {
                 x.append(bent)
                 return x
             }
-            guard attempt == 0, tempo.rate != nil, ours != nil, theirs != nil else { break }
+            guard attempt == 0, ours != nil, theirs != nil else { break }
             // Measured again once at the incoming's tempo, where the two meet: what is left is taken off.
             let left = gap(DJWindow(start: quiet - warp.whole, channels: main), plan: plan, clock: clock, coming: inWindow, source: source)
             guard let left, abs(left) > 0.0007 * rate, abs(left) < 0.004 * rate else { break }
@@ -346,7 +341,7 @@ enum DJRenderer {
         guard max(out.apart, inc.apart) <= 0.004 else { throw DJRefusal(String(format: "the beat sways by %.1f ms there", max(out.apart, inc.apart) * 1000)) }
         var plan = plan
         // Its own beat again: the planner counted from a drop at the usual tempo.
-        if tempo.rate != nil, !plan.outgoing.anchors.isEmpty { plan.target = out.track.time(ofBeat: out.track.beat(at: plan.target).rounded()) }
+        if !plan.outgoing.anchors.isEmpty { plan.target = out.track.time(ofBeat: out.track.beat(at: plan.target).rounded()) }
         plan.outgoing = out.track
         plan.incoming = inc.track
         return plan
@@ -632,7 +627,7 @@ enum DJRenderer {
 
         /// The sample a beat of a lane falls on.
         func place(_ beat: Double, in lane: DJLane) -> Double {
-            lane.follows && beat < -Double(plan.beats + plan.steady) && clock.before == nil ? warp.time(ofBeat: beat) : clock.sample(beat)
+            lane.follows && beat < -Double(plan.beats + plan.steady) ? warp.time(ofBeat: beat) : clock.sample(beat)
         }
 
         /// The cuts of a lane one after the other, joined over 3 ms just before each beat.
@@ -698,7 +693,7 @@ enum DJRenderer {
                 if cut.from == cut.at || (cut.from >= -Double(plan.beats + plan.steady) && from + Int(cut.beats * clock.beat) <= main.start + main.count) {
                     return (main, from - main.start - at)
                 }
-                let beats = max(4, cut.beats.rounded(.up)), step = clock.before ?? clock.beat
+                let beats = max(4, cut.beats.rounded(.up)), step = clock.beat
                 let window = try loop("out \(cut.from) \(beats)") {
                     let first = Int(warp.source(0) + cut.from * warp.beat), count = Int(beats * step) + 1024
                     let raw = try readers.outgoing.read(first - 4096, Int(Double(count) * warp.rate) + 8192, at: clock.rate)

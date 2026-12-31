@@ -9,7 +9,7 @@ import Foundation
 /// (sample 0 is 0 s, for AVAudioFile as for AVPlayer).
 public struct DJTrack: Codable, Equatable, Sendable {
     /// Raised when the analysis changes: older ones are worked out again.
-    public static let version = 5
+    public static let version = 6
 
     public var version = DJTrack.version
     public var sampleRate: Double
@@ -190,15 +190,15 @@ public enum DJRecipe: String, Codable, CaseIterable, Sendable {
     case loopRide
     /// The incoming answers by hot cues over the beat of the outgoing.
     case hotCueTrade
-    /// The outgoing leaves in an echo at the incoming tempo: any tempo gap.
+    /// The outgoing leaves in an echo.
     case echoOut
     /// Both drops at once, one bass.
     case doubleDrop
     /// A false drop, chopped, before the real one.
     case fakeDrop
-    /// The outgoing's own break and build, and the incoming's drop where its own would come: any tempo gap.
+    /// The outgoing's own break and build, and the incoming's drop where its own would come.
     case dropSwap
-    /// The outgoing record braked by hand for a beat, its pitch falling into the drop: any tempo gap.
+    /// The outgoing record braked by hand for a beat, its pitch falling into the drop.
     case brake
     /// Both tracks together for 48 beats or more under the outgoing's kick, one of the two voices going from one to the other.
     case longBlend

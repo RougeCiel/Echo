@@ -56,7 +56,7 @@ enum DJCheck {
     private static func kicks(_ take: DJTake) -> [String] {
         let plan = take.plan, clock = take.clock, ms = clock.rate / 1000
         // `dropSwap` leaves in a break: it was laid on the kicks of a drop that is not heard.
-        guard clock.before == nil, plan.recipe != .dropSwap else { return [] }
+        guard plan.recipe != .dropSwap else { return [] }
         func at(_ beats: [Double]) -> [Double] { beats.map { clock.sample($0) + Double(take.drop) } }
         func at(_ beats: Range<Int>) -> [Double] { at(plan.kicks(in: beats)) }
         let meeting = plan.meeting, after = meeting.theirs.map { clock.sample(Double($0)) + Double(take.drop) }

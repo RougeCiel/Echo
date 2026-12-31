@@ -115,16 +115,13 @@ enum DJScore {
         case .vocalTease:
             guard let phrase else { return [] }
             let kill = random.pick([4.0, 8, 16])
-            // Counted on the outgoing's beats when it keeps its tempo: the words last as long as they do.
-            let tempo = DJTempo(from: plan.outgoing, to: plan.incoming), own = tempo.rate == nil ? plan.incoming.beat / tempo.beat : 1
-            let second = n == 48 ? -32.0 : -24.0
-            let whole = min(phrase.beats * own, 8)
+            let second = n == 48 ? -32.0 : -24.0, whole = min(phrase.beats, 8)
             var cuts = [DJCut(at: -n, from: 0, beats: whole, release: 0.03), DJCut(at: second, from: 0, beats: whole, release: 0.03)]
             let hits = random.pick([[-16.0, -12, -8, -6, -4, -3, -2, -1.5, -1], [-16, -12, -8, -6, -4, -3.25, -2.5, -1.75, -1],
                                     [-16, -14, -12, -8, -6, -4, -3, -2, -1.5, -1]])
             for (i, hit) in hits.enumerated() {
                 let room = (i + 1 < hits.count ? hits[i + 1] : -0.05) - hit
-                cuts.append(DJCut(at: hit, from: phrase.word, beats: min(phrase.wordBeats * own, room), release: 0.05))
+                cuts.append(DJCut(at: hit, from: phrase.word, beats: min(phrase.wordBeats, room), release: 0.05))
             }
             let voice = DJLane(deck: .voice, cuts: cuts, gain: DJCurve([(-n, -8), (second, -8), (second, -5), (-16, -5), (-16, -3), (-1, -3), (-1, 0)]),
                                highPass: DJCurve([(0, 200)]),
@@ -451,9 +448,9 @@ extension DJPlan {
     /// Beats of the incoming loop, for `loopRide`.
     var loop: Double { (DJPlanner.hook(incoming, after: drop)?.beats ?? 4) >= 8 ? 8 : 4 }
 
-    /// Beats of the incoming's build, without a kick, that can be heard under the outgoing: 0 when there is none, or no common tempo. For `brake`.
+    /// Beats of the incoming's build, without a kick, that can be heard under the outgoing: 0 when there is none. For `brake`.
     var build: Double {
-        guard DJTempo(from: outgoing, to: incoming).rate != nil, pickup > -20 else { return 0 }
+        guard pickup > -20 else { return 0 }
         let at = Int(incoming.beat(at: drop).rounded()), long = incoming.kick[..<min(at, incoming.kick.count)].reversed().prefix { !$0 }.count
         return Double(min(beats, long / 4 * 4))
     }

@@ -304,6 +304,14 @@ final class DJAnalyzerTests: XCTestCase {
         try JSONEncoder().encode(kept).write(to: file)
         let found = try await DJAnalyzer.cached(url, in: directory)
         XCTAssertEqual(found, kept)
+        // One written before the notes, the rhythm and the attacks: worked out again, not refused.
+        var old = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(kept)) as? [String: Any])
+        for field in ["notes", "rhythm", "attacks"] { XCTAssertNotNil(old.removeValue(forKey: field)) }
+        old["version"] = 3
+        try JSONSerialization.data(withJSONObject: old).write(to: file)
+        let again = try await DJAnalyzer.cached(url, in: directory, hears: { true }) { _ in kept }
+        XCTAssertEqual(again, kept)
+        XCTAssertEqual(try JSONDecoder().decode(DJTrack.self, from: Data(contentsOf: file)).version, DJTrack.version)
         // Another size is another file, another version is worked out again.
         try Data(count: 11).write(to: url)
         XCTAssertNotEqual(DJAnalyzer.name(of: url), file.lastPathComponent)

@@ -4,7 +4,7 @@ import Foundation
 struct DJTempo: Equatable {
     /// The outgoing's beat once counted like the incoming's (78 BPM against 156: half a beat of it), in seconds of its file.
     var beat: Double
-    /// Its speed during the transition; nil: too far, the two never meet.
+    /// Its speed during the transition; nil: too far, there is none (`DJPlanner.widestGap`).
     var rate: Double?
     /// How much faster the incoming is (0.03: 3 %).
     var gap: Double
@@ -23,6 +23,8 @@ struct DJTempo: Equatable {
 /// Picks the recipe and its cues. Beats count from the incoming drop (0), at
 /// the incoming tempo.
 enum DJPlanner {
+    // One rule for the tempos. Up to `nearGap`, every recipe. Up to `widestGap`, only the meeting, where both
+    // tracks play and change together: an echo, a stop or a slam would only hide a jump. Beyond, AutoMix.
     /// 145 BPM meets 126, 126 does not meet 150: a voice or a melody bent further is no longer itself.
     static let widestGap = 0.15
     /// Up to there, a ramp of 32 or 64 beats of one track is not noticed.
@@ -90,6 +92,7 @@ enum DJPlanner {
         guard !landings.isEmpty else { throw DJRefusal("incoming: no drop to land on") }
         guard out.drops.contains(where: { $0.kickBeats >= 16 }) else { throw DJRefusal("outgoing: no drop to count from") }
         let tempo = DJTempo(from: out, to: inc)
+        guard tempo.rate != nil else { throw DJRefusal("tempos too far apart") }
         let deck = Deck(out: out, inc: inc, landings: landings, tempo: tempo, request: request)
         for first in Set([deck.earliest, min(deck.earliest, deck.soonest)]).sorted(by: >) {
             let found = pick(deck, exits: deck.exits(from: first), from: first, only: only)
@@ -106,8 +109,7 @@ enum DJPlanner {
             let u = max(1e-9, random.unit())
             var jitter = DJRandom(random.next())
             if let only, only != recipe { continue }
-            // Far tempos: together or not at all.
-            guard deck.tempo.rate != nil, recipe == .meeting || !deck.tempo.glides else { continue }
+            guard recipe == .meeting || !deck.tempo.glides else { continue }
             let found = recipe == .meeting ? deck.meetings(from: first) : deck.best(recipe, exits: exits, from: first, random: &jitter)
             guard let best = found.first else { continue }
             let often = only == nil ? chance(recipe, after: request.recent) : 1
@@ -287,15 +289,13 @@ enum DJPlanner {
                 guard let cover = cover(recipe, landing) else { continue }
                 for beats in lengths(recipe) {
                     for exit in exits {
-                        // The echo at another tempo rings after the phrase, the others end on it.
-                        let ringing = recipe == .echoOut && tempo.rate == nil
-                        var plan = DJPlan(recipe: recipe, drop: landing.drop.time, target: ringing ? exit.time + 4 * inc.beat : exit.time, beats: beats,
+                        var plan = DJPlan(recipe: recipe, drop: landing.drop.time, target: exit.time, beats: beats,
                                           rampBeats: 0, exit: 0, outgoing: out, incoming: inc, seed: random.next(), hold: exit.hold, cover: cover)
                         let steady = plan.steady, room = DJPlanner.longest(recipe, beat: inc.beat, cover: cover) - plan.tail - beats - steady
                         // The ramp also brings the outgoing to the incoming's level.
-                        plan.rampBeats = min(abs(tempo.gap) > 0.04 && tempo.rate != nil ? 64 : 32, room)
+                        plan.rampBeats = min(abs(tempo.gap) > 0.04 ? 64 : 32, room)
                         guard plan.rampBeats >= 32 else { continue }
-                        plan.exit = exit.time - (Double((ringing ? beats - 4 : beats) + steady + plan.rampBeats) + DJPlanner.lead) * tempo.beat
+                        plan.exit = exit.time - (Double(beats + steady + plan.rampBeats) + DJPlanner.lead) * tempo.beat
                         if recipe == .longBlend { plan.singer = singer(plan, landing.drop) }
                         guard plan.exit >= first, let fit = fit(plan, exit, landing.drop), cover == 0 || lingers(plan, landing.drop) else { continue }
                         let turn = wasShort.map { $0 != (beats <= 16) ? 0.4 : 0 } ?? 0
@@ -410,17 +410,13 @@ enum DJPlanner {
                 return n == 32 ? 0.8 : 1
             case .vocalTease:
                 guard let phrase = DJPlanner.phrases(inc).first, kicks >= 0.85, plan.voice(-b, 0) < 0.5 else { return nil }
-                // Far from its own tempo, a word or two rather than a line.
-                return (phrase.score > 0.8 ? 2 : 1.4) * (tempo.rate == nil ? 0.6 : 1)
+                return phrase.score > 0.8 ? 2 : 1.4
             case .echoOut:
                 // The beat that rings must have something in it.
                 guard plan.kicks(-28, -4) >= 0.8, plan.kicks(-6, -4) >= 0.99 else { return nil }
-                // The way out when the tempos are far apart, else a colour now and then.
-                return tempo.rate == nil ? 3 : 1
+                return 1
             case .brake:
                 guard plan.kicks(-28, -4) >= 0.8, plan.kicks(-6, 0) >= 0.8 else { return nil }
-                // Two tempos: the stop alone hides the change.
-                guard tempo.rate != nil else { return 1 }
                 // Without a build to carry the fall, it would be a hole; under two bars of it, the next track comes in all at once.
                 return plan.build >= 8 && !atOdds && !voices(plan, drop, -Int(plan.build), -1) ? clash : nil
             case .loopRide:
@@ -495,10 +491,7 @@ enum DJPlanner {
     /// Steps between two keys on the circle of fifths, minors counted as their relative major; nil: one is unknown.
     static func keysApart(_ a: DJKey?, _ b: DJKey?) -> Int? {
         guard let a, let b else { return nil }
-        func place(_ key: DJKey) -> Int { ((key.tonic + (key.minor ? 3 : 0)) * 7) % 12 }
-        let d = abs(place(a) - place(b))
-        // A fifth apart and one minor, the other major: further than it looks.
-        return min(d, 12 - d) + (d != 0 && a.minor != b.minor ? 1 : 0)
+        return TrackKey.steps(a, b)
     }
 
     /// The incoming's best phrases to announce it with: the first that is clean once alone will do.
