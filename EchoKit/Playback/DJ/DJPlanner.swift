@@ -4,7 +4,7 @@ import Foundation
 struct DJTempo: Equatable {
     /// The outgoing's beat once counted like the incoming's (78 BPM against 156: half a beat of it), in seconds of its file.
     var beat: Double
-    /// Its speed during the transition; nil: too far, each keeps its own tempo and they never overlap.
+    /// Its speed during the transition; nil: too far, the two never meet.
     var rate: Double?
     /// How much faster the incoming is (0.03: 3 %).
     var gap: Double
@@ -15,13 +15,18 @@ struct DJTempo: Equatable {
         gap = beat / inc.beat - 1
         rate = abs(gap) <= DJPlanner.widestGap ? 1 + gap : nil
     }
+
+    /// Too far for one track to change alone: only where both play and change together (`DJMeeting`).
+    var glides: Bool { abs(gap) > DJPlanner.nearGap }
 }
 
 /// Picks the recipe and its cues. Beats count from the incoming drop (0), at
-/// the incoming tempo; without a common tempo (`DJTempo.rate` nil), the ones
-/// before it are the outgoing's.
+/// the incoming tempo.
 enum DJPlanner {
-    static let widestGap = 0.08
+    /// 145 BPM meets 126, 126 does not meet 150: a voice or a melody bent further is no longer itself.
+    static let widestGap = 0.15
+    /// Up to there, a ramp of 32 or 64 beats of one track is not noticed.
+    static let nearGap = 0.08
     /// Beats from the ramp's start to the seam, at most (43 s at 155 BPM).
     static let longest = 112
     /// The same for those that need both tracks together for long: 50 s at
@@ -38,13 +43,10 @@ enum DJPlanner {
     static let deepestRide = -2.5
 
     /// Beats from the drop to the untouched incoming file.
-    static func tail(_ recipe: DJRecipe, cover: Int = 0) -> Int { recipe == .doubleDrop ? 48 : max(16, cover + 8) }
+    static func tail(_ recipe: DJRecipe, cover: Int = 0) -> Int { recipe == .doubleDrop ? 48 : recipe == .meeting ? 40 : max(16, cover + 8) }
 
     /// Two kicks at once or in turn: theirs must be clear enough to be laid on each other. For the others, the two grids will do.
-    static func isTight(_ recipe: DJRecipe) -> Bool { [.loopRide, .hotCueTrade, .doubleDrop].contains(recipe) }
-
-    /// Those that keep each track at its own tempo when they are too far apart.
-    static func crossesTempos(_ recipe: DJRecipe) -> Bool { [.rollSlam, .echoOut, .dropSwap, .vocalTease, .brake].contains(recipe) }
+    static func isTight(_ recipe: DJRecipe) -> Bool { [.loopRide, .hotCueTrade, .doubleDrop, .meeting].contains(recipe) }
 
     /// Those whose outgoing can still be heard over a drop that comes in bare: it neither went away in an echo nor stopped.
     static func lingers(_ recipe: DJRecipe) -> Bool { [.bassSwap, .rollSlam, .vocalTease, .loopRide, .hotCueTrade, .dropSwap, .longBlend].contains(recipe) }
@@ -64,6 +66,8 @@ enum DJPlanner {
         // Seldom possible: taken when it is.
         case .doubleDrop: 24
         case .longBlend: 40
+        // Found by what the two tracks have in common, not by a recipe: when there is one, it comes first most of the time.
+        case .meeting: 700
         case .fakeDrop: 6
         case .brake: 4
         case .echoOut: 3
@@ -102,13 +106,14 @@ enum DJPlanner {
             let u = max(1e-9, random.unit())
             var jitter = DJRandom(random.next())
             if let only, only != recipe { continue }
-            guard deck.tempo.rate != nil || crossesTempos(recipe) else { continue }
-            let found = deck.best(recipe, exits: exits, from: first, random: &jitter)
+            // Far tempos: together or not at all.
+            guard deck.tempo.rate != nil, recipe == .meeting || !deck.tempo.glides else { continue }
+            let found = recipe == .meeting ? deck.meetings(from: first) : deck.best(recipe, exits: exits, from: first, random: &jitter)
             guard let best = found.first else { continue }
             let often = only == nil ? chance(recipe, after: request.recent) : 1
             var weight = weight(recipe) * best.fit * often
             // A short one after a long one, a long one after a short one.
-            if let last = deck.wasShort, last == (best.plan.beats <= 16) { weight *= 0.35 }
+            if let last = deck.wasShort, last == (best.plan.length <= 16) { weight *= 0.35 }
             // Largest u^(1/w) first: a weighted draw without replacement.
             if weight > 0 { drawn.append((pow(u, 1 / weight), best.plan)) }
             guard only != nil || recipe != request.recent.last else { continue }
@@ -123,6 +128,8 @@ enum DJPlanner {
     /// Never the same twice running, rarely one heard lately, three in ten at most, the loudest gestures kept scarce.
     static func chance(_ recipe: DJRecipe, after recent: [DJRecipe]) -> Double {
         guard let last = recent.last else { return 1 }
+        // Never the same twice: only less often after two in a row.
+        if recipe == .meeting { return recent.count > 1 && recent.suffix(2).allSatisfy { $0 == .meeting } ? 0.3 : 1 }
         if recipe == last { return 0 }
         let scarce: Int
         switch recipe {
@@ -319,6 +326,34 @@ enum DJPlanner {
             }
         }
 
+        /// The best place where the two tracks meet, then the best at another one.
+        func meetings(from first: Double) -> [(plan: DJPlan, fit: Double)] {
+            guard let meeting = DJMeeting(from: out, to: inc, tempo: tempo) else { return [] }
+            var found: [(plan: DJPlan, fit: Double)] = []
+            // Those after which the incoming does not fall back come first, whatever the others give.
+            let places = meeting.places(from: Int((out.beat(at: max(0, first)) - 0.01).rounded(.up))).filter { $0.match.fit >= DJMeeting.least }
+            for place in places.filter({ $0.match.worth.fallen == 0 }) + places.filter({ $0.match.worth.fallen > 0 }) {
+                let shape = place.shape
+                let drop = DJDrop(time: inc.time(ofBeat: Double(place.theirs)), breakBeats: 0, kickBeats: 32, level: 0), target = out.time(ofBeat: Double(place.ours))
+                // Its render may be refused for either track's passage: another of both, or at least another way in.
+                let same = found.filter { abs($0.plan.target - target) < 1 && abs($0.plan.drop - drop.time) < 1 && $0.plan.match?.ride == place.match.ride }
+                guard !same.contains(where: { $0.plan.match?.tune == place.match.tune && $0.plan.match?.entry == place.match.entry }), same.count < 3 else { continue }
+                guard found.count(where: { abs($0.plan.drop - drop.time) < 1 }) < 8, found.count(where: { abs($0.plan.target - target) < 1 }) < 8 else { continue }
+                guard drop.time >= 0, ride(drop) > DJPlanner.deepestRide - 1 else { continue }
+                found.append((DJPlan(recipe: .meeting, drop: drop.time, target: target, beats: shape.steady, rampBeats: shape.ramp,
+                                     exit: target - (Double(shape.steady + shape.ramp) + DJPlanner.lead) * tempo.beat, outgoing: out, incoming: inc,
+                                     seed: request.seed, match: place.match), max(0.1, place.match.fit)))
+                if found.count == 24 { break }
+            }
+            func holds(_ x: (plan: DJPlan, fit: Double)) -> Bool { x.plan.match?.worth.fallen == 0 }
+            // What stands in for a plan never leaves sooner than it (`DJMixer.attempts`), and only a render tells which place is the best:
+            // the soonest of those worth trying goes first, the others are still ahead.
+            if let best = found.first, let first = found.indices.filter({ holds(found[$0]) == holds(best) && found[$0].fit >= best.fit / 3 }).min(by: { found[$0].plan.target < found[$1].plan.target }) {
+                found.insert((found.remove(at: first).plan, best.fit), at: 0)
+            }
+            return found
+        }
+
         private func lengths(_ recipe: DJRecipe) -> [Int] {
             switch recipe {
             case .bassSwap: [16, 32, 64]
@@ -332,6 +367,7 @@ enum DJPlanner {
             case .doubleDrop: [32, 48]
             case .fakeDrop: [32, 40]
             case .longBlend: [48, 64, 80]
+            case .meeting: []
             }
         }
 
@@ -412,7 +448,7 @@ enum DJPlanner {
                     guard plan.entry >= max(32, n - 16), plan.singer == .incoming, !DJPlanner.phrases(inc).isEmpty else { return nil }
                 }
                 return (n >= 64 ? 1.4 : 1) * (keysApart.map { [1.3, 1.2, 0.8][$0] } ?? 0.9) * (plan.singer == nil ? 0.7 : 1)
-            case .dropSwap, .doubleDrop:
+            case .dropSwap, .doubleDrop, .meeting:
                 return nil
             }
         }
@@ -534,6 +570,15 @@ extension DJPlan {
     /// Beats at the incoming's tempo before a short recipe or a loop starts: the dancers settle into it, and it can be checked.
     var steady: Int { max([.rollSlam, .echoOut, .brake, .hotCueTrade].contains(recipe) ? 16 : 0, hold > 0 ? hold + 16 - beats : 0) }
 
+    /// Seconds from the bridge's start to the untouched incoming file, at most.
+    public var longestBridge: Double {
+        let beats = Double(self.beats + steady + rampBeats + tail) + DJPlanner.lead + 2
+        return beats * max(DJTempo(from: outgoing, to: incoming).beat, incoming.beat)
+    }
+
+    /// Beats before the drop where the next track is first heard, or its tempo reached.
+    var length: Int { match?.entry ?? beats }
+
     /// Where on the timeline the outgoing heard at `beat` comes from: itself, unless its last bars are held.
     func source(_ beat: Double) -> Double {
         let hold = Double(hold)
@@ -594,6 +639,22 @@ extension DJPlan {
         return (outgoing.body(Array(Set(beats(from, to)))) - outgoing.usualLoudness,
                 incoming.body(Array(first..<max(first + 1, first + Int(to - from)))) - incoming.usualLoudness)
     }
+
+    /// The same for the incoming alone, `count` beats from there.
+    func body(_ from: Double, _ count: Int) -> Double {
+        let first = Int((incoming.beat(at: drop) + from + 0.01).rounded())
+        return incoming.body(Array(first..<first + count)) - incoming.usualLoudness
+    }
+
+    /// How much softer than the incoming usually is the phrase it comes in on in a `meeting`, up to a point, in dB.
+    var lift: Double {
+        guard let match else { return 0 }
+        let n = Int(incoming.beat(at: drop).rounded())
+        return DJMeeting.lift(incoming, n, match.ride)
+    }
+
+    /// Whether the incoming opens up as the outgoing leaves a `meeting`.
+    var pays: Bool { match.map { DJMeeting.pays(incoming, Int(incoming.beat(at: drop).rounded()), $0.ride) } ?? false }
 
     /// Where the outgoing's recognisable beat is on its own timeline, for `longBlend`; nil: none in phase.
     var reminder: Double? {
@@ -705,6 +766,19 @@ extension DJTrack {
     var usualLoudness: Double {
         let found = usualPhrases.map { pow(10, loudness($0..<$0 + 16) / 10) }
         return found.isEmpty ? Double(groove) : 10 * log10(found.reduce(0, +) / Double(found.count))
+    }
+
+    /// How far those beats are under what one has in the ear by then: its usual phrases, or its beat over the last 64 before them when that was more.
+    /// LU, strikes a beat, dB above 600 Hz; 0 when they are not.
+    func short(_ beats: Range<Int>) -> (loud: Double, hits: Double, high: Double) {
+        let usual = usualPhrases.flatMap { Array($0..<$0 + 16) }.filter(bands.indices.contains), there = beats.filter(bands.indices.contains)
+        guard !usual.isEmpty, !there.isEmpty, rhythm.count == 4 * bands.count, kick.count == bands.count else { return (0, 0, 0) }
+        let last = (beats.lowerBound - 64..<beats.lowerBound).filter { bands.indices.contains($0) && kick[$0] }
+        func most(_ what: ([Int]) -> Double) -> Double { max(0, max(what(usual), last.count < 32 ? -.infinity : what(last)) - what(there)) }
+        func loud(_ x: [Int]) -> Double { 10 * log10(x.reduce(0) { $0 + pow(10, loudness($1..<$1 + 1) / 10) } / Double(x.count) + 1e-9) }
+        func high(_ x: [Int]) -> Double { 10 * log10(x.reduce(0) { $0 + bands[$1].dropFirst(2).reduce(0) { $0 + pow(10, Double($1) / 10) } } / Double(x.count) + 1e-9) }
+        func hits(_ x: [Int]) -> Double { Double(x.reduce(0) { sum, n in sum + (0..<4).count { rhythm[rhythm.startIndex + 4 * n + $0] > DJMeeting.strike } }) / Double(x.count) }
+        return (most(loud), most(hits), most(high))
     }
 
     /// First beats of the three phrases of 16 closest to its usual level.

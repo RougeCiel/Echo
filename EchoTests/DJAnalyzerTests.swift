@@ -205,6 +205,17 @@ final class DJAnalyzerTests: XCTestCase {
         }
         // A, C, E: A minor.
         XCTAssertEqual(track.key, DJKey(tonic: 9, minor: true))
+        XCTAssertEqual(track.notes.count, 12 * track.kick.count)
+        XCTAssertEqual(track.rhythm.count, 4 * track.kick.count)
+        // Its kicks strike on the beat: 125 is 0 ms, by fifths of one.
+        XCTAssertEqual(track.attacks.count, 4 * track.kick.count)
+        let thumps = track.kick.indices.filter { track.kick[$0] }.map { Int(track.attacks[4 * $0]) }.filter { $0 < 255 }.sorted()
+        XCTAssertGreaterThan(thumps.count, track.kick.count { $0 } / 2)
+        XCTAssertLessThan(thumps[thumps.count * 9 / 10] - thumps[thumps.count / 10], 10)
+        XCTAssertEqual(thumps[thumps.count / 2], 125, accuracy: 50)
+        XCTAssertTrue(track.kick.indices.filter { !track.kick[$0] }.allSatisfy { track.attacks[4 * $0] == 255 })
+        let notes = (0..<12).map { k in (64..<song.beats - 8).reduce(0) { $0 + Int(track.notes[12 * $1 + k]) } }
+        XCTAssertEqual(Set(notes.indices.sorted { notes[$0] > notes[$1] }.prefix(3)), [9, 0, 4], "\(notes)")
         XCTAssertTrue(track.phrases.isEmpty)
     }
 

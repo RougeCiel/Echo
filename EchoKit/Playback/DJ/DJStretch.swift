@@ -124,6 +124,231 @@ enum DJStretch {
     }
 }
 
+// MARK: Wide gaps
+
+extension DJStretch {
+    /// Moved in time and in pitch apart: played at `pitch` times its speed first, as a turntable
+    /// would, then given the time wanted by `wsola`, or by `splice` when `wide` (its sample rate).
+    static func tuned(_ channels: [DJSamples], count: Int, attacks: [Int], wide: Double?, pitch: (Double) -> Double, source: (Double) -> Double) -> [DJSamples] {
+        // The same moments in the file and once its speed has changed, every 64 samples of output, straight lines between.
+        let step = 64.0, first = -4096.0, n = (count + 8192) / 64 + 2
+        let file = (0..<n).map { source(first + Double($0) * step) }, pitches = (0..<n).map { pitch(first + (Double($0) - 0.5) * step) }
+        var played = [0.0]
+        for i in 1..<n { played.append(played[i - 1] + (file[i] - file[i - 1]) / pitches[i]) }
+        var at = 0
+        func place(_ x: Double, _ from: [Double], _ to: [Double]) -> Double {
+            while at > 0, from[at] > x { at -= 1 }
+            while at < n - 2, from[at + 1] <= x { at += 1 }
+            return to[at] + (x - from[at]) * (to[at + 1] - to[at]) / (from[at + 1] - from[at])
+        }
+        let bent = varispeed(channels, count: Int(played[n - 1]), cutoff: min(1, 1 / (pitches.max() ?? 1))) { place($0, played, file) }
+        let kicks = attacks.map { Int(place(Double($0), file, played)) }
+        let back = { (t: Double) -> Double in
+            let i = min(n - 2, max(0, Int((t - first) / step)))
+            return played[i] + ((t - first) / step - Double(i)) * (played[i + 1] - played[i])
+        }
+        if let wide { return splice(bent, count: count, beats: kicks.filter { $0 > 0 }, rate: wide, source: back) }
+        return wsola(bent, count: count, attacks: kicks, source: back)
+    }
+
+    /// Keeps the pitch over a wide change of tempo. A bass note swings slower
+    /// than a grain of `wsola` lasts: moved that often, it wavers from 5 % on.
+    /// Here the audio runs untouched but for a few cuts between two `beats`
+    /// (source samples), where what goes on looks most like what was: a period
+    /// or two of the bass more or less. Each beat falls on the curve to the
+    /// sample, its attack whole.
+    static func splice(_ channels: [DJSamples], count: Int, beats: [Int], rate: Double, source: (Double) -> Double) -> [DJSamples] {
+        let n = channels[0].count, first = Int(source(0).rounded()), last = Int(source(Double(count)).rounded()), fade = Int(0.015 * rate) / 8 * 8
+        // Half a beat at least from both ends.
+        let apart = zip(beats, beats.dropFirst()).map { $1 - $0 }.sorted(), half = apart.isEmpty ? 0 : apart[apart.count / 2] / 2
+        let marks = [first] + beats.filter { $0 > first + half && $0 < last - half } + [last]
+        let places = marks.map { mark -> Int in
+            var a = -1.0, b = Double(count) + 1
+            while b - a > 0.1 { if source((a + b) / 2) < Double(mark) { a = (a + b) / 2 } else { b = (a + b) / 2 } }
+            return Int(((a + b) / 2).rounded())
+        }
+        /// From the output sample `at` on, the source is `shift` further.
+        var cuts: [(at: Int, shift: Int)] = [], shift = first
+        for start in stride(from: 0, to: marks.count - 1, by: 8) {
+            let end = min(marks.count - 1, start + 8)
+            let ear = Ear(channels, from: marks[start] - Int(0.25 * rate), to: marks[end] + Int(0.25 * rate), fade: fade, rate: rate)
+            for k in start..<end {
+                let next = marks[k + 1] - places[k + 1]
+                // Under half a millisecond, it can wait for the next beat.
+                guard abs(next - shift) > Int(0.0005 * rate) else { continue }
+                cuts += ear.cuts(from: places[k], to: places[k + 1], shift: shift, next: next) { source($0) - $0 }
+                shift = next
+            }
+        }
+        return channels.map { x in
+            var y = DJSamples(zeros: count)
+            x.withUnsafeBufferPointer { x in y.withUnsafeMutableBufferPointer { y in
+                var at = 0, shift = first
+                func copy(to end: Int) {
+                    let from = max(at, -shift), to = min(end, n - shift)
+                    if to > from { (y.baseAddress! + from).update(from: x.baseAddress! + from + shift, count: to - from) }
+                    at = end
+                }
+                for cut in cuts where cut.at >= at && cut.at + fade <= count && cut.at + min(shift, cut.shift) >= 0 && cut.at + max(shift, cut.shift) + fade <= n {
+                    copy(to: cut.at)
+                    let a = x.baseAddress! + at + shift, b = x.baseAddress! + at + cut.shift
+                    var ab: Float = 0, aa: Float = 0, bb: Float = 0
+                    vDSP_dotpr(a, 1, b, 1, &ab, vDSP_Length(fade))
+                    vDSP_svesq(a, 1, &aa, vDSP_Length(fade))
+                    vDSP_svesq(b, 1, &bb, vDSP_Length(fade))
+                    // As loud halfway as at both ends, however alike the two are.
+                    let alike = max(0, min(1, ab / max(1e-9, (aa * bb).squareRoot())))
+                    for i in 0..<fade {
+                        let w = 0.5 - 0.5 * cos(Float.pi * (Float(i) + 0.5) / Float(fade)), v = 1 - w
+                        y[at + i] = (v * a[i] + w * b[i]) / (v * v + w * w + 2 * v * w * alike).squareRoot()
+                    }
+                    at += fade
+                    shift = cut.shift
+                }
+                copy(to: count)
+            } }
+            return y
+        }
+    }
+
+    /// Some beats of a source as `splice` compares them.
+    private struct Ear {
+        /// The source sample at index 0.
+        let start: Int
+        let rate: Double, fade: Int
+        /// The lows as they are, the rest louder: a hat cut in two is heard as much as a bass.
+        let heard: [Float]
+        /// The same, one sample in `step`.
+        let small: [Float]
+        let step: Int
+        /// How much has struck above 2500 Hz up to each sample of `small`.
+        let struck: [Float]
+
+        init(_ channels: [DJSamples], from: Int, to: Int, fade: Int, rate: Double) {
+            let a = max(0, min(from, channels[0].count)), b = max(a, min(to, channels[0].count))
+            var mono = DJSamples(channels[0][a..<b])
+            if channels.count > 1 { vDSP.add(mono, channels[1][a..<b], result: &mono) }
+            let low = DJEffects.low(mono, cutoff: 300, rate: rate), body = DJEffects.low(mono, cutoff: 2500, rate: rate)
+            let heard = zip(mono, low).map { $1 + 2.5 * ($0 - $1) }, smooth = DJEffects.low(heard, cutoff: 4500, rate: rate)
+            let step = max(1, Int(rate / 11_000)), n = heard.count / step
+            let tops = DJSamples(vDSP.subtract(mono, body)), hop = max(1, Int(rate / 1000)), m = heard.count / hop
+            let level = (0..<m).map { log(DJEffects.energy(tops, $0 * hop, ($0 + 1) * hop) + 1e-7) }, loud = level.sorted().dropLast(m / 10).last ?? 0
+            var sum: Float = 0
+            let rises = (0..<m).map { k -> Float in
+                if k >= 4, level[k] > loud - 3 { sum += max(0, level[k] - level[k - 4..<k].max()! - 0.7) }
+                return sum
+            }
+            start = a
+            self.rate = rate
+            self.fade = fade
+            self.heard = heard
+            self.step = step
+            small = (0..<n).map { smooth[$0 * step] }
+            struck = (0..<n).map { rises.isEmpty ? 0 : rises[min(m - 1, $0 * step / hop)] }
+        }
+
+        /// The best cuts between two beats of the output, `shift` before them and
+        /// `next` after: the cheapest way, never 10 ms off the curve `wanted`.
+        func cuts(from a: Int, to b: Int, shift: Int, next: Int, wanted: (Double) -> Double) -> [(at: Int, shift: Int)] {
+            // Offsets by steps of `unit`, places by steps of `grid`, all in samples of `small`.
+            let unit = 4, grid = 64, reach = Int(0.010 * rate) / step, turn = (next - shift) / step, base = a + shift - start
+            let lowest = min(0, turn) - reach, count = (abs(turn) + 2 * reach) / unit + 1, own = -lowest / unit
+            let goal = min(count - 1, Int((Double(turn - lowest) / Double(unit)).rounded())), length = fade / step
+            // The attack stays whole, and the next one.
+            let opening = Int(0.025 * rate) / step, places = ((b - a - Int(0.008 * rate)) / step - length - opening) / grid
+            let farthest = min(count - 1, Int(0.030 * rate) / step / unit), late = [(at: b - fade - Int(0.008 * rate), shift: next)]
+            let from = base / step + opening + lowest, size = places * grid + count * unit + length
+            guard places > 0, farthest > 0, base >= 0, from >= 0, from + size + farthest * unit < small.count else { return late }
+            // For each offset between two pieces, how unlike they are, summed along the source.
+            let unlike = (1...farthest).map { lag -> [Float] in
+                var sum = [Float](repeating: 0, count: size + 1), apart = [Float](repeating: 0, count: size)
+                small.withUnsafeBufferPointer { x in
+                    vDSP_vsub(x.baseAddress! + from + lag * unit, 1, x.baseAddress! + from, 1, &apart, 1, vDSP_Length(size))
+                }
+                vDSP_vsq(apart, 1, &apart, 1, vDSP_Length(size))
+                var total: Float = 0
+                for i in 0..<size { total += apart[i]; sum[i + 1] = total }
+                return sum
+            }
+            let usual = max(1e-9, vDSP.meanSquare(small[from..<from + size])) * Float(length), each: Float = 0.1, hat: Float = 0.15
+            /// Going from one offset to another at a place: dear where it is heard, or where a hat would be lost or doubled.
+            func price(_ place: Int, _ s: Int, _ t: Int) -> Float {
+                let sum = unlike[abs(s - t) - 1], u = place * grid + min(s, t) * unit
+                let middle = from + place * grid + length / 2
+                return each + (sum[u + length] - sum[u]) / usual + hat * abs(struck[middle + s * unit] - struck[middle + t * unit])
+            }
+            let blocked = Float.greatestFiniteMagnitude / 4, back = (length + grid - 1) / grid
+            var best = [[Float]](repeating: [Float](repeating: blocked, count: count), count: places + 1)
+            best[0][own] = 0
+            var priced = [Float](repeating: 0, count: count), strikes = priced
+            for i in 1...places {
+                best[i] = best[i - 1]
+                let before = best[max(0, i - back)], middle = from + i * grid + length / 2
+                for s in 0..<count { strikes[s] = struck[middle + s * unit] * hat }
+                var scale = 1 / usual, one = each
+                best[i].withUnsafeMutableBufferPointer { now in before.withUnsafeBufferPointer { before in strikes.withUnsafeBufferPointer { strikes in
+                    for lag in 1...farthest {
+                        let m = vDSP_Length(count - lag)
+                        unlike[lag - 1].withUnsafeBufferPointer { sum in
+                            let u = sum.baseAddress! + i * grid
+                            vDSP_vsub(u, unit, u + length, unit, &priced, 1, m)
+                        }
+                        vDSP_vsmsa(priced, 1, &scale, &one, &priced, 1, m)
+                        vDSP_vadd(priced, 1, strikes.baseAddress! + lag, 1, &priced, 1, m)
+                        vDSP_vsub(strikes.baseAddress!, 1, priced, 1, &priced, 1, m)
+                        // Up by `lag`, then down.
+                        var sum = [Float](repeating: 0, count: Int(m))
+                        vDSP_vadd(before.baseAddress!, 1, priced, 1, &sum, 1, m)
+                        vDSP_vmin(sum, 1, now.baseAddress! + lag, 1, now.baseAddress! + lag, 1, m)
+                        vDSP_vadd(before.baseAddress! + lag, 1, priced, 1, &sum, 1, m)
+                        vDSP_vmin(sum, 1, now.baseAddress!, 1, now.baseAddress!, 1, m)
+                    }
+                } } }
+                let ideal = (wanted(Double(a + (opening + i * grid + length / 2) * step)) - Double(shift)) / Double(step)
+                for s in 0..<count {
+                    let off = (Double(lowest + s * unit) - ideal) / Double(reach)
+                    best[i][s] = abs(off) > 1 ? blocked : best[i][s] + Float(0.3 * off * off) / Float(places)
+                }
+            }
+            guard best[places][goal] < blocked / 2 else { return late }
+            // Back from the end, by the same prices.
+            var found: [(at: Int, shift: Int)] = [], s = goal, i = places
+            while i > 0 {
+                let before = best[max(0, i - back)]
+                let origin = (max(0, s - farthest)...min(count - 1, s + farthest)).filter { $0 != s && before[$0] < blocked / 2 }
+                    .map { (from: $0, price: before[$0] + price(i, $0, s)) }.min { $0.price < $1.price }
+                if let origin, origin.price < best[i - 1][s] {
+                    found.append((a + (opening + i * grid) * step, shift + (lowest + s * unit) * step))
+                    s = origin.from
+                    i = max(0, i - back)
+                } else { i -= 1 }
+            }
+            guard !found.isEmpty else { return late }
+            found.reverse()
+            found[found.count - 1].shift = next
+            // To the sample, from what `small` told.
+            func distance(_ at: Int, _ s: Int, _ t: Int) -> Float {
+                let u = at - start + s, v = at - start + t
+                guard min(u, v) >= 0, max(u, v) + fade <= heard.count else { return .infinity }
+                return heard.withUnsafeBufferPointer { x in
+                    var sum: Float = 0
+                    vDSP_distancesq(x.baseAddress! + u, 1, x.baseAddress! + v, 1, &sum, vDSP_Length(fade))
+                    return sum
+                }
+            }
+            for j in found.indices.dropLast() {
+                let (at, rough) = found[j], old = j > 0 ? found[j - 1].shift : shift, after = found[j + 1]
+                var least = Float.infinity
+                for shift in rough - 3 * step...rough + 3 * step {
+                    let sum = distance(at, old, shift) + distance(after.at, shift, after.shift)
+                    if sum < least { least = sum; found[j].shift = shift }
+                }
+            }
+            return found
+        }
+    }
+}
+
 /// Where kicks attack, finer than the analysis: every half millisecond, how
 /// much each band has just risen. A rolling bass hides the thump, a hat the
 /// body: only the kick rises everywhere at once.

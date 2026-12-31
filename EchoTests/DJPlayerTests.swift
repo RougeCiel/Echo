@@ -41,6 +41,25 @@ final class DJPlayerTests: XCTestCase {
         XCTAssertEqual(ItemTimeMap.entered(bridge).rate(atItem: 40), 1)
     }
 
+    /// Slowed down over a minute: the times shown and the lock screen's speed follow.
+    func testTimesFollowALongSlide() {
+        let points = (0...8).map { k -> DJBridge.Point in
+            let u = Double(k) * 7.5
+            return .init(item: 2 + u, file: 202 + u - 0.13 * u * u / 120)
+        }
+        let slide = DJBridge(recipe: .echoOut, file: URL(fileURLWithPath: "/dj.caf"), exit: 200, drop: 76, verbatim: 84, shift: 0, trimDB: 0,
+                             outgoingTimes: [.init(item: 0, file: 200)] + points)
+        let map = ItemTimeMap.leaving(slide)
+        for u in stride(from: 0.0, through: 60, by: 0.5) {
+            XCTAssertEqual(map.fileTime(forItem: 2 + u), 202 + u - 0.13 * u * u / 120, accuracy: 0.02)
+        }
+        XCTAssertEqual(map.rate(atItem: 1), 1, accuracy: 1e-6)
+        XCTAssertEqual(map.rate(atItem: 58), 0.88, accuracy: 0.01)
+        // A bridge of 84 s near the end of the outgoing is still asked for before AutoMix's turn.
+        XCTAssertEqual(DJSchedule.step(.planned(exit: 200), now: 126, remaining: 180), .render)
+        XCTAssertEqual(DJSchedule.step(.ready(exit: 200), now: 195, remaining: 111), .arm)
+    }
+
     func testIncomingTimeFromTheDropOn() {
         let map = ItemTimeMap.entered(bridge)
         XCTAssertEqual(map.fileTime(forItem: 30), 60)
@@ -245,6 +264,9 @@ final class DJPlayerTests: XCTestCase {
     func testDiskSpaceFollowsTheSampleRate() {
         XCTAssertEqual(DJSchedule.bytes(incomingDuration: 240, sampleRate: 44_100), 300 * 44_100 * 4)
         XCTAssertEqual(DJSchedule.bytes(incomingDuration: 240, sampleRate: 96_000), 300 * 96_000 * 4)
+        // A long slide takes more room.
+        XCTAssertEqual(DJSchedule.bytes(incomingDuration: 240, bridge: 95, sampleRate: 44_100), 335 * 44_100 * 4)
+        XCTAssertEqual(DJSchedule.bytes(incomingDuration: 240, bridge: 40, sampleRate: 44_100), 300 * 44_100 * 4)
     }
 
     func testSeedIsStable() {

@@ -37,32 +37,94 @@ public struct DJMixer: DJMixing {
         guard DJSamples.hasRoom(Self.room) else { throw DJRefusal("no memory") }
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         return try await Task.detached(priority: .utility) { [plan] in
-            var refusals: [String] = []
-            for candidate in Self.attempts(plan, for: request) {
+            try Self.best(plan, among: Self.others(than: plan, for: request)) { candidate in
                 try Task.checkCancellation()
-                do {
-                    var bridge = try autoreleasepool { try DJRenderer.render(candidate, request: request, into: directory) }
-                    bridge.beats = candidate.beats
-                    return bridge
-                } catch let refusal as DJRefusal {
-                    refusals.append(refusal.description)
-                } catch let broken as DJUnreadable {
-                    // The others would read the same file.
-                    throw DJRefusal(broken.description)
+                var moment: DJPeak.Moment?
+                var bridge = try autoreleasepool {
+                    try DJRenderer.render(candidate, request: request, into: directory) { take in
+                        if take.plan.match != nil { moment = DJPeak.moment(take.mix, incoming: take.incoming, usual: take.usual, plan: take.plan, clock: take.clock, drop: take.drop) }
+                    }
                 }
-            }
-            throw DJRefusal(refusals.joined(separator: "; "))
+                bridge.beats = candidate.length
+                return (bridge, moment)
+            } discard: { try? FileManager.default.removeItem(at: $0.file) }
         }.cancellable()
     }
 
-    /// The plan, then what stands in for it if its render is refused, never sooner than the exit announced.
-    static func attempts(_ plan: DJPlan, for request: DJRequest) -> [DJPlan] {
+    /// The first of the plan and its stand-ins whose render is let through. A meeting that is good without being plainly
+    /// a peak is kept while two others at most are heard: only a render tells which is the strongest.
+    static func best<Made>(_ plan: DJPlan, among others: [DJPlan], render: (DJPlan) throws -> (Made, DJPeak.Moment?), discard: (Made) -> Void) throws -> Made {
+        var refusals: [String] = [], left = attempts(plan, among: others), tried = 0
+        var kept: (made: Made, strength: Double)?
+        do {
+            while !left.isEmpty {
+                let candidate = left.removeFirst()
+                tried += 1
+                do {
+                    let (made, moment) = try render(candidate)
+                    guard let moment else { return made }
+                    if kept == nil { left = rivals(of: candidate, among: others, most: most - tried) }
+                    if let last = kept, last.strength >= moment.strength { discard(made) } else {
+                        if let kept { discard(kept.made) }
+                        kept = (made, moment.strength)
+                    }
+                    if moment.risen >= DJPeak.clear { break }
+                } catch let refusal as DJRefusal {
+                    refusals.append(refusal.description)
+                    if kept == nil { left = Self.others(left, after: candidate, refused: refusal.description) }
+                }
+            }
+        } catch {
+            if let kept { discard(kept.made) }
+            // The others would read the same file.
+            throw (error as? DJUnreadable).map { DJRefusal($0.description) } ?? error
+        }
+        if let kept { return kept.made }
+        throw DJRefusal(refusals.joined(separator: "; "))
+    }
+
+    /// Renders for one transition, at most.
+    static let most = 6
+
+    /// All that could be played in the place of a plan, never sooner than the exit announced.
+    static func others(than plan: DJPlan, for request: DJRequest) -> [DJPlan] {
         var later = request
         later.earliestExit = max(request.earliestExit, plan.exit)
         let others = (try? DJPlanner.plans(from: plan.outgoing, to: plan.incoming, request: later)) ?? []
-        return [plan] + others.filter { $0.recipe != plan.recipe || abs($0.target - plan.target) > 1 || $0.drop != plan.drop }.prefix(5)
+        return others.filter { $0.recipe != plan.recipe || abs($0.target - plan.target) > 1 || $0.drop != plan.drop || $0.match?.entry != plan.match?.entry || $0.match?.lead != plan.match?.lead || $0.match?.tune != plan.match?.tune }
     }
 
+    /// The plan, then what stands in for it if its render is refused.
+    static func attempts(_ plan: DJPlan, among new: [DJPlan]) -> [DJPlan] {
+        // Two tracks that may meet have several places for it, before anything else is tried.
+        let again = plan.recipe == .meeting ? new.filter { $0.recipe == .meeting } : []
+        return [plan] + (again.prefix(2) + new.filter { $0.recipe != .meeting || again.isEmpty } + again.dropFirst(2)).prefix(most - 1)
+    }
+
+    /// Two other passages of the outgoing where the tracks may meet, to compare with one that was let through.
+    static func rivals(of plan: DJPlan, among new: [DJPlan], most: Int) -> [DJPlan] {
+        var found: [DJPlan] = []
+        for other in new where other.recipe == .meeting && other.match?.worth.fallen ?? 0 <= plan.match?.worth.fallen ?? 0 && !(found + [plan]).contains(where: { abs($0.target - other.target) < 1 }) { found.append(other) }
+        return Array(found.prefix(max(0, min(2, most))))
+    }
+
+    /// What a refusal says of those still to be tried, in the order to try them.
+    static func others(_ left: [DJPlan], after plan: DJPlan, refused why: String) -> [DJPlan] {
+        guard let match = plan.match else { return left }
+        func ours(_ other: DJPlan) -> Bool { abs(other.target - plan.target) < 1 }
+        func theirs(_ other: DJPlan) -> Bool { abs(other.drop - plan.drop) < 1 }
+        // The same two passages have the same notes.
+        var left = why.contains("melodies") ? left.filter { !(ours($0) && theirs($0) && $0.match?.tune == match.tune && $0.match?.pitched == match.pitched) } : left
+        // One of the two hides the other's beat there: two other passages first. Whatever else is heard of the two together,
+        // another way in does not change it: other passages first. Only the kicks may be better laid by other bars,
+        // and the notes by another pitch.
+        let last: ((DJPlan) -> Bool)? = why.contains(DJPeak.lostBeat) ? { ours($0) || theirs($0) } : why.contains("kicks") || why.contains("melodies") ? nil : { ours($0) && theirs($0) }
+        if let last {
+            let places = left.indices.filter { left[$0].match != nil }, meetings = places.map { left[$0] }
+            for (place, plan) in zip(places, meetings.filter { !last($0) } + meetings.filter(last)) { left[place] = plan }
+        }
+        return left
+    }
 }
 
 private extension Task where Failure == Error {

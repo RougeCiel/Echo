@@ -239,15 +239,37 @@ struct DJCues {
         return all[0].fit > 0.6 && all[0].fit - all[1].fit > 0.03 ? all[0].key : nil
     }
 
-    /// How alike two sets of twelve are, -1 to 1.
+    /// The notes of each beat, for `DJTrack.notes`: those held, not the strikes.
+    func notes() -> Data {
+        var sums = [[Double]](repeating: [Double](repeating: 0, count: 12), count: count)
+        // As `DJCheck.notes` hears them: above the bass, each moment having the same say.
+        _ = Self.notes(e.wave, rate: e.waveRate, lowest: 160, step: 1024, held: true) { at, notes in
+            let n = Int(grid.beat(at: at / e.waveRate).rounded(.down)), all = notes.reduce(0, +)
+            if sums.indices.contains(n) { for i in 0..<12 { sums[n][i] += notes[i] / all } }
+        }
+        // Three moments in a beat at most.
+        return Data(sums.flatMap { $0.map { UInt8(min(255, 80 * $0)) } })
+    }
+
+    /// The strikes on each sixteenth, for `DJTrack.rhythm`: how much louder the 40 ms after it than the 40 before.
+    func rhythm() -> Data {
+        Data((0..<4 * count).map { n -> UInt8 in
+            let at = grid.time(Double(n) / 4)
+            func level(_ a: Double, _ b: Double) -> Float { djDecibels(e.bands[2...].reduce(0) { $0 + e.mean($1, from: a, to: b) } + groove * 1e-4) }
+            return UInt8(max(0, min(12, level(at - 0.005, at + 0.035) - level(at - 0.045, at - 0.005))) * 20)
+        })
+    }
+
+    /// How alike two sets of as many are, -1 to 1.
     static func correlation(_ a: [Double], _ b: [Double]) -> Double {
-        let ma = a.reduce(0, +) / 12, mb = b.reduce(0, +) / 12
+        let ma = a.reduce(0, +) / Double(a.count), mb = b.reduce(0, +) / Double(b.count)
         let c = zip(a, b).reduce(0) { $0 + ($1.0 - ma) * ($1.1 - mb) }
         return c / ((a.reduce(0) { $0 + ($1 - ma) * ($1 - ma) } * b.reduce(0) { $0 + ($1 - mb) * ($1 - mb) }).squareRoot() + 1e-12)
     }
 
     /// How much each of the twelve notes stands out above `lowest` Hz in audio sampled at about 5500 Hz; nil: too short.
-    static func notes(_ wave: DJSamples, rate: Double, lowest: Double = 110, step: Int = 4096) -> [Double]? {
+    /// `held`: only what stands far above its surroundings, as a note does and a drum does not. `each`: those of every moment, as loud as they are.
+    static func notes(_ wave: DJSamples, rate: Double, lowest: Double = 110, step: Int = 4096, held: Bool = false, each: ((_ at: Double, _ notes: [Double]) -> Void)? = nil) -> [Double]? {
         let size = 4096, bins = size / 2
         guard wave.count > size * 8, let fft = vDSP.FFT(log2n: 12, radix: .radix2, ofType: DSPSplitComplex.self) else { return nil }
         let window = vDSP.window(ofType: Float.self, usingSequence: .hanningDenormalized, count: size, isHalfWindow: false)
@@ -268,13 +290,19 @@ struct DJCues {
             guard top > 1e-6 else { continue }
             var notes = [Double](repeating: 0, count: 12)
             for b in low...high where power[b] > 0.0025 * top && power[b] > power[b - 1] && power[b] >= power[b + 1] {
+                if held {
+                    let around = (vDSP.sum(power[max(0, b - 20)...max(0, b - 8)]) + vDSP.sum(power[min(bins - 1, b + 8)...min(bins - 1, b + 20)])) / 26
+                    guard power[b] > 8 * around else { continue }
+                }
                 let (l, m, r) = (Double(power[b - 1]).squareRoot(), Double(power[b]).squareRoot(), Double(power[b + 1]).squareRoot())
                 let at = Double(b) + 0.5 * (l - r) / (l - 2 * m + r)
                 let note = 69 + 12 * log2(at * rate / Double(size) / 440), nearest = note.rounded()
                 if abs(note - nearest) < 0.35 { notes[((Int(nearest) % 12) + 12) % 12] += m }
             }
             let sum = notes.reduce(0, +)
-            if sum > 0 { for i in 0..<12 { chroma[i] += notes[i] / sum } }
+            guard sum > 0 else { continue }
+            for i in 0..<12 { chroma[i] += notes[i] / sum }
+            each?(Double(start + size / 2), notes)
         }
         return chroma
     }

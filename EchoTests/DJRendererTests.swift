@@ -309,7 +309,7 @@ final class DJRendererTests: XCTestCase {
         let plan = try await mixer.plan(request), renders = directory.appendingPathComponent("renders")
         let bridge = try await mixer.render(plan, for: request, in: renders)
         // The beats of the plan that was kept, not of the one it may stand in for.
-        XCTAssertTrue(DJMixer.attempts(plan, for: request).contains { $0.recipe == bridge.recipe && $0.beats == bridge.beats })
+        XCTAssertTrue(DJMixer.attempts(plan, among: DJMixer.others(than: plan, for: request)).contains { $0.recipe == bridge.recipe && $0.beats == bridge.beats })
         // One file, nothing half written beside it.
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: renders.path), [bridge.file.lastPathComponent])
         do {
@@ -421,6 +421,170 @@ final class DJRendererTests: XCTestCase {
             // 2 ms: under what makes two kicks at once sound double.
             XCTAssertLessThanOrEqual(abs(heard - own), 88)
         }
+    }
+
+    /// A bass held between the kicks, slowed down 13 % then sped up 20 %: every kick on the curve, the bass as loud all along.
+    func testSpliceKeepsKicksAndBassWhole() throws {
+        let rate = 44_100.0, beat = 18_000, count = 40 * beat
+        let bass = (0..<count).map { Float(0.3 * sin(2 * .pi * 55 * Double($0) / rate)) }
+        var x = bass
+        let places = (0..<40).map { $0 * beat + 2000 }
+        for place in places { for i in 0..<6000 where place + i < count { x[place + i] += Float(sin(Double(i) * 0.03) * exp(-Double(i) / 900)) } }
+        for speed in [0.87, 1.2] {
+            // From its own tempo to the other over 20 beats, then held.
+            let ramp = Double(20 * beat)
+            let source = { (t: Double) in 100 + (t < ramp ? t + (speed - 1) * t * t / (2 * ramp) : ramp * (1 + speed) / 2 + (t - ramp) * speed) }
+            let length = Int(32 * Double(beat) / max(1, speed))
+            let y = DJStretch.splice([DJSamples(x)], count: length, beats: places, rate: rate, source: source)[0]
+            func rise(_ x: [Float], near at: Int) -> Int? { (at - 600..<at + 600).first { abs(x[$0]) > 0.6 }.map { $0 - at } }
+            let heard = [Float](y), low = DJEffects.low(y, cutoff: 80, rate: rate)
+            XCTAssertEqual(Array(heard[..<2000]), Array(x[100..<2100]))
+            for place in places[1...] {
+                let at = (0..<length).first { source(Double($0)) >= Double(place) } ?? length
+                guard at + beat < length else { break }
+                let own = try XCTUnwrap(rise(x, near: place)), new = try XCTUnwrap(rise(heard, near: at))
+                // Half a millisecond, and one sample for each rounding.
+                XCTAssertEqual(new, own, accuracy: 24, "\(speed) at \(place)")
+                // In the second half of the beat, the bass alone: by pieces of two periods.
+                for from in stride(from: at + beat / 2, to: at + beat * 3 / 4, by: 1604) {
+                    XCTAssertEqual(DJEffects.dB(DJEffects.energy(low, from, from + 1604)), -13.5, accuracy: 1.2, "\(speed) at \(from)")
+                }
+            }
+        }
+    }
+
+    /// 13 % apart: the two change tempo together, kick on kick, then play as one, and the outgoing leaves.
+    func testTwoTracksMeetAcrossAWideGap() throws {
+        let folder = Self.tracks.appendingPathComponent("meeting")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let out = try DJFixture(bpm: 150, beats: 360, kicks: [0..<32, 64..<360], drop: 64, note: 55, isKnown: true, shaker: 0.7, in: folder, name: "fast")
+        let inc = try DJFixture(bpm: 130, beats: 280, kicks: [0..<280], drop: 64, note: 55, isKnown: true, in: folder, name: "slow")
+        let (plan, request) = try plan((out, inc), .meeting), match = try XCTUnwrap(plan.match)
+        let made = try DJRenderer.mix(plan, request: request, outgoing: DJReader(request.outgoing), incoming: DJReader(request.incoming)), bridge = made.1
+        var take = made.0
+        // These two repeat themselves to the sample, and any change is their greatest. Music moves by 3 to 6 dB from two bars to the next.
+        for track in [\DJPlan.outgoing, \DJPlan.incoming] { for n in take.plan[keyPath: track].bands.indices { take.plan[keyPath: track].bands[n] = take.plan[keyPath: track].bands[n].map { $0 - [0, 3, 0, 6, 0, 4, 0, 5][n / 8 % 8] } } }
+        XCTAssertEqual(DJCheck.faults(take), [])
+        let clock = take.clock, rate = clock.rate, sides = [take.outgoing, take.incoming].map { DJAttacks($0, rate: rate) }
+        XCTAssertGreaterThan(take.slid.count, 20)
+        // On each beat of the slide, both of them, as soon as more than the click of the incoming is let through.
+        for beat in stride(from: -Double(match.entry) + 16, to: 0, by: 1) {
+            let at = clock.sample(beat) + Double(take.drop), a = try XCTUnwrap(sides[0].near(at, within: 0.02 * rate)), b = try XCTUnwrap(sides[1].near(at, within: 0.02 * rate))
+            XCTAssertEqual(a, b, accuracy: 0.004 * rate, "\(beat)")
+        }
+        // From one tempo to the other, there and back.
+        XCTAssertEqual(clock.sample(-45) - clock.sample(-46), out.track.beat * rate, accuracy: 2)
+        XCTAssertEqual(clock.sample(-1) - clock.sample(-2), inc.track.beat * rate, accuracy: 0.01)
+        for beat in stride(from: -60.0, to: 20, by: 0.7) { XCTAssertEqual(clock.beats(at: clock.sample(beat)), beat, accuracy: 1e-6) }
+        // The title changes on the drop; the incoming's own file goes on from there, and the time shown never goes back.
+        XCTAssertEqual(bridge.drop + bridge.shift, plan.drop, accuracy: 0.0001)
+        let shown = stride(from: 0, to: bridge.drop, by: 0.5).map { bridge.outgoingTime(atItem: $0) }
+        XCTAssertTrue(zip(shown, shown.dropFirst()).allSatisfy { $0 <= $1 })
+        XCTAssertLessThanOrEqual(bridge.verbatim, plan.longestBridge)
+        func level(_ x: DJSamples, _ from: Double, _ to: Double) -> Double {
+            DJEffects.dB(DJEffects.energy(x, take.drop + Int(clock.sample(from)), take.drop + Int(clock.sample(to))))
+        }
+        XCTAssertGreaterThan(level(take.outgoing, 0, Double(match.ride) / 2), -50)
+        XCTAssertLessThan(level(take.outgoing, Double(match.ride) + 1, 38), -80)
+
+        // Nothing sinks on the way there, though the incoming is softer.
+        for gain in [Float(1.2), 1.6] {
+            let louder = DJRequest(outgoing: request.outgoing, incoming: request.incoming, earliestExit: 0, outgoingGain: gain, incomingGain: 1, seed: 2)
+            XCTAssertGreaterThanOrEqual(try DJRenderer.mix(plan, request: louder, outgoing: DJReader(request.outgoing), incoming: DJReader(request.incoming)).0.ride, 0)
+        }
+        XCTAssertGreaterThan(level(take.mix[0], -16, 0), level(take.mix[0], -Double(match.entry) - 8, -Double(match.entry)) - 0.3)
+
+        // Together they are more than either alone; without the outgoing on top, there is no meeting.
+        let moment = try XCTUnwrap(DJPeak.moment(take.mix, incoming: take.incoming, usual: take.usual, plan: take.plan, clock: clock, drop: take.drop))
+        XCTAssertGreaterThanOrEqual(moment.louder, 0)
+        XCTAssertNil(moment.fault)
+        var alone = take
+        for c in 0..<2 { for i in take.drop..<take.seam { alone.mix[c][i] = take.incoming[i] } }
+        XCTAssertTrue(DJCheck.faults(alone).contains { $0.contains(DJPeak.lostBeat) || $0.hasPrefix("the meeting ") }, "\(DJCheck.faults(alone))")
+        // Gone halfway: it is the whole ride that counts.
+        var short = take
+        for c in 0..<2 { for i in take.drop + Int(clock.sample(Double(match.ride) / 2))..<take.seam { short.mix[c][i] = take.incoming[i] } }
+        XCTAssertTrue(DJCheck.faults(short).contains { $0.contains(DJPeak.lostBeat) || $0.hasPrefix("the meeting ") }, "\(DJCheck.faults(short))")
+        // The same notes up to the drop, others once both are at full level: most keys would do better.
+        var astray = take
+        func chord(_ notes: [Double], _ i: Int) -> Float { notes.reduce(0) { $0 + 0.1 * Float(sin(2 * .pi * $1 * Double(i) / rate)) } }
+        for i in 0..<take.seam {
+            astray.outgoing[i] = chord([440, 523.25, 659.26], i)
+            astray.incoming[i] = i < take.drop ? astray.outgoing[i] : chord([493.88, 587.33, 739.99, 783.99], i)
+        }
+        XCTAssertTrue(DJCheck.faults(astray).contains { $0.contains("other keys would do better") }, "\(DJCheck.faults(astray))")
+        // One note in common once at full level, and hardly a better key: refused, however well they agreed on the way in.
+        for i in take.drop..<take.seam { astray.incoming[i] = chord([415.3, 440, 466.16, 493.88], i) }
+        XCTAssertTrue(DJCheck.faults(astray).contains { $0.contains("at full level") }, "\(DJCheck.faults(astray))")
+        // One bar of it 3.5 dB down: a hole, however full the rest.
+        var hole = take
+        for c in 0..<2 { for i in take.drop + Int(clock.sample(8))..<take.drop + Int(clock.sample(12)) { hole.mix[c][i] *= 0.67 } }
+        XCTAssertTrue(DJCheck.faults(hole).contains { $0.contains("under the beat at 8") }, "\(DJCheck.faults(hole))")
+        // What was softer and duller before the bass changes hands: the moment shows.
+        var plain = take
+        for c in 0..<2 { let low = DJEffects.low(DJSamples(take.mix[c][..<take.drop]), cutoff: 900, rate: rate); for i in 0..<take.drop { plain.mix[c][i] = low[i] * 0.6 } }
+        XCTAssertLessThanOrEqual(try XCTUnwrap(DJCheck.step(take)), DJCheck.mostStep)
+        XCTAssertTrue(DJCheck.faults(plain).contains { $0.contains("the hand-over shows") }, "\(DJCheck.faults(plain))")
+        // Half of it 3 dB lower just as the bass changes hands: heard too.
+        var sagging = take
+        let eight = take.drop..<take.drop + Int(clock.sample(8))
+        for c in 0..<2 { for i in eight { sagging.mix[c][i] *= 0.7 } }
+        XCTAssertTrue(DJCheck.faults(sagging).contains { $0.contains("lost at the hand-over") }, "\(DJCheck.faults(sagging))")
+
+        // One that lands from nowhere, one that has already gone, and a kick beside the other: heard.
+        let entry = take.drop + Int(clock.sample(-10)), ride = take.drop + Int(clock.sample(2))
+        var sudden = take, gone = take, late = take
+        vDSP.clear(&sudden.incoming[..<entry])
+        XCTAssertTrue(DJCheck.faults(sudden).contains { $0.contains("only before it leads") }, "\(DJCheck.faults(sudden))")
+        vDSP.clear(&gone.outgoing[ride...])
+        XCTAssertTrue(DJCheck.faults(gone).contains { $0.contains("the outgoing gone") }, "\(DJCheck.faults(gone))")
+        let shift = Int(0.012 * rate)
+        for i in stride(from: take.drop - 1, through: shift, by: -1) { late.incoming[i] = late.incoming[i - shift] }
+        XCTAssertTrue(DJCheck.faults(late).contains { $0.contains("ms apart") }, "\(DJCheck.faults(late))")
+    }
+
+    /// As loud as the louder of the two at least, plainly over what was playing, and more in one way without losing the other.
+    func testAMeetingMustBeAPeak() {
+        func fault(_ louder: Double, _ hits: Double, _ fuller: Double, risen: Double = 0.7) -> String? { DJPeak.Moment(louder: louder, hits: hits, fuller: fuller, risen: risen).fault }
+        XCTAssertNil(fault(0, 0.13, 0))
+        // Flat: no louder than the outgoing already was, but for what nobody hears.
+        XCTAssertTrue(try XCTUnwrap(fault(0.4, 0.2, 3, risen: 0.4)).contains("hardly over the outgoing"))
+        XCTAssertNil(fault(0.8, -0.2, 0.5))
+        XCTAssertTrue(try XCTUnwrap(fault(-0.1, 1, 3)).contains("under one track alone"))
+        XCTAssertTrue(try XCTUnwrap(fault(2, 0.1, 0.4)).contains("adds nothing"))
+        XCTAssertTrue(try XCTUnwrap(fault(1, -0.9, 3)).contains(DJPeak.lostBeat))
+        XCTAssertTrue(try XCTUnwrap(fault(1, 1, -2)).contains("duller"))
+    }
+
+    /// The outgoing on top comes up until the two stand over either alone, and gives way on the kicks rather than the beat.
+    func testTheOutgoingIsTurnedUpWhereTheyMeet() throws {
+        let rate = 22_050.0, clock = DJClock(rate: rate, beat: 9000), drop = 48 * 9000, count = drop + 40 * 9000 + 4500
+        var random = DJRandom(3)
+        let noise = (0..<count).map { _ in Float(random.unit() - 0.5) }
+        // Alone, together, alone; the outgoing much too low once it rides.
+        func mix(_ riding: Float, _ from: Int) -> [DJSamples] { let x = (0..<count).map { i in noise[i] * 0.5 + (i >= drop && i < drop + 16 * 9000 ? noise[(i + from) % count] * riding : 0) }; return [DJSamples(x), DJSamples(x)] }
+        var made = mix(0.1, 5000), stems = [DJSamples(zeros: count), made[0], [], []]
+        var riding = [DJSamples]()
+        for _ in 0..<2 { riding.append(DJSamples((0..<16 * 9000).map { noise[(drop + $0 + 5000) % count] * 0.1 })) }
+        let plan = DJPlan(recipe: .meeting, drop: 64 * 60 / 150, target: 64 * 60 / 150, beats: 16, rampBeats: 16, exit: 0, outgoing: try Self.pair.get().outgoing.track,
+                          incoming: try Self.pair.get().incoming.track, seed: 1, match: DJMatch(entry: 16, ride: 16, loop: 0, fit: 1))
+        func louder(_ x: [DJSamples]) throws -> Double { try XCTUnwrap(DJPeak.moment(x, incoming: stems[1], usual: -90, plan: plan, clock: clock, drop: drop)).louder }
+        let before = try louder(made)
+        DJPeak.balance(&made, &stems, &riding, usual: -90, under: 2, plan: plan, clock: clock, drop: drop)
+        XCTAssertGreaterThan(try louder(made), before + 0.2)
+        XCTAssertLessThanOrEqual(try louder(made), DJPeak.wanted + 0.1)
+        // Nothing before the drop has moved.
+        XCTAssertEqual(Array(made[0][..<drop]), Array(mix(0.1, 5000)[0][..<drop]))
+    }
+
+    /// A semitone up at the same speed: every kick where it was, the notes 6 % higher.
+    func testTunedMovesThePitchAlone() throws {
+        let rate = 44_100.0, count = 300_000
+        let x = DJSamples((0..<count).map { Float(0.4 * sin(2 * .pi * 440 * Double($0) / rate)) }), up = pow(2, 1 / 12.0)
+        let y = DJStretch.tuned([x], count: 250_000, attacks: stride(from: 2000, to: count, by: 17_000).map { $0 }, wide: nil, pitch: { _ in up }) { $0 + 4096 }[0]
+        XCTAssertEqual(y.count, 250_000)
+        let part = Array(y[50_000..<200_000]), crossings = zip(part, part.dropFirst()).count { $0 < 0 && $1 >= 0 }
+        XCTAssertEqual(Double(crossings) * rate / Double(part.count), 440 * up, accuracy: 3)
     }
 
     // MARK: Helpers

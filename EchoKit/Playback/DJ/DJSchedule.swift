@@ -94,8 +94,10 @@ public enum DJSchedule {
     }
 
     /// Bytes a transition may take: the rest of the incoming track and the
-    /// longest bridge, 16-bit stereo, at the incoming's sample rate.
-    public static func bytes(incomingDuration: Double, sampleRate: Double) -> Int64 { Int64((incomingDuration + 60) * sampleRate * 4) }
+    /// bridge (`DJPlan.longestBridge`), 16-bit stereo, at the incoming's sample rate.
+    public static func bytes(incomingDuration: Double, bridge: Double = 60, sampleRate: Double) -> Int64 {
+        Int64((incomingDuration + max(60, bridge)) * sampleRate * 4)
+    }
     /// Free space left to the system on top of it.
     public static let spareBytes: Int64 = 200 << 20
 

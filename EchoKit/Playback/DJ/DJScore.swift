@@ -279,6 +279,59 @@ enum DJScore {
             return [out, build, DJLane(deck: .voice, cuts: words, gain: DJCurve(leaves ? [(first, -4), (-16, -6), (-4, -11)] : [(first, -6), (-n / 2, -4), (-8, -3)]),
                                        highPass: DJCurve(leaves ? [(first, 200), (-16, 300), (-4, 600)] : [(first, 350), (-n / 2, 200)]),
                                        sends: [DJSend(from: first, to: -1, until: 0, delay: 0.75, feedback: leaves ? 0.6 : 0.5, level: leaves ? -5 : -8, lowCut: 300)])]
+
+        // Two tracks that turn out to be one: the next one's beat slips under the kick they know, takes the bass
+        // at the turn of the phrase, and what they knew rides on it, then goes away piece by piece.
+        case .meeting:
+            guard let match = plan.match else { return [] }
+            let entry = -Double(match.entry), ride = Double(match.ride), own = { (b: Double) in match.bars(at: Int(b)).map { plan.body(Double($0), 8) } ?? plan.body(b, 8) }
+            let struck = plan.kicks(in: -match.entry..<0) + (0..<match.ride).map(Double.init).filter(plan.answers)
+            // Who is not leading makes way for each kick of the other, as under a compressor: they breathe together.
+            func under(_ points: [(Double, Double)], from: Double = -.infinity, to: Double = .infinity) -> DJCurve {
+                func level(_ b: Double) -> Double {
+                    guard let next = points.firstIndex(where: { $0.0 > b }), next > 0 else { return points[b < points[0].0 ? 0 : points.count - 1].1 }
+                    let a = points[next - 1], z = points[next]
+                    return a.1 + (z.1 - a.1) * (b - a.0) / (z.0 - a.0)
+                }
+                let dips = struck.filter { $0 >= from && $0 < to }
+                    .flatMap { b in [(-0.05, 0.0), (0, -5), (0.12, -5), (0.35, 0)].map { (b + $0.0, level(max(from, b + $0.0)) + $0.1) } }
+                let kept = points.filter { p in !struck.contains { $0 >= from && $0 < to && $0 - 0.05 < p.0 && p.0 < $0 + 0.35 } || p.0 == from || p.0 == to }
+                return DJCurve((kept + dips).enumerated().sorted { ($0.element.0, $0.offset) < ($1.element.0, $1.offset) }.map(\.element))
+            }
+            // The incoming's melodies against the outgoing's, whatever each has there: from a hint to as much.
+            func over(_ b: Double) -> Double { let x = 1 - b / entry; return x < 0.25 ? -14 + 32 * x : x < 0.6 ? -6 + 12 * (x - 0.25) : -1.8 + 2 * (x - 0.6) }
+            let rise = stride(from: entry, to: -1, by: 8).map { b -> (Double, Double) in
+                let wanted = over(b + 4) + plan.bodies(b, b + 8).outgoing - own(b)
+                return (b + 4, min(6, max(-24, wanted)))
+            }
+            let slid = max(entry, -n)
+            var cuts = (entry < slid ? [DJCut(at: entry, from: entry, beats: slid - entry)] : []) + [DJCut(at: slid, from: slid, beats: tail - slid)]
+            if match.loop != nil { cuts = stride(from: entry, to: 0, by: 8).map { DJCut(at: $0, from: Double(match.source(Int($0))), beats: 8) } }
+            var lead = DJLane(deck: match.loop == nil ? .incoming : .cue, cuts: cuts, gain: under([(entry, rise[0].1 - 6)] + rise + [(0, rise.last!.1), (0, 0)], to: 0),
+                              low: killed(until: 0), highPass: DJCurve([(entry, 350), (max(entry + 1, -n), 180), (0, 150), (0, 20)]))
+            let half = plan.bodies(0, ride / 2), riding = min(0, max(-8, half.incoming - half.outgoing - 3))
+            // It stays whole, or the moment would be over before it is enjoyed: it goes in a bar, two of a long one; at once
+            // where the incoming opens up, thinned out by the filter just before.
+            let pays = plan.pays, going = ride - (ride > 16 && !pays ? 8 : 4)
+            // The basses change hands at once, the melodies over two bars.
+            let ease = min(6, max(0, plan.body(0, 8) - own(-8) - rise.last!.1))
+            let out = DJLane(deck: .outgoing, cuts: [DJCut(at: open, from: open, beats: ride - open)],
+                             gain: under([(0, 0), (ride - 4, 0), (ride, pays ? -1 : -8)], from: 0), low: killed(from: 0),
+                             mid: DJCurve([(0, 0), (8, riding), (going, riding), (ride, pays ? riding : riding - 12)]),
+                             high: DJCurve([(0, 0), (8, riding / 2), (going, riding / 2), (ride, pays ? riding / 2 : riding / 2 - 6)]),
+                             highPass: DJCurve([(0, 20), (0, 150), (going, 250), (ride, pays ? 600 : 1000)]))
+            // A softer phrase of the incoming is held up at the level of its louder ones while the two are together, then let go;
+            // not where it opens up as the outgoing leaves: that step up must be heard, and the outgoing leans into it.
+            var beat = slam
+            let top = pays ? 0 : plan.lift, held = [(0, top), (ride * 3 / 4, top), (ride, 0)]
+            let eased = [(0.0, -ease), (8, 0)]
+            if ease > 0.5 {
+                if match.loop == nil { (lead.mid, lead.high) = (DJCurve([(0, 0)] + eased), DJCurve([(0, 0)] + eased)) } else { (beat.mid, beat.high) = (DJCurve(eased), DJCurve(eased)) }
+            }
+            if top > 0 {
+                if match.loop == nil { lead.gain = DJCurve(lead.gain.points.dropLast().map { ($0.beat, $0.value) } + held) } else { beat.gain = DJCurve(held) }
+            }
+            return match.loop == nil ? [out, lead] : [out, lead, beat]
         }
     }
 
