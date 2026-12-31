@@ -281,6 +281,8 @@ public struct DJRequest: Sendable {
     public var recentBeats: [Int]
     /// Same seed, same transition.
     public var seed: UInt64
+    /// For a render: when it must be over; nil: no hurry.
+    public var deadline: DJDeadline?
 
     public init(outgoing: URL, incoming: URL, earliestExit: Double, entered: Double = 0, outgoingGain: Float = 1,
                 incomingGain: Float = 1, outgoingTrimDB: Float = 0, recent: [DJRecipe] = [], recentBeats: [Int] = [], seed: UInt64 = 0) {
@@ -295,6 +297,22 @@ public struct DJRequest: Sendable {
         self.recentBeats = recentBeats
         self.seed = seed
     }
+}
+
+/// When a render must be over, in the outgoing file's time as it plays on.
+public struct DJDeadline: Sendable {
+    /// Where the outgoing was when this was made.
+    private let now: Double
+    private let since = ContinuousClock.now
+    public var end: Double
+
+    public init(now: Double, end: Double) {
+        self.now = now
+        self.end = end
+    }
+
+    /// Where the outgoing is, if it has not been paused since: it is never further.
+    var time: Double { now + (ContinuousClock.now - since) / .seconds(1) }
 }
 
 /// Why there is no DJ transition: AutoMix takes over.

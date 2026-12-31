@@ -187,7 +187,7 @@ final class DJTransition {
             return true
         case .render:
             guard case .planned(let plan) = state else { return true }
-            return render(plan)
+            return render(plan, now: now, remaining: remaining, answerBy: answerBy)
         case .arm:
             guard case .ready(let plan, let bridge) = state else { return true }
             arm(plan, bridge)
@@ -312,7 +312,7 @@ final class DJTransition {
     }
 
     /// False: refused at once.
-    private func render(_ plan: DJPlan) -> Bool {
+    private func render(_ plan: DJPlan, now: Double, remaining: Double, answerBy: Double) -> Bool {
         guard let mixer, var request else { return false }
         guard !refusesHeat() else { return false }
         let free = (try? directory.resourceValues(forKeys: [.volumeAvailableCapacityKey]))?.volumeAvailableCapacity
@@ -325,6 +325,9 @@ final class DJTransition {
         request.outgoingGain = levels.outgoing
         request.incomingGain = levels.incoming
         self.request = request
+        // If this one is refused, anything that can still be reached.
+        request.earliestExit = max(request.earliestExit, DJSchedule.soonestStandIn(exit: plan.exit, now: now, remaining: remaining, answerBy: answerBy))
+        request.deadline = DJDeadline(now: now, end: DJSchedule.renderEnd(exit: plan.exit, now: now, remaining: remaining, answerBy: answerBy))
         state = .rendering(plan)
         let (directory, wanted) = (directory, request)
         task = Task(priority: .utility) { [weak self] in

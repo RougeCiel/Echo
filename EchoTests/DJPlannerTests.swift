@@ -216,6 +216,74 @@ final class DJPlannerTests: XCTestCase {
         XCTAssertEqual(thrown, 1)
     }
 
+    /// One is ready: it is not lost for the sake of the others, whether their time is seen to be short or runs out on the way.
+    func testAMeetingThatIsReadyIsKeptWhenTimeRunsShort() throws {
+        final class Clock: @unchecked Sendable { var now = 0.0 }
+        func plan(_ ours: Double, exit: Double) -> DJPlan {
+            DJPlan(recipe: .meeting, drop: 30, target: ours, beats: 16, rampBeats: 16, exit: exit, outgoing: out, incoming: inc, seed: 1, match: DJMatch(entry: 32, ride: 16, loop: 0, fit: 1))
+        }
+        /// `takes`: seconds of each render, one after the other; the first rises less than those after it.
+        func made(_ takes: [Double], exits: [Double] = [100, 150, 200], until end: Double) throws -> (kept: Double, heard: Int, thrown: [Double], at: Double) {
+            let clock = Clock(), plans = zip([100.0, 150, 200], exits).map { plan($0, exit: $1) }
+            var heard = 0, thrown: [Double] = []
+            let kept = try DJMixer.best(plans[0], among: Array(plans.dropFirst()), until: end, clock: { clock.now }) { plan in
+                heard += 1
+                for _ in 0..<Int(takes[heard - 1]) {
+                    clock.now += 1
+                    try DJStop.check()
+                }
+                return (plan.target, DJPeak.Moment(louder: 0, hits: 0, fuller: 1, risen: 0.6 + Double(heard) / 100))
+            } discard: { thrown.append($0) }
+            return (kept, heard, thrown, clock.now)
+        }
+        let easy = try made([5, 5, 5], until: 60)
+        XCTAssertEqual(easy.kept, 200)
+        XCTAssertEqual(easy.heard, 3)
+        // No time for another.
+        let short = try made([5, 5, 5], until: 12)
+        XCTAssertEqual(short.kept, 100)
+        XCTAssertEqual(short.heard, 1)
+        // The second takes far longer than the first: stopped, before the player gives up.
+        let slow = try made([5, 50, 5], until: 30)
+        XCTAssertEqual(slow.kept, 100)
+        XCTAssertEqual(slow.heard, 2)
+        XCTAssertEqual(slow.thrown, [])
+        XCTAssertLessThan(slow.at, 30)
+        // The exit of the one that is ready counts too, wherever the others leave.
+        let soon = try made([5, 50, 5], exits: [30, 150, 200], until: 100)
+        XCTAssertEqual(soon.kept, 100)
+        XCTAssertLessThan(soon.at, 30 - DJSchedule.giveUpLead)
+        // One whose exit has gone by in the meantime is not rendered.
+        let clock = Clock()
+        var heard: [Double] = []
+        let last = try DJMixer.best(plan(100, exit: 100), among: [plan(150, exit: 40), plan(200, exit: 90)], until: 92, clock: { clock.now }) { plan in
+            heard.append(plan.target)
+            clock.now += 35
+            guard plan.target == 200 else { throw DJRefusal("meeting: refused") }
+            return (plan.target, DJPeak.Moment(louder: 0, hits: 0, fuller: 1, risen: 1))
+        } discard: { _ in }
+        XCTAssertEqual(last, 200)
+        XCTAssertEqual(heard, [100, 200])
+    }
+
+    /// Once its render is refused, a plan is replaced by all that can still be reached, those that leave sooner than it too.
+    func testWhatStandsInMayLeaveSooner() throws {
+        let asked = request(seed: 3, recent: [.brake]), plans = try DJPlanner.plans(from: out, to: inc, request: asked)
+        let plan = try XCTUnwrap(plans.max { $0.exit < $1.exit }), first = try XCTUnwrap(plans.map(\.exit).min())
+        XCTAssertLessThan(first, plan.exit)
+        let all = DJMixer.others(than: plan, for: asked), sooner = all.filter { $0.exit < plan.exit }
+        XCTAssertFalse(sooner.isEmpty)
+        XCTAssertEqual(sooner.map(\.exit).min() ?? 0, first, accuracy: 0.001)
+        // What leaves later keeps its order, and what suits as much comes before what was heard too often.
+        let later = DJMixer.others(than: plan, for: request(seed: 3, earliest: plan.exit, recent: [.brake]))
+        XCTAssertEqual(all.filter { $0.exit >= plan.exit }, later)
+        XCTAssertFalse(later.contains { $0.exit < plan.exit })
+        XCTAssertEqual(DJMixer.others(than: plan, for: asked), all)
+        // Never one that cannot be reached any more.
+        let reach = (first + plan.exit) / 2, near = DJMixer.others(than: plan, for: request(seed: 3, earliest: reach, recent: [.brake]))
+        XCTAssertGreaterThanOrEqual(near.map(\.exit).min() ?? 0, reach)
+    }
+
     /// Only a render tells the best passage, and what is behind cannot be tried any more: the soonest of the good ones first, never one after which the incoming falls back.
     func testTheSoonestGoodPassageGoesFirst() throws {
         var theirs = Self.played(Self.track(bpm: 156, kicks: [64..<560], drops: [(64, 64)]))
@@ -288,6 +356,24 @@ final class DJPlannerTests: XCTestCase {
         }
         let most = Dictionary(grouping: recent) { $0 }.values.map(\.count).max() ?? 0
         XCTAssertLessThanOrEqual(most, 16)
+    }
+
+    /// The CHANGELOG's rule: three in ten, a fourth only in the place of another, whatever is refused.
+    func testNeverMoreThanFourInTenEvenInThePlaceOfAnother() throws {
+        let thrice: [DJRecipe] = [.bassSwap, .echoOut, .bassSwap, .rollSlam, .bassSwap, .dropSwap]
+        let spare = try DJPlanner.plans(from: out, to: inc, request: request(seed: 1, recent: thrice))
+        XCTAssertNotEqual(spare.first?.recipe, .bassSwap)
+        XCTAssertTrue(spare.contains { $0.recipe == .bassSwap })
+        XCTAssertFalse(try DJPlanner.plans(from: out, to: inc, request: request(seed: 1, recent: thrice + [.bassSwap, .echoOut])).contains { $0.recipe == .bassSwap })
+        // Every render refused but the one heard the most.
+        var recent: [DJRecipe] = []
+        for seed in 0..<60 as Range<UInt64> {
+            let plans = try DJPlanner.plans(from: out, to: inc, request: request(seed: seed, recent: Array(recent.suffix(10))))
+            let kept = try XCTUnwrap(plans.max { a, b in recent.suffix(9).count { $0 == a.recipe } < recent.suffix(9).count { $0 == b.recipe } })
+            recent.append(kept.recipe)
+        }
+        let most = (0...recent.count - 10).map { n in Dictionary(grouping: recent[n..<n + 10]) { $0 }.values.map(\.count).max() ?? 0 }.max()
+        XCTAssertEqual(most, 4)
     }
 
     func testTwoVoicesNeverMeet() throws {

@@ -83,7 +83,8 @@ enum DJPlanner {
 
     /// Every recipe that suits, the chosen one first: the next ones serve when
     /// a render is refused, those heard too often lately last.
-    static func plans(from out: DJTrack, to inc: DJTrack, request: DJRequest, only: DJRecipe? = nil) throws -> [DJPlan] {
+    /// `end`: only those that leave before it.
+    static func plans(from out: DJTrack, to inc: DJTrack, request: DJRequest, only: DJRecipe? = nil, leavingBefore end: Double = .infinity) throws -> [DJPlan] {
         for (track, name) in [(out, "outgoing"), (inc, "incoming")] {
             if let refusal = track.refusal { throw DJRefusal("\(name): \(refusal)") }
             if !DJSchedule.lengths.contains(track.duration) { throw DJRefusal("\(name): \(Int(track.duration)) s long") }
@@ -94,14 +95,16 @@ enum DJPlanner {
         let tempo = DJTempo(from: out, to: inc)
         guard tempo.rate != nil else { throw DJRefusal("tempos too far apart") }
         let deck = Deck(out: out, inc: inc, landings: landings, tempo: tempo, request: request)
-        for first in Set([deck.earliest, min(deck.earliest, deck.soonest)]).sorted(by: >) {
-            let found = pick(deck, exits: deck.exits(from: first), from: first, only: only)
+        for first in Set([deck.earliest, min(deck.earliest, deck.soonest)]).sorted(by: >) where first < end {
+            let found = pick(deck, exits: deck.exits(from: first), from: first, to: end, only: only)
             if !found.isEmpty { return found }
+            // Half of it is still to be heard first, when there is a plan for after that.
+            if end < .infinity { break }
         }
         throw DJRefusal("no recipe suits")
     }
 
-    private static func pick(_ deck: Deck, exits: [Deck.Exit], from first: Double, only: DJRecipe?) -> [DJPlan] {
+    private static func pick(_ deck: Deck, exits: [Deck.Exit], from first: Double, to end: Double, only: DJRecipe?) -> [DJPlan] {
         let request = deck.request
         var random = DJRandom(request.seed)
         var drawn: [(key: Double, plan: DJPlan)] = [], spare: [(key: Double, plan: DJPlan)] = []
@@ -110,7 +113,7 @@ enum DJPlanner {
             var jitter = DJRandom(random.next())
             if let only, only != recipe { continue }
             guard recipe == .meeting || !deck.tempo.glides else { continue }
-            let found = recipe == .meeting ? deck.meetings(from: first) : deck.best(recipe, exits: exits, from: first, random: &jitter)
+            let found = recipe == .meeting ? deck.meetings(from: first, to: end) : deck.best(recipe, exits: exits, from: first, to: end, random: &jitter)
             guard let best = found.first else { continue }
             let often = only == nil ? chance(recipe, after: request.recent) : 1
             var weight = weight(recipe) * best.fit * often
@@ -118,7 +121,7 @@ enum DJPlanner {
             if let last = deck.wasShort, last == (best.plan.length <= 16) { weight *= 0.35 }
             // Largest u^(1/w) first: a weighted draw without replacement.
             if weight > 0 { drawn.append((pow(u, 1 / weight), best.plan)) }
-            guard only != nil || recipe != request.recent.last else { continue }
+            guard only != nil || recipe != request.recent.last && !isWornOut(recipe, after: request.recent) else { continue }
             // Heard too often lately, or another place for the same: better than none.
             for other in found.dropFirst(often > 0 ? 1 : 0) {
                 spare.append((-Double(request.recent.count { $0 == recipe }) - (often > 0 ? 0.5 : 0) + u * 0.4, other.plan))
@@ -144,6 +147,11 @@ enum DJPlanner {
         // After a big gesture, a plain one.
         if last == .doubleDrop || last == .fakeDrop, recipe != .bassSwap, recipe != .rollSlam, recipe != .dropSwap { return 0.1 }
         return recent.suffix(3).contains(recipe) ? 0.3 : 1
+    }
+
+    /// Four in the last nine: not even in the place of another.
+    static func isWornOut(_ recipe: DJRecipe, after recent: [DJRecipe]) -> Bool {
+        recipe != .meeting && recent.suffix(9).count { $0 == recipe } >= 4
     }
 
     struct Landing {
@@ -278,7 +286,7 @@ enum DJPlanner {
         }
 
         /// The best place for that recipe, then the best at another exit.
-        func best(_ recipe: DJRecipe, exits: [Exit], from first: Double, random: inout DJRandom) -> [(plan: DJPlan, fit: Double)] {
+        func best(_ recipe: DJRecipe, exits: [Exit], from first: Double, to end: Double, random: inout DJRandom) -> [(plan: DJPlan, fit: Double)] {
             var all: [(plan: DJPlan, score: Double, fit: Double)] = []
             for landing in landings {
                 let ride = ride(landing.drop)
@@ -297,7 +305,7 @@ enum DJPlanner {
                         guard plan.rampBeats >= 32 else { continue }
                         plan.exit = exit.time - (Double(beats + steady + plan.rampBeats) + DJPlanner.lead) * tempo.beat
                         if recipe == .longBlend { plan.singer = singer(plan, landing.drop) }
-                        guard plan.exit >= first, let fit = fit(plan, exit, landing.drop), cover == 0 || lingers(plan, landing.drop) else { continue }
+                        guard plan.exit >= first, plan.exit < end, let fit = fit(plan, exit, landing.drop), cover == 0 || lingers(plan, landing.drop) else { continue }
                         let turn = wasShort.map { $0 != (beats <= 16) ? 0.4 : 0 } ?? 0
                         all.append((plan, exit.score + level + turn + random.unit() * 0.5 + fit, fit))
                     }
@@ -327,7 +335,7 @@ enum DJPlanner {
         }
 
         /// The best place where the two tracks meet, then the best at another one.
-        func meetings(from first: Double) -> [(plan: DJPlan, fit: Double)] {
+        func meetings(from first: Double, to end: Double) -> [(plan: DJPlan, fit: Double)] {
             guard let meeting = DJMeeting(from: out, to: inc, tempo: tempo) else { return [] }
             var found: [(plan: DJPlan, fit: Double)] = []
             // Those after which the incoming does not fall back come first, whatever the others give.
@@ -335,19 +343,21 @@ enum DJPlanner {
             for place in places.filter({ $0.match.worth.fallen == 0 }) + places.filter({ $0.match.worth.fallen > 0 }) {
                 let shape = place.shape
                 let drop = DJDrop(time: inc.time(ofBeat: Double(place.theirs)), breakBeats: 0, kickBeats: 32, level: 0), target = out.time(ofBeat: Double(place.ours))
+                let exit = target - (Double(shape.steady + shape.ramp) + DJPlanner.lead) * tempo.beat
+                guard exit < end else { continue }
                 // Its render may be refused for either track's passage: another of both, or at least another way in.
                 let same = found.filter { abs($0.plan.target - target) < 1 && abs($0.plan.drop - drop.time) < 1 && $0.plan.match?.ride == place.match.ride }
                 guard !same.contains(where: { $0.plan.match?.tune == place.match.tune && $0.plan.match?.entry == place.match.entry }), same.count < 3 else { continue }
                 guard found.count(where: { abs($0.plan.drop - drop.time) < 1 }) < 8, found.count(where: { abs($0.plan.target - target) < 1 }) < 8 else { continue }
                 guard drop.time >= 0, ride(drop) > DJPlanner.deepestRide - 1 else { continue }
                 found.append((DJPlan(recipe: .meeting, drop: drop.time, target: target, beats: shape.steady, rampBeats: shape.ramp,
-                                     exit: target - (Double(shape.steady + shape.ramp) + DJPlanner.lead) * tempo.beat, outgoing: out, incoming: inc,
+                                     exit: exit, outgoing: out, incoming: inc,
                                      seed: request.seed, match: place.match), max(0.1, place.match.fit)))
                 if found.count == 24 { break }
             }
             func holds(_ x: (plan: DJPlan, fit: Double)) -> Bool { x.plan.match?.worth.fallen == 0 }
-            // What stands in for a plan never leaves sooner than it (`DJMixer.attempts`), and only a render tells which place is the best:
-            // the soonest of those worth trying goes first, the others are still ahead.
+            // Once a plan is about to be rendered, only what is still ahead can stand in for it, and only a render tells which place is the best:
+            // the soonest of those worth trying goes first.
             if let best = found.first, let first = found.indices.filter({ holds(found[$0]) == holds(best) && found[$0].fit >= best.fit / 3 }).min(by: { found[$0].plan.target < found[$1].plan.target }) {
                 found.insert((found.remove(at: first).plan, best.fit), at: 0)
             }

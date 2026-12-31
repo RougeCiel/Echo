@@ -213,6 +213,22 @@ final class DJPlayerTests: XCTestCase {
         XCTAssertEqual(step(.ready(exit: 200), 197.1), .missed)
     }
 
+    /// What may stand in for a plan: the same wherever the player's one-second look falls, and never sooner than it can be ready.
+    func testStandInsAreThoseStillAhead() {
+        func soonest(_ now: Double, exit: Double = 200, of duration: Double = 400) -> Double {
+            DJSchedule.soonestStandIn(exit: exit, now: now, remaining: duration - now, answerBy: DJSchedule.window)
+        }
+        XCTAssertEqual(soonest(125), 147)
+        XCTAssertEqual(soonest(125.99), 147)
+        // Asked for late: from there on.
+        XCTAssertEqual(soonest(170), 190)
+        // An exit near the end is rendered long before it: more is still ahead.
+        XCTAssertEqual(soonest(235.5, exit: 380), 257)
+        // Given up when the player's step says so.
+        XCTAssertEqual(DJSchedule.renderEnd(exit: 200, now: 125, remaining: 275, answerBy: DJSchedule.window), 192)
+        XCTAssertEqual(DJSchedule.renderEnd(exit: 380, now: 235, remaining: 165, answerBy: DJSchedule.window), 275)
+    }
+
     func testAnOutputPreparedFurtherAheadIsArmedEarlier() {
         XCTAssertEqual(DJSchedule.armLead(tapLead: 0.1), 6)
         XCTAssertEqual(DJSchedule.startLead(tapLead: 0.1), 2.5)

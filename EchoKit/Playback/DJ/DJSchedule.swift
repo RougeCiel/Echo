@@ -79,6 +79,18 @@ public enum DJSchedule {
         }
     }
 
+    /// When the render of a plan that leaves at `exit` is given up by `step`.
+    public static func renderEnd(exit: Double, now: Double, remaining: Double, answerBy: Double) -> Double {
+        min(exit - giveUpLead, now + remaining - answerBy)
+    }
+
+    /// The soonest exit of what may stand in for that plan, its render starting now. On time, it does not depend on
+    /// which moment of that second it is: the same two tracks have the same stand-ins.
+    public static func soonestStandIn(exit: Double, now: Double, remaining: Double, answerBy: Double) -> Double {
+        let due = min(exit - renderLead, now + remaining - answerBy - renderMargin)
+        return (now < due + 2 ? due + 2 : now) + planLead
+    }
+
     /// Why these two tracks have no DJ transition, known before any analysis; nil: they may.
     /// `duration`: 0 when unknown (the analysis tells).
     public static func refusal(outgoing: Track, outgoingFile: URL, outgoingDuration: Double,

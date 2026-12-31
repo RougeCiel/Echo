@@ -37,7 +37,8 @@ public struct DJMixer: DJMixing {
         guard DJSamples.hasRoom(Self.room) else { throw DJRefusal("no memory") }
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         return try await Task.detached(priority: .utility) { [plan] in
-            try Self.best(plan, among: Self.others(than: plan, for: request)) { candidate in
+            let deadline = request.deadline
+            return try Self.best(plan, among: Self.others(than: plan, for: request), until: deadline?.end ?? .infinity, clock: { deadline?.time ?? Self.noHurry }) { candidate in
                 try Task.checkCancellation()
                 var moment: DJPeak.Moment?
                 var bridge = try autoreleasepool {
@@ -52,26 +53,45 @@ public struct DJMixer: DJMixing {
     }
 
     /// The first of the plan and its stand-ins whose render is let through. A meeting that is good without being plainly
-    /// a peak is kept while two others at most are heard: only a render tells which is the strongest.
-    static func best<Made>(_ plan: DJPlan, among others: [DJPlan], render: (DJPlan) throws -> (Made, DJPeak.Moment?), discard: (Made) -> Void) throws -> Made {
+    /// a peak is kept while two others at most are heard: only a render tells which is the strongest. It is what plays if
+    /// time runs short. `clock`: where the outgoing is, `end`: where it is when no render is waited for any more.
+    static func best<Made>(_ plan: DJPlan, among others: [DJPlan], until end: Double = .infinity, clock: @escaping @Sendable () -> Double = { noHurry },
+                           render: (DJPlan) throws -> (Made, DJPeak.Moment?), discard: (Made) -> Void) throws -> Made {
         var refusals: [String] = [], left = attempts(plan, among: others), tried = 0
-        var kept: (made: Made, strength: Double)?
+        var kept: (made: Made, strength: Double, end: Double)?, longest = 0.0
+        /// When a render of it must be over, for the player to have it in time.
+        func due(_ plan: DJPlan) -> Double { min(end, plan.exit - DJSchedule.giveUpLead) - margin }
         do {
             while !left.isEmpty {
-                let candidate = left.removeFirst()
+                let candidate = left.removeFirst(), start = clock()
+                // One is ready: another is heard only if there is time for it, and dropped if it takes longer than thought.
+                let limit = kept.map { min($0.end, due(candidate)) } ?? .infinity
+                if kept != nil, start + 1.5 * longest >= limit { continue }
+                if kept == nil, tried > 0, start >= candidate.exit - DJSchedule.giveUpLead {
+                    refusals.append("\(candidate.recipe.rawValue): too late for it")
+                    continue
+                }
                 tried += 1
                 do {
-                    let (made, moment) = try render(candidate)
+                    let (made, moment) = try DJStop.$isLate.withValue({ clock() >= limit }) { try render(candidate) }
+                    longest = max(longest, clock() - start)
+                    if kept == nil, clock() > candidate.exit - DJSchedule.armLatest {
+                        discard(made)
+                        throw DJRefusal("\(candidate.recipe.rawValue): ready too late")
+                    }
                     guard let moment else { return made }
                     if kept == nil { left = rivals(of: candidate, among: others, most: most - tried) }
                     if let last = kept, last.strength >= moment.strength { discard(made) } else {
                         if let kept { discard(kept.made) }
-                        kept = (made, moment.strength)
+                        kept = (made, moment.strength, due(candidate))
                     }
                     if moment.risen >= DJPeak.clear { break }
                 } catch let refusal as DJRefusal {
+                    longest = max(longest, clock() - start)
                     refusals.append(refusal.description)
                     if kept == nil { left = Self.others(left, after: candidate, refused: refusal.description) }
+                } catch is CancellationError where kept != nil && clock() >= limit {
+                    break
                 }
             }
         } catch {
@@ -86,12 +106,21 @@ public struct DJMixer: DJMixing {
     /// Renders for one transition, at most.
     static let most = 6
 
-    /// All that could be played in the place of a plan, never sooner than the exit announced.
+    /// Seconds between the last moment for a render and the one it is given up at: the player looks once a second.
+    private static let margin = 2.0
+    /// The clock of a render nobody waits for.
+    static let noHurry = -Double.greatestFiniteMagnitude
+
+    /// All that could be played in the place of a plan: what leaves with it or later, then what leaves sooner but not
+    /// before the request's `earliestExit`; those heard too often lately after all that suit.
     static func others(than plan: DJPlan, for request: DJRequest) -> [DJPlan] {
         var later = request
         later.earliestExit = max(request.earliestExit, plan.exit)
-        let others = (try? DJPlanner.plans(from: plan.outgoing, to: plan.incoming, request: later)) ?? []
-        return others.filter { $0.recipe != plan.recipe || abs($0.target - plan.target) > 1 || $0.drop != plan.drop || $0.match?.entry != plan.match?.entry || $0.match?.lead != plan.match?.lead || $0.match?.tune != plan.match?.tune }
+        let after = (try? DJPlanner.plans(from: plan.outgoing, to: plan.incoming, request: later)) ?? []
+        let before = (try? DJPlanner.plans(from: plan.outgoing, to: plan.incoming, request: request, leavingBefore: plan.exit)) ?? []
+        func suits(_ other: DJPlan) -> Bool { DJPlanner.chance(other.recipe, after: request.recent) > 0 }
+        let first = after.prefix(while: suits)
+        return (first + before.filter(suits) + after.dropFirst(first.count) + before.filter { !suits($0) }).filter { $0.recipe != plan.recipe || abs($0.target - plan.target) > 1 || $0.drop != plan.drop || $0.match?.entry != plan.match?.entry || $0.match?.lead != plan.match?.lead || $0.match?.tune != plan.match?.tune }
     }
 
     /// The plan, then what stands in for it if its render is refused.
@@ -125,6 +154,13 @@ public struct DJMixer: DJMixing {
         }
         return left
     }
+}
+
+/// Whether the render under way is still wanted.
+enum DJStop {
+    /// Its time is over, and another is ready.
+    @TaskLocal static var isLate: @Sendable () -> Bool = { false }
+    static func check() throws { if Task.isCancelled || isLate() { throw CancellationError() } }
 }
 
 private extension Task where Failure == Error {

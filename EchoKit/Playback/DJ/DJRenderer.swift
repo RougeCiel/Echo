@@ -49,7 +49,7 @@ final class DJReader {
         // An MP3's first samples after a seek are wrong: read, then thrown away.
         file.framePosition = AVAudioFramePosition(max(0, min(from - 4608, Int(file.length))))
         while file.framePosition < file.length, file.framePosition < to {
-            if Task.isCancelled { throw CancellationError() }
+            try DJStop.check()
             let at = Int(file.framePosition)
             // The announced length may be a little too long: the real end shows as an error or nothing. A damaged spot too, but sooner.
             guard (try? file.read(into: buffer, frameCount: AVAudioFrameCount(min(1 << 16, Int(file.length) - at)))) != nil, buffer.frameLength > 0 else {
@@ -257,7 +257,7 @@ enum DJRenderer {
         let opening = clock.beats(at: Double(start))
         let lanes = DJScore.lanes(plan, open: opening, roll: plan.recipe == .loopRide ? plan.ride : plan.roll, phrase: voice?.phrase)
         for lane in lanes {
-            if Task.isCancelled { throw CancellationError() }
+            try DJStop.check()
             guard let first = lane.cuts.map(\.at).min(), let final = lane.cuts.map({ $0.at + $0.beats }).max() else { continue }
             let a = max(start, Int(clock.sample(first)) - 512), b = min(seam, Int(clock.sample(max(final, lane.sends.map(\.until).max() ?? final))) + 512)
             for c in 0..<2 {
@@ -352,7 +352,7 @@ enum DJRenderer {
         let ours = singer == .outgoing, rate = clock.rate, half = Int(rate / 2), speed = ours ? tempo.rate ?? 1 : 1, beat = clock.beat * speed
         for clip in ours ? DJPlanner.reminders(plan, entered: entered) : DJPlanner.phrases(plan.incoming) {
             // Told to stop: not for want of a voice.
-            if Task.isCancelled { throw CancellationError() }
+            try DJStop.check()
             let beats = clip.beats * (ours ? plan.outgoing.beat / tempo.beat : 1)
             let window = try reader.read(Int(clip.start * rate) - half, Int(beats * beat) + 3 * half, at: rate)
             guard var take = try? DJVoice.prepare(window, clip: DJClip(start: clip.start, beats: beats, score: clip.score), beat: beat, rate: rate, ringing: ours) else { continue }
