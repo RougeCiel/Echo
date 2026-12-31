@@ -27,7 +27,7 @@ public enum DJAnalyzer {
         let floor = cues.groove * 1e-4, audible = stride(from: 0, to: e.count, by: 50).filter {
             vDSP.mean(e.full[$0..<min(e.count, $0 + 50)]) > floor
         }
-        return DJTrack(
+        var track = DJTrack(
             sampleRate: e.sampleRate, duration: e.duration, musicStart: Double(audible.first ?? 0) / e.rate,
             musicEnd: min(e.duration, Double((audible.last ?? e.count) + 50) / e.rate), bpm: grid.bpm, firstBeat: grid.first,
             refusal: grid.refusal ?? (cues.kick.contains(true) ? nil : "no kick"), drops: drops, kick: cues.kick,
@@ -35,13 +35,37 @@ public enum DJAnalyzer {
             level: cues.level.map { rounded(djDecibels($0)) }, vocal: cues.vocal.map(rounded), groove: rounded(djDecibels(cues.groove)),
             peak: e.peak, phrases: cues.phrases(), hooks: cues.hooks(drops), key: cues.key(),
             anchors: grid.anchors, voiceless: heard == nil, notes: cues.notes(), rhythm: cues.rhythm())
+        track.attacks = try attacks(track, DJReader(url))
+        return track
+    }
+
+    /// Where its kicks strike, for `DJTrack.attacks`.
+    private static func attacks(_ track: DJTrack, _ reader: DJReader) throws -> Data {
+        let rate = reader.rate, count = track.kick.count
+        var found = Data(repeating: 255, count: 4 * count)
+        // 64 beats at a time, for the memory.
+        for first in stride(from: 0, to: count, by: 64) where track.kick[first..<min(count, first + 64)].contains(true) {
+            try Task.checkCancellation()
+            let last = min(count, first + 64), from = Int(track.time(ofBeat: Double(first) - 2) * rate)
+            let whole = try reader.read(from, Int(track.time(ofBeat: Double(last) + 2) * rate) - from).mono
+            var thin = whole
+            vDSP.subtract(whole, DJEffects.low(whole, cutoff: 150, rate: rate), result: &thin)
+            for kind in 0..<4 {
+                let heard = DJAttacks(kind < 2 ? whole : thin, rate: rate, click: kind % 2 == 1)
+                for n in first..<last where track.kick[n] {
+                    let at = track.time(ofBeat: Double(n)) * rate - Double(from)
+                    if let near = heard.near(at, within: 0.02 * rate) { found[4 * n + kind] = UInt8(max(0, min(254, (((near - at) / rate * 1000 + 25) * 5).rounded()))) }
+                }
+            }
+        }
+        return found
     }
 
     private static func rounded(_ x: Float) -> Float { (x * 100).rounded() / 100 }
 
     // MARK: Cache
 
-    /// How many analyses are kept, about 55 KB each.
+    /// How many analyses are kept, about 60 KB each.
     static let kept = 100
 
     /// The analysis kept in `directory`, or a new one, then kept.

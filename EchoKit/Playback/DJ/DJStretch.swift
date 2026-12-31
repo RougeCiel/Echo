@@ -127,6 +127,30 @@ enum DJStretch {
 // MARK: Wide gaps
 
 extension DJStretch {
+    /// Moved in time and in pitch apart: played at `pitch` times its speed first, as a turntable
+    /// would, then given the time wanted by `wsola`, or by `splice` when `wide` (its sample rate).
+    static func tuned(_ channels: [DJSamples], count: Int, attacks: [Int], wide: Double?, pitch: (Double) -> Double, source: (Double) -> Double) -> [DJSamples] {
+        // The same moments in the file and once its speed has changed, every 64 samples of output, straight lines between.
+        let step = 64.0, first = -4096.0, n = (count + 8192) / 64 + 2
+        let file = (0..<n).map { source(first + Double($0) * step) }, pitches = (0..<n).map { pitch(first + (Double($0) - 0.5) * step) }
+        var played = [0.0]
+        for i in 1..<n { played.append(played[i - 1] + (file[i] - file[i - 1]) / pitches[i]) }
+        var at = 0
+        func place(_ x: Double, _ from: [Double], _ to: [Double]) -> Double {
+            while at > 0, from[at] > x { at -= 1 }
+            while at < n - 2, from[at + 1] <= x { at += 1 }
+            return to[at] + (x - from[at]) * (to[at + 1] - to[at]) / (from[at + 1] - from[at])
+        }
+        let bent = varispeed(channels, count: Int(played[n - 1]), cutoff: min(1, 1 / (pitches.max() ?? 1))) { place($0, played, file) }
+        let kicks = attacks.map { Int(place(Double($0), file, played)) }
+        let back = { (t: Double) -> Double in
+            let i = min(n - 2, max(0, Int((t - first) / step)))
+            return played[i] + ((t - first) / step - Double(i)) * (played[i + 1] - played[i])
+        }
+        if let wide { return splice(bent, count: count, beats: kicks.filter { $0 > 0 }, rate: wide, source: back) }
+        return wsola(bent, count: count, attacks: kicks, source: back)
+    }
+
     /// Keeps the pitch over a wide change of tempo. A bass note swings slower
     /// than a grain of `wsola` lasts: moved that often, it wavers from 5 % on.
     /// Here the audio runs untouched but for a few cuts between two `beats`

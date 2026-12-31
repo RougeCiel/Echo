@@ -9,7 +9,7 @@ import Foundation
 /// (sample 0 is 0 s, for AVAudioFile as for AVPlayer).
 public struct DJTrack: Codable, Equatable, Sendable {
     /// Raised when the analysis changes: older ones are worked out again.
-    public static let version = 4
+    public static let version = 5
 
     public var version = DJTrack.version
     public var sampleRate: Double
@@ -53,11 +53,14 @@ public struct DJTrack: Codable, Equatable, Sendable {
     public var notes: Data
     /// Four bytes per beat: how sharply something above 600 Hz strikes on each of its sixteenths. Empty: not known.
     public var rhythm: Data
+    /// Four bytes per beat: where its kick strikes around it, by its thump then by its click, whole then without its bass,
+    /// in fifths of a ms from -25 (255: unclear). Empty: not known.
+    public var attacks: Data
 
     public init(sampleRate: Double, duration: Double, musicStart: Double, musicEnd: Double, bpm: Double, firstBeat: Double,
                 refusal: String? = nil, drops: [DJDrop] = [], kick: [Bool] = [], bands: [[Float]] = [], level: [Float] = [],
                 vocal: [Float] = [], groove: Float = 0, peak: Float = 1, phrases: [DJClip] = [], hooks: [DJClip] = [], key: DJKey? = nil,
-                anchors: [DJAnchor] = [], voiceless: Bool = false, notes: Data = Data(), rhythm: Data = Data()) {
+                anchors: [DJAnchor] = [], voiceless: Bool = false, notes: Data = Data(), rhythm: Data = Data(), attacks: Data = Data()) {
         self.sampleRate = sampleRate
         self.duration = duration
         self.musicStart = musicStart
@@ -79,6 +82,7 @@ public struct DJTrack: Codable, Equatable, Sendable {
         self.voiceless = voiceless
         self.notes = notes
         self.rhythm = rhythm
+        self.attacks = attacks
     }
 
     /// Seconds per beat, on average when the tempo sways.

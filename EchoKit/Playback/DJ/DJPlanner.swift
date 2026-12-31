@@ -296,21 +296,21 @@ enum DJPlanner {
         /// The best place where the two tracks meet, then the best at another one.
         func meetings(from first: Double) -> [(plan: DJPlan, fit: Double)] {
             guard let meeting = DJMeeting(from: out, to: inc, tempo: tempo) else { return [] }
-            let shape = DJMeeting.approach(tempo)
             var found: [(plan: DJPlan, fit: Double)] = []
             for place in meeting.places(from: Int((out.beat(at: max(0, first)) - 0.01).rounded(.up))) where place.match.fit >= DJMeeting.least {
+                let shape = place.shape
                 let drop = DJDrop(time: inc.time(ofBeat: Double(place.theirs)), breakBeats: 0, kickBeats: 32, level: 0), target = out.time(ofBeat: Double(place.ours))
                 // Its render may be refused for either track's passage: another of both, or at least another way in.
-                if found.contains(where: { abs($0.plan.target - target) < 1 && (abs($0.plan.drop - drop.time) < 1 || $0.plan.match?.loop == place.match.loop) }) { continue }
-                guard found.count(where: { abs($0.plan.drop - drop.time) < 1 }) < 2 else { continue }
+                if found.contains(where: { abs($0.plan.target - target) < 1 && abs($0.plan.drop - drop.time) < 1 && $0.plan.match?.tune == place.match.tune }) { continue }
+                guard found.count(where: { abs($0.plan.drop - drop.time) < 1 }) < 8, found.count(where: { abs($0.plan.target - target) < 1 }) < 8 else { continue }
                 guard drop.time >= 0, ride(drop) > DJPlanner.deepestRide - 1 else { continue }
                 found.append((DJPlan(recipe: .meeting, drop: drop.time, target: target, beats: shape.steady, rampBeats: shape.ramp,
                                      exit: target - (Double(shape.steady + shape.ramp) + DJPlanner.lead) * tempo.beat, outgoing: out, incoming: inc,
-                                     seed: request.seed, match: place.match), place.match.fit / 0.6))
-                if found.count == 5 { break }
+                                     seed: request.seed, match: place.match), max(0.1, place.match.fit)))
+                if found.count == 24 { break }
             }
             // What stands in for a plan never leaves sooner than it (`DJMixer.attempts`): of the best ones, the soonest goes first.
-            if let best = found.first?.fit, let first = found.indices.filter({ found[$0].fit >= best - 0.17 }).min(by: { found[$0].plan.target < found[$1].plan.target }) {
+            if let best = found.first?.fit, let first = found.indices.filter({ found[$0].fit >= best - 0.1 }).min(by: { found[$0].plan.target < found[$1].plan.target }) {
                 found.insert(found.remove(at: first), at: 0)
             }
             return found
@@ -545,6 +545,13 @@ extension DJPlan {
     func body(_ from: Double, _ count: Int) -> Double {
         let first = Int((incoming.beat(at: drop) + from + 0.01).rounded())
         return incoming.body(Array(first..<first + count)) - incoming.usualLoudness
+    }
+
+    /// How much softer than the incoming usually is the phrase it comes in on in a `meeting`, up to a point, in dB.
+    var lift: Double {
+        guard let match else { return 0 }
+        let n = Int(incoming.beat(at: drop).rounded())
+        return DJMeeting.lift(incoming, n, match.ride)
     }
 
     /// Where the outgoing's recognisable beat is on its own timeline, for `longBlend`; nil: none in phase.

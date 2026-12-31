@@ -59,7 +59,7 @@ enum DJCheck {
         guard clock.before == nil, plan.recipe != .dropSwap else { return [] }
         func at(_ beats: Range<Int>) -> [Double] { plan.kicks(in: beats).map { clock.sample($0) + Double(take.drop) } }
         let meeting = plan.meeting, after = meeting.theirs.map { clock.sample(Double($0)) + Double(take.drop) }
-        let both: Range<Int>? = plan.recipe == .loopRide ? -plan.beats..<(-4) : plan.recipe == .doubleDrop ? 0..<28 : plan.match.map { -plan.beats..<$0.ride * 3 / 4 }
+        let both: Range<Int>? = plan.recipe == .loopRide ? -plan.beats..<(-4) : plan.recipe == .doubleDrop ? 0..<28 : plan.match.map { -max(16, plan.beats)..<$0.ride * 3 / 4 }
         // Where they meet, the incoming may still be in a break of its own.
         let shared = { (beats: Range<Int>) in plan.match == nil ? at(beats) : plan.strikes(in: beats).map { clock.sample($0) + Double(take.drop) } }
         var doubled = 0, compared = both == nil
@@ -263,17 +263,20 @@ enum DJCheck {
         }
         func beside(_ beats: Range<Int>, _ most: Double) -> Int { beats.count { n in sides.allSatisfy { $0[n - first] > -50 } && abs(sides[0][n - first] - sides[1][n - first]) <= most } }
         var faults: [String] = []
-        let heard = beside(-24..<0, 10), after = beside(0..<match.ride, 12)
-        if heard < 16 { faults.append("the incoming heard for \(heard) beats only before it leads") }
+        // Two bars out of three at least, 16 beats when it comes in from afar.
+        let heard = beside(max(first, -24)..<0, 10), after = beside(0..<match.ride, 12)
+        if heard < (match.entry >= 32 ? 16 : match.entry * 2 / 3) { faults.append("the incoming heard for \(heard) beats only before it leads") }
         if after * 2 < match.ride { faults.append("the outgoing gone \(after) beats after") }
         // Bent by more than a hair, never alone for more than two bars.
-        let sliding = first..<(-plan.beats), alone = sliding.count - beside(sliding, 18)
+        let sliding = min(first, -plan.beats)..<(-plan.beats), alone = sliding.count - beside(sliding, 18)
         if DJTempo(from: plan.outgoing, to: plan.incoming).glides, alone > 8 { faults.append("\(alone) beats bent alone") }
         func mean(_ from: Int, _ to: Int) -> Double { 10 * log10(s.loud[max(0, s.index(from))..<s.index(to)].map { pow(10, $0 / 10) }.reduce(0, +) / Double(to - from)) }
-        for bar in stride(from: first, to: match.ride, by: 4) where mean(bar, bar + 4) < take.groove - 2.5 { faults.append(String(format: "%.1f LU under the beat at %d", take.groove - mean(bar, bar + 4), bar)); break }
-        // The peak: as full as what came before it, and as what stays after it.
-        let peak = mean(0, match.ride / 2), least = max(mean(first, -plan.beats), mean(match.ride, last)) - 0.7
-        if peak < least { faults.append(String(format: "the meeting %.1f LU under one track alone", least + 0.7 - peak)) }
+        for bar in stride(from: first, to: match.ride, by: 4) where (bar >= 0 || plan.kicks(in: bar..<bar + 4).count >= 2) && mean(bar, bar + 4) < take.groove - 2.5 { faults.append(String(format: "%.1f LU under the beat at %d", take.groove - mean(bar, bar + 4), bar)); break }
+        // Nobody hears the bass change hands: nothing falls there.
+        let sag = mean(-16, 0) - mean(0, 8)
+        if sag > 0.5 { faults.append(String(format: "%.1f LU lost at the hand-over", sag)) }
+        // The point of it all: more than either track alone.
+        if let fault = DJPeak.moment(take.mix, incoming: take.incoming, plan: plan, clock: clock, drop: take.drop)?.fault { faults.append(fault) }
         return faults
     }
 

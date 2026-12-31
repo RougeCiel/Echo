@@ -258,7 +258,7 @@ enum DJScore {
         // at the turn of the phrase, and what they knew rides on it, then goes away piece by piece.
         case .meeting:
             guard let match = plan.match else { return [] }
-            let entry = -Double(match.entry), ride = Double(match.ride), own = { (b: Double) in match.loop.map { plan.body(Double($0), 8) } ?? plan.body(b, 8) }
+            let entry = -Double(match.entry), ride = Double(match.ride), own = { (b: Double) in match.bars(at: Int(b)).map { plan.body(Double($0), 8) } ?? plan.body(b, 8) }
             let struck = plan.kicks(in: -match.entry..<0) + (0..<match.ride).map(Double.init).filter(plan.answers)
             // Who is not leading makes way for each kick of the other, as under a compressor: they breathe together.
             func under(_ points: [(Double, Double)], from: Double = -.infinity, to: Double = .infinity) -> DJCurve {
@@ -278,17 +278,24 @@ enum DJScore {
                 let wanted = over(b + 4) + plan.bodies(b, b + 8).outgoing - own(b)
                 return (b + 4, min(6, max(-24, wanted)))
             }
-            var cuts = [DJCut(at: entry, from: entry, beats: -n - entry), DJCut(at: -n, from: -n, beats: n + tail)]
-            if let loop = match.loop { cuts = stride(from: entry, to: 0, by: 8).map { DJCut(at: $0, from: Double(loop), beats: 8) } }
-            let lead = DJLane(deck: match.loop == nil ? .incoming : .cue, cuts: cuts, gain: under([(entry, rise[0].1 - 6)] + rise + [(0, rise.last!.1), (0, 0)], to: 0),
-                              low: killed(until: 0), highPass: DJCurve([(entry, 350), (-n, 180), (0, 150), (0, 20)]))
+            let slid = max(entry, -n)
+            var cuts = (entry < slid ? [DJCut(at: entry, from: entry, beats: slid - entry)] : []) + [DJCut(at: slid, from: slid, beats: tail - slid)]
+            if match.loop != nil { cuts = stride(from: entry, to: 0, by: 8).map { DJCut(at: $0, from: Double(match.source(Int($0))), beats: 8) } }
+            var lead = DJLane(deck: match.loop == nil ? .incoming : .cue, cuts: cuts, gain: under([(entry, rise[0].1 - 6)] + rise + [(0, rise.last!.1), (0, 0)], to: 0),
+                              low: killed(until: 0), highPass: DJCurve([(entry, 350), (max(entry + 1, -n), 180), (0, 150), (0, 20)]))
             let half = plan.bodies(0, ride / 2), riding = min(0, max(-8, half.incoming - half.outgoing - 3))
             let out = DJLane(deck: .outgoing, cuts: [DJCut(at: open, from: open, beats: ride - open)],
                              gain: under([(0, 0), (ride - 4, 0), (ride, -8)], from: 0), low: killed(from: 0),
                              mid: DJCurve([(-8, 0), (0, riding), (ride / 2, riding), (ride * 3 / 4, riding - 7), (ride, riding - 14)]),
                              high: DJCurve([(-8, 0), (0, riding / 2), (ride * 3 / 4, riding / 2), (ride, riding / 2 - 8)]),
                              highPass: DJCurve([(0, 20), (0, 150), (ride / 2, 250), (ride * 3 / 4, 500), (ride, 1200)]))
-            return match.loop == nil ? [out, lead] : [out, lead, slam]
+            // A softer phrase of the incoming is held up at the level of its louder ones while the two are together, then let go.
+            var beat = slam
+            let top = plan.lift, held = [(0, top), (ride / 2, top), (ride, 0)]
+            if top > 0 {
+                if match.loop == nil { lead.gain = DJCurve(lead.gain.points.dropLast().map { ($0.beat, $0.value) } + held) } else { beat.gain = DJCurve(held) }
+            }
+            return match.loop == nil ? [out, lead] : [out, lead, beat]
         }
     }
 

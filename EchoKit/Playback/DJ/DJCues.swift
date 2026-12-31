@@ -242,13 +242,13 @@ struct DJCues {
     /// The notes of each beat, for `DJTrack.notes`: those held, not the strikes.
     func notes() -> Data {
         var sums = [[Double]](repeating: [Double](repeating: 0, count: 12), count: count)
-        _ = Self.notes(e.wave, rate: e.waveRate, lowest: 130, step: 1024, held: true) { at, notes in
-            let n = Int(grid.beat(at: at / e.waveRate).rounded(.down))
-            if sums.indices.contains(n) { for i in 0..<12 { sums[n][i] += notes[i] } }
+        // As `DJCheck.notes` hears them: above the bass, each moment having the same say.
+        _ = Self.notes(e.wave, rate: e.waveRate, lowest: 160, step: 1024, held: true) { at, notes in
+            let n = Int(grid.beat(at: at / e.waveRate).rounded(.down)), all = notes.reduce(0, +)
+            if sums.indices.contains(n) { for i in 0..<12 { sums[n][i] += notes[i] / all } }
         }
-        // A loud note at the top of the scale, the rare louder ones with it.
-        let loud = max(1e-9, sums.map { $0.max() ?? 0 }.sorted()[count * 95 / 100])
-        return Data(sums.flatMap { $0.map { UInt8(min(255, 200 * $0 / loud)) } })
+        // Three moments in a beat at most.
+        return Data(sums.flatMap { $0.map { UInt8(min(255, 80 * $0)) } })
     }
 
     /// The strikes on each sixteenth, for `DJTrack.rhythm`: how much louder the 40 ms after it than the 40 before.

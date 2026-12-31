@@ -145,8 +145,10 @@ enum DJRenderer {
         // Its beat as loud as the outgoing's or a hair over: the outgoing is ridden to it, then what is too much is taken off the incoming.
         let ourLevel = try groove(plan.outgoing, outgoing, rate: rate) + DJEffects.dB(base * base)
         let theirLevel = loudness(inWindow, zero: source, step: clock.beat, beats: (0..<16).map(Double.init), rate: rate)
+        // Where they meet, the two together make the level: the outgoing comes down to what the incoming is once alone, not to a softer phrase it comes in on.
+        let lift = plan.lift
         let trimDB = trim(ours: ourLevel, theirs: theirLevel, from: plan.outgoing, to: plan.incoming, request: request)
-        let trim = DJEffects.gain(trimDB), ride = min(highestRide, max(-5, theirLevel + trimDB - ourLevel - 0.5))
+        let trim = DJEffects.gain(trimDB), ride = min(highestRide, max(-5, theirLevel + lift + trimDB - ourLevel - 0.5))
         let settled = abs(ride) < 0.1 ? 0 : ride
         guard ride >= DJPlanner.deepestRide - 0.05 else { throw DJRefusal(String(format: "drop too quiet, %.1f dB to come down", ride)) }
 
@@ -196,7 +198,7 @@ enum DJRenderer {
             // The outgoing as it would run without any move.
             let ramp = Int(warp.rampStart.rounded(.up))
             if warp.isWide { pulse = Self.pulse(heard, warp: warp, raw: raw, clock: clock, last: last) }
-            let attacks = warp.isWide ? pulse.beats : abs(warp.rate - 1) > 0.0001 && !warp.isPitched ? kicks(heard, warp: warp, raw: raw, clock: clock, last: last) : []
+            let attacks = warp.isWide ? pulse.beats : (abs(warp.rate - 1) > 0.0001 && !warp.isPitched || warp.pitch != 1) ? kicks(heard, warp: warp, raw: raw, clock: clock, last: last) : []
             main = []
             let bent = warp.bend(raw, from: ramp, count: end - ramp, attacks: attacks)
             main = zip(raw.channels, bent).map { own, bent in
@@ -245,6 +247,8 @@ enum DJRenderer {
         var mix = (0..<2).map { _ in DJSamples(zeros: count) }
         // Empty until something is heard in them.
         var stems = [DJSamples](repeating: [], count: 4)
+        // The outgoing once it rides on the incoming, from the drop on: both channels.
+        var riding: [DJSamples] = []
         func note(_ stem: Int, _ x: DJSamples, at: Int) {
             if stems[stem].isEmpty { stems[stem] = DJSamples(zeros: count) }
             stems[stem].add(x, at: at, gain: 0.5)
@@ -273,6 +277,10 @@ enum DJRenderer {
                     vDSP.multiply(DJEffects.gain(min(9, max(-9, wanted - level))), x, result: &x)
                 }
                 mix[c].add(x, at: a - start)
+                if lane.deck == .outgoing, let ride = plan.match?.ride {
+                    let from = max(a, 0), to = min(b, Int(clock.sample(Double(ride))))
+                    if to > from { riding.append(DJSamples(x[(from - a)..<(to - a)])) }
+                }
                 note(lane.deck == .outgoing ? 0 : lane.deck == .voice ? 2 : 1, x, at: a - start)
                 for send in lane.sends {
                     // Only while something goes in or rings: the rest is silence.
@@ -291,6 +299,7 @@ enum DJRenderer {
         settle(&mix, &stems, under: busy, before: -start, beats: together, clock: clock)
         // Where the two meet nothing gets smaller: nobody should tell when.
         if plan.match == nil { tighten(&mix, &stems, before: -start, clock: clock) }
+        if riding.count == 2 { DJPeak.balance(&mix, &stems, &riding, under: ceiling * 0.96, plan: plan, clock: clock, drop: -start) }
         let limiter = DJEffects.limit(&mix, rate: rate, top: ceiling) { at in
             // Untouched at both ends: each file's own peaks pass.
             if at < quietUntil || at >= -512 - start && !after || at >= Int(32 * clock.beat) - start { return ceiling }
@@ -519,9 +528,12 @@ enum DJRenderer {
         let isPitched: Bool
         /// Wide ones by whole pieces rather than grains.
         let isWide: Bool
+        /// How much higher it is once there (1: as it is).
+        let pitch: Double
 
         init(plan: DJPlan, tempo: DJTempo, clock: DJClock) {
             rate = tempo.rate ?? 1
+            pitch = pow(2, Double(plan.match?.tune ?? 0) / 12)
             isWide = tempo.glides
             hz = clock.rate
             beat = tempo.beat * clock.rate
@@ -559,6 +571,12 @@ enum DJRenderer {
 
         func bend(_ raw: DJWindow, from: Int, count: Int, attacks: [Int]) -> [DJSamples] {
             let shift = Double(raw.start)
+            if pitch != 1, !attacks.isEmpty {
+                return DJStretch.tuned(raw.channels, count: count, attacks: attacks, wide: isWide ? hz : nil, pitch: { t in
+                    let at = Double(from) + t
+                    return at >= overlap ? pitch : at <= rampStart ? 1 : pow(pitch, (at - rampStart) / ramp)
+                }) { source(Double(from) + $0) - shift }
+            }
             if rate == 1, rest == 0 { return raw.channels.map { DJSamples($0[from + whole - raw.start..<from + whole - raw.start + count]) } }
             if isWide, !attacks.isEmpty { return DJStretch.splice(raw.channels, count: count, beats: attacks, rate: hz) { source(Double(from) + $0) - shift } }
             if isPitched || attacks.isEmpty { return DJStretch.varispeed(raw.channels, count: count) { source(Double(from) + $0) - shift } }
@@ -788,7 +806,8 @@ extension DJPlan {
         // While its mids are still whole, or nearly.
         case .longBlend: (-beats..<(-beats / 2), 0..<16)
         case .doubleDrop: (0..<28, 0..<28)
-        case .meeting: (-beats..<0, 0..<16)
+        // Its own build has no kick: by those of its drop then.
+        case .meeting: (kicks(in: -beats..<0).count >= 6 ? -beats..<0 : 0..<16, 0..<16)
         }
     }
 
@@ -800,7 +819,7 @@ private extension DJWindow {
     func energy(_ from: Int, _ count: Int) -> Float { channels.map { DJEffects.energy($0, from, from + count) }.reduce(0, +) }
 }
 
-private extension DJSamples {
+extension DJSamples {
     mutating func add(_ x: DJSamples, at: Int, gain: Float = 1) {
         let from = Swift.max(0, -at), n = Swift.min(x.count, count - at) - from
         guard n > 0 else { return }

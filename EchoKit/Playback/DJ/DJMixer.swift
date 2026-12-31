@@ -38,7 +38,9 @@ public struct DJMixer: DJMixing {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         return try await Task.detached(priority: .utility) { [plan] in
             var refusals: [String] = []
-            for candidate in Self.attempts(plan, for: request) {
+            var left = Self.attempts(plan, for: request)
+            while !left.isEmpty {
+                let candidate = left.removeFirst()
                 try Task.checkCancellation()
                 do {
                     var bridge = try autoreleasepool { try DJRenderer.render(candidate, request: request, into: directory) }
@@ -46,6 +48,7 @@ public struct DJMixer: DJMixing {
                     return bridge
                 } catch let refusal as DJRefusal {
                     refusals.append(refusal.description)
+                    left = Self.others(left, after: candidate, refused: refusal.description)
                 } catch let broken as DJUnreadable {
                     // The others would read the same file.
                     throw DJRefusal(broken.description)
@@ -60,9 +63,26 @@ public struct DJMixer: DJMixing {
         var later = request
         later.earliestExit = max(request.earliestExit, plan.exit)
         let others = (try? DJPlanner.plans(from: plan.outgoing, to: plan.incoming, request: later)) ?? []
-        return [plan] + others.filter { $0.recipe != plan.recipe || abs($0.target - plan.target) > 1 || $0.drop != plan.drop || $0.match?.loop != plan.match?.loop }.prefix(5)
+        let new = others.filter { $0.recipe != plan.recipe || abs($0.target - plan.target) > 1 || $0.drop != plan.drop || $0.match?.loop != plan.match?.loop }
+        // Two tracks that may meet have several places for it, before anything else is tried.
+        let again = plan.recipe == .meeting ? new.filter { $0.recipe == .meeting } : []
+        return [plan] + (again.prefix(1) + new.filter { $0.recipe != .meeting || again.isEmpty } + again.dropFirst(1)).prefix(5)
     }
 
+    /// What a refusal says of those still to be tried, in the order to try them.
+    static func others(_ left: [DJPlan], after plan: DJPlan, refused why: String) -> [DJPlan] {
+        guard let match = plan.match else { return left }
+        func ours(_ other: DJPlan) -> Bool { abs(other.target - plan.target) < 1 }
+        func theirs(_ other: DJPlan) -> Bool { abs(other.drop - plan.drop) < 1 }
+        // The same two passages have the same notes.
+        var left = why.contains("melodies") ? left.filter { !(ours($0) && theirs($0) && $0.match?.tune == match.tune && $0.match?.pitched == match.pitched) } : left
+        if why.contains(DJPeak.lostBeat) {
+            // One of the two hides the other's beat there: two other passages first.
+            let places = left.indices.filter { left[$0].match != nil }, meetings = places.map { left[$0] }
+            for (place, plan) in zip(places, meetings.filter { !ours($0) && !theirs($0) } + meetings.filter { ours($0) || theirs($0) }) { left[place] = plan }
+        }
+        return left
+    }
 }
 
 private extension Task where Failure == Error {
