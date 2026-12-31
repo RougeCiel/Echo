@@ -127,6 +127,7 @@ final class StreamCache {
             }
             // AutoMix DJ's transitions of the last launch: none is played again.
             for file in transitions { try? fm.removeItem(at: file) }
+            DJPreparation.removeOutdated()
             Task { @MainActor in self.prune(inUse: []) }
         }
     }

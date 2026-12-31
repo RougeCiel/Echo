@@ -1111,6 +1111,7 @@ struct PlaylistView: View {
                         .accessibilityLabel("Mise à jour…")
                 }
             }
+            DJPrepareStatus(playlist: playlist.id)
             actions(playlist)
                 .buttonStyle(.borderless)
         }
@@ -1166,6 +1167,7 @@ struct PlaylistView: View {
         Menu {
             Button { addingTracks = true } label: { Label("Ajouter des titres", systemImage: "plus") }
             QueueMenuItems(tracks: playlist.tracks)
+            DJPrepareMenuItem(playlist: playlist)
             #if !os(tvOS)
             ShareLink(item: ShareText.playlist(named: playlist.name, tracks: playlist.tracks), subject: Text(playlist.name)) {
                 Label("Partager", systemImage: "square.and.arrow.up")

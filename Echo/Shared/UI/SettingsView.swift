@@ -7,6 +7,8 @@ import SwiftUI
 struct SettingsView: View {
     @State private var cache = StreamCache.shared
     @State private var confirmClear = false
+    @State private var analyses = DJPreparation.shared
+    @State private var confirmForget = false
     @State private var uploads = UploadControl.shared
     @State private var quality = ReleaseMatching.Preferences.stored()
     @State private var audio = EqualizerStore.shared
@@ -83,6 +85,31 @@ struct SettingsView: View {
                     SettingsFooter(Self.cacheFooter)
                 }
                 .settingsHelp(Self.cacheFooter)
+                Section {
+                    LabeledContent("Utilisé") {
+                        Text("\(Format.bytes(analyses.usage.bytes)) · \(Format.titles(analyses.usage.count))")
+                            .monospacedDigit()
+                            .settingsValue()
+                    }
+                    .monoRow()
+                    SettingsPicker("Nombre gardé", selection: $analyses.limit, choices: DJAnalyses.choices) {
+                        $0 == 0 ? "Toutes" : Format.titles($0)
+                    }
+                    .monoRow()
+                    Button(role: .destructive) { confirmForget = true } label: {
+                        Text("Effacer les analyses").destructiveRowLabel()
+                    }
+                    .disabled(analyses.usage.count == 0)
+                    #if os(iOS)
+                    .clearAnalysesConfirmation(isPresented: $confirmForget)
+                    #endif
+                    .monoRow()
+                } header: {
+                    sectionTitle("Analyses du DJ")
+                } footer: {
+                    SettingsFooter(Self.analysesFooter)
+                }
+                .settingsHelp(Self.analysesFooter)
                 Section {
                     SettingsPicker("Cible", selection: $quality.target, choices: ReleaseMatching.QualityTarget.allCases) {
                         $0.label
@@ -263,7 +290,10 @@ struct SettingsView: View {
                 #endif
             }
             .macPlayerBar()
-            .onAppear { cache.refresh() }
+            .onAppear {
+                cache.refresh()
+                analyses.refresh()
+            }
             #if !os(tvOS)
             // Not the importer's own flag: the Bibliothèque presents its sheet with it.
             .sheet(isPresented: $importing, onDismiss: openImportedPlaylist) { ImportSheet() }
@@ -293,6 +323,7 @@ struct SettingsView: View {
             .navigationDestination(for: CatalogPlaylist.self) { CatalogPlaylistView(playlist: $0).macPlayerBar() }
             #if !os(iOS)
             .clearCacheConfirmation(isPresented: $confirmClear, cache: cache)
+            .clearAnalysesConfirmation(isPresented: $confirmForget)
             #endif
         }
     }
@@ -315,6 +346,11 @@ struct SettingsView: View {
     #endif
 
     private static let cacheFooter = "Les albums écoutés restent sur l'appareil et redémarrent sans réseau. Les titres lus depuis YouTube y sont gardés aussi (au plus un dixième de la taille maximale) : réécoutés, ils repartent sans nouveau téléchargement. Au-delà, les moins récemment écoutés sont supprimés. Rien n'est partagé en dehors de la lecture."
+    #if os(tvOS)
+    private static let analysesFooter = "Au-delà de ce nombre, les moins utilisées sont effacées ; l'Apple TV peut aussi les effacer si elle manque de place."
+    #else
+    private static let analysesFooter = "Au-delà de ce nombre, les moins utilisées sont effacées."
+    #endif
     private static let playbackFooter = "Avec la lecture automatique, des titres proches de ceux écoutés suivent quand la file se termine. AutoMix enchaîne les titres comme un DJ : tempo calé, entrée sur un temps fort, échange des basses ; entre deux titres sans rythme commun, un fondu saute les silences. AutoMix DJ ajoute boucles, filtres et drops, pour la techno. Sans AutoMix ni fondu, les titres s'enchaînent sans blanc. Le titre suivant démarre depuis l'appareil une fois téléchargé en entier, ce qui arrive presque toujours pendant le titre en cours."
     private static let outputFooter = "La normalisation lit les valeurs ReplayGain des fichiers (FLAC, MP3, M4A ; pour un titre lu depuis YouTube, d'après le volume mesuré par YouTube) pour lisser le volume d'un titre à l'autre, sans jamais saturer ; un fichier sans ces valeurs est lu tel quel. Le crossfeed mélange un peu chaque canal dans l'autre oreille pour une écoute au casque moins fatigante."
     private static let sharingFooter = "Par défaut, l'app n'envoie rien aux autres pairs : les seeders servent quand même, seuls les autres téléchargeurs peuvent la ralentir. Avec le partage, elle renvoie une partie de ce qu'elle reçoit, dans la limite choisie ; jamais en mode données réduites, ni sur réseau mobile sauf si vous l'autorisez. Un torrent terminé n'est jamais partagé."
@@ -487,6 +523,14 @@ extension View {
             Button("Vider le cache", role: .destructive) { cache.clear() }
         } message: {
             Text("Le titre en cours de lecture est conservé.")
+        }
+    }
+
+    func clearAnalysesConfirmation(isPresented: Binding<Bool>) -> some View {
+        confirmationDialog("Effacer toutes les analyses ?", isPresented: isPresented, titleVisibility: clearCacheTitleVisibility) {
+            Button("Effacer les analyses", role: .destructive) { DJPreparation.shared.removeAll() }
+        } message: {
+            Text("Elles seront refaites au besoin.")
         }
     }
 

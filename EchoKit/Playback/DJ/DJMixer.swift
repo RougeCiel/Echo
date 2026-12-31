@@ -12,15 +12,18 @@ public struct DJMixer: DJMixing {
     }
 
     public func plan(_ request: DJRequest) async throws -> DJPlan {
-        guard DJSamples.hasRoom(Self.room) else { throw DJRefusal("no memory") }
-        // Both before any analysis, which costs the most. A file that does not open is the analysis's to refuse.
-        for url in [request.outgoing, request.incoming] {
-            if let rate = (try? DJReader(url))?.rate, rate > DJSchedule.highestRate { throw DJRefusal("a file at \(Int(rate / 1000)) kHz") }
-        }
+        // Both before any analysis, which costs the most.
+        for url in [request.outgoing, request.incoming] { try Self.check(url) }
         // One after the other: two whole files at once would take twice the memory.
         let outgoing = try await whole(request.outgoing)
         let incoming = try await whole(request.incoming)
         return try DJPlanner.plan(from: outgoing, to: incoming, request: request)
+    }
+
+    /// Refuses what would take too much memory. A file that does not open is the analysis's to refuse.
+    static func check(_ url: URL) throws {
+        guard DJSamples.hasRoom(room) else { throw DJRefusal("no memory") }
+        if let rate = (try? DJReader(url))?.rate, rate > DJSchedule.highestRate { throw DJRefusal("a file at \(Int(rate / 1000)) kHz") }
     }
 
     /// Its analysis, refused if it stopped before the end: the player gets past

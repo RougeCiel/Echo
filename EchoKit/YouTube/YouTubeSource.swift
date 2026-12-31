@@ -132,6 +132,11 @@ public actor YouTubeSource {
         videoId(of: track) ?? YouTubeSet.videoId(of: track)
     }
 
+    /// The video found for the track since launch, without asking YouTube.
+    public func knownVideo(of track: Track) -> String? {
+        matches[track.id]?.first { streams[$0.videoId] != nil }?.videoId
+    }
+
     /// The track's acceptable results, best first (cached).
     private func candidates(for track: Track) async -> [YouTubeMatch] {
         if let known = matches[track.id] { return known }

@@ -280,7 +280,7 @@ final class DJAnalyzerTests: XCTestCase {
         try Data(count: 10).write(to: url)
         var done = 0
         func ask(hears: Bool) async throws -> DJTrack {
-            try await DJAnalyzer.cached(url, in: directory, hears: { hears }) { _ in
+            try await DJAnalyzer.cached(url, in: DJAnalyses(directory: directory), limit: 0, hears: { hears }) { _ in
                 done += 1
                 return DJTrack(sampleRate: 44_100, duration: 10, musicStart: 0, musicEnd: 10, bpm: 150, firstBeat: 0.1, voiceless: !hears)
             }
@@ -302,27 +302,30 @@ final class DJAnalyzerTests: XCTestCase {
         let kept = DJTrack(sampleRate: 44_100, duration: 10, musicStart: 0, musicEnd: 10, bpm: 150, firstBeat: 0.1)
         let file = directory.appendingPathComponent(DJAnalyzer.name(of: url))
         try JSONEncoder().encode(kept).write(to: file)
-        let found = try await DJAnalyzer.cached(url, in: directory)
+        let analyses = DJAnalyses(directory: directory)
+        let found = try await DJAnalyzer.cached(url, in: analyses, limit: 100)
         XCTAssertEqual(found, kept)
         // One written before the notes, the rhythm and the attacks: worked out again, not refused.
         var old = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(kept)) as? [String: Any])
         for field in ["notes", "rhythm", "attacks"] { XCTAssertNotNil(old.removeValue(forKey: field)) }
         old["version"] = 3
         try JSONSerialization.data(withJSONObject: old).write(to: file)
-        let again = try await DJAnalyzer.cached(url, in: directory, hears: { true }) { _ in kept }
+        let again = try await DJAnalyzer.cached(url, in: analyses, limit: 100, hears: { true }) { _ in kept }
         XCTAssertEqual(again, kept)
         XCTAssertEqual(try JSONDecoder().decode(DJTrack.self, from: Data(contentsOf: file)).version, DJTrack.version)
         // Another size is another file, another version is worked out again.
         try Data(count: 11).write(to: url)
         XCTAssertNotEqual(DJAnalyzer.name(of: url), file.lastPathComponent)
-        for i in 0..<(DJAnalyzer.kept + 5) {
+        for i in 0..<105 {
             let old = directory.appendingPathComponent("track-\(i).json")
             try Data().write(to: old)
             try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: Double(i))], ofItemAtPath: old.path)
         }
-        DJAnalyzer.prune(directory)
+        analyses.prune(to: 0)
+        XCTAssertEqual(analyses.usage().count, 106, "all of them")
+        analyses.prune(to: 100)
         let left = try FileManager.default.contentsOfDirectory(atPath: directory.path).filter { $0.hasPrefix("track-") }
-        XCTAssertEqual(left.count, DJAnalyzer.kept)
+        XCTAssertEqual(left.count, 100)
         XCTAssertTrue(left.contains(file.lastPathComponent))
         XCTAssertFalse(left.contains("track-0.json"))
     }

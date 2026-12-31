@@ -65,28 +65,25 @@ public enum DJAnalyzer {
 
     // MARK: Cache
 
-    /// How many analyses are kept, about 60 KB each.
-    static let kept = 100
+    /// The analysis kept in `analyses`, or a new one, then kept, `limit` of
+    /// them at most (0: all).
+    public static func cached(_ url: URL, in analyses: DJAnalyses, limit: Int) async throws -> DJTrack {
+        try await cached(url, in: analyses, limit: limit, hears: DJVocals.works, analyse: analyse)
+    }
 
-    /// The analysis kept in `directory`, or a new one, then kept.
-    public static func cached(_ url: URL, in directory: URL) async throws -> DJTrack {
-        try await cached(url, in: directory, hears: DJVocals.works, analyse: analyse)
+    /// The same before it plays, for a file the mixer has not checked.
+    public static func prepared(_ url: URL, in analyses: DJAnalyses, limit: Int) async throws -> DJTrack {
+        try DJMixer.check(url)
+        return try await cached(url, in: analyses, limit: limit)
     }
 
     /// `hears`: whether the voice detector runs right now. One analysis made
     /// while it was refused serves until it does.
-    static func cached(_ url: URL, in directory: URL, hears: () -> Bool, analyse: (URL) async throws -> DJTrack) async throws -> DJTrack {
-        let file = directory.appendingPathComponent(name(of: url))
-        if let data = try? Data(contentsOf: file), let track = try? JSONDecoder().decode(DJTrack.self, from: data), track.version == DJTrack.version,
-           !track.voiceless || !hears() {
-            // The last used stay.
-            try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: file.path)
-            return track
-        }
+    static func cached(_ url: URL, in analyses: DJAnalyses, limit: Int, hears: () -> Bool, analyse: (URL) async throws -> DJTrack) async throws -> DJTrack {
+        if let track = analyses.track(for: url, hears: hears) { return track }
         let track = try await analyse(url)
-        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        if let data = try? JSONEncoder().encode(track) { try? data.write(to: file, options: .atomic) }
-        prune(directory)
+        analyses.keep(track, for: url)
+        analyses.prune(to: limit)
         return track
     }
 
@@ -97,13 +94,5 @@ public enum DJAnalyzer {
         let size = (try? FileManager.default.attributesOfItem(atPath: path))?[.size] as? Int ?? 0
         let key = "\(path.hasPrefix(home) ? String(path.dropFirst(home.count)) : path)|\(size)|\(DJTrack.version)"
         return "track-" + SHA256.hash(data: Data(key.utf8)).prefix(12).map { String(format: "%02x", $0) }.joined() + ".json"
-    }
-
-    static func prune(_ directory: URL) {
-        let files = ((try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: [.contentModificationDateKey])) ?? [])
-            .filter { $0.lastPathComponent.hasPrefix("track-") }
-        guard files.count > kept else { return }
-        func date(_ url: URL) -> Date { (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? .distantPast }
-        for old in files.map({ ($0, date($0)) }).sorted(by: { $0.1 > $1.1 }).dropFirst(kept) { try? FileManager.default.removeItem(at: old.0) }
     }
 }

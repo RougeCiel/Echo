@@ -671,6 +671,65 @@ struct FlowMenuItem: View {
     }
 }
 
+/// « Préparer pour le DJ » in a playlist's menu, or what stops it.
+struct DJPrepareMenuItem: View {
+    let playlist: Playlist
+    @State private var preparation = DJPreparation.shared
+
+    var body: some View {
+        if preparation.isPreparing(playlist.id) {
+            Button { preparation.stop() } label: { Label("Arrêter la préparation", systemImage: "stop.circle") }
+        } else {
+            Button { preparation.prepare(playlist) } label: {
+                Label("Préparer pour le DJ", systemImage: "waveform.badge.magnifyingglass")
+            }
+            .disabled(playlist.tracks.isEmpty)
+        }
+    }
+}
+
+/// How « Préparer pour le DJ » goes, under the playlist's name.
+struct DJPrepareStatus: View {
+    let playlist: UUID
+    @State private var preparation = DJPreparation.shared
+
+    var body: some View {
+        if let progress = preparation.progress(of: playlist) {
+            HStack(spacing: 8 * Metrics.scale) {
+                if !progress.isOver, !progress.isHot { ProgressView().controlSize(.small) }
+                Text(Self.text(progress))
+                    .font(MonoFont.secondary)
+                    .monospacedDigit()
+                    .foregroundStyle(Mono.mutedForeground)
+                #if !os(tvOS)
+                // On Apple TV, in the menu: one more stop above the buttons for the remote.
+                if !progress.isOver {
+                    Button { preparation.stop() } label: {
+                        Text("Arrêter").font(MonoFont.secondary.weight(.semibold)).foregroundStyle(Mono.foreground)
+                    }
+                    // Else the whole row of the list would be the button.
+                    .buttonStyle(.borderless)
+                }
+                #endif
+            }
+        }
+    }
+
+    static func text(_ p: DJPreparer.Progress) -> String {
+        var parts = [String]()
+        if !p.isOver {
+            parts.append("\(Format.titles(p.done)) sur \(p.total)")
+            if p.isHot { parts.append("en pause, l'appareil est chaud") }
+        } else {
+            parts.append("DJ : \(Format.titles(p.ready)) \(p.ready > 1 ? "prêts" : "prêt")")
+            if p.left > 0 { parts.append("\(p.left) \(p.left > 1 ? "laissés" : "laissé") à AutoMix") }
+            if p.beyond > 0 { parts.append("\(p.beyond) au-delà du nombre gardé") }
+        }
+        if p.missing > 0 { parts.append("\(p.missing) \(p.missing > 1 ? "absents" : "absent") de l'appareil") }
+        return parts.joined(separator: " · ")
+    }
+}
+
 /// A playlist's actions: play, queue, pin, file in a folder, edit, delete
 /// (asked first through `onDelete`).
 struct PlaylistActions: View {
@@ -689,6 +748,7 @@ struct PlaylistActions: View {
             .disabled(playlist.tracks.count < 2)
         FlowMenuItem(tracks: playlist.tracks)
         QueueMenuItems(tracks: playlist.tracks)
+        DJPrepareMenuItem(playlist: playlist)
         Divider()
         Button { store.update { $0.togglePin(playlist.id) } } label: {
             Label(pinned ? "Désépingler" : "Épingler", systemImage: pinned ? "pin.slash" : "pin")

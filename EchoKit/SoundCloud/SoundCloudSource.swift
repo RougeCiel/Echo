@@ -62,6 +62,8 @@ public enum SoundCloudStream: Sendable, Equatable {
 public actor SoundCloudSource {
     public static let shared = SoundCloudSource()
     public static let sourceName = "SoundCloud"
+    /// What its file is called among YouTube's (`YouTubeAudioFiles`).
+    public static func fileName(id: String) -> String { "soundcloud-\(id)" }
 
     static let api = URL(string: "https://api-v2.soundcloud.com")!
     static let site = URL(string: "https://soundcloud.com/")!
@@ -154,7 +156,7 @@ public actor SoundCloudSource {
                   let location = (object["url"] as? String).flatMap(URL.init(string:)) else { break }
             log.notice("\(id, privacy: .public): \(choice.preset, privacy: .public) \(choice.isHLS ? "HLS" : "progressive", privacy: .public)")
             guard choice.isHLS else { return .progressive(location) }
-            return .hls(YouTubeStream(videoId: "soundcloud-\(id)", url: location, headers: ["User-Agent": Self.userAgent],
+            return .hls(YouTubeStream(videoId: Self.fileName(id: id), url: location, headers: ["User-Agent": Self.userAgent],
                                       title: track.track.title, channel: track.track.uploader, duration: track.track.duration,
                                       kind: .upload, expires: Self.expiry(of: location), codecLabel: choice.label))
         }

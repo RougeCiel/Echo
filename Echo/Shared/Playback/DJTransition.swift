@@ -66,8 +66,8 @@ final class DJTransition {
         let jumps: Int
     }
 
-    /// Caches/Monochrome/DJ: the file playing, the one to come, those left less
-    /// than 20 s ago (`release`), and what was analysed.
+    /// Caches/Monochrome/DJ: the file playing, the one to come and those left
+    /// less than 20 s ago (`release`).
     nonisolated static let directory: URL = {
         let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
         let dir = caches.appendingPathComponent("Monochrome/DJ", isDirectory: true)
@@ -75,7 +75,7 @@ final class DJTransition {
         return dir
     }()
 
-    /// The transitions a last launch left: none is played again. The analyses stay.
+    /// The transitions a last launch left: none is played again.
     nonisolated static func leftovers() -> [URL] {
         ((try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? [])
             .filter { $0.lastPathComponent.hasPrefix("dj-") }
@@ -86,8 +86,7 @@ final class DJTransition {
         #if DEBUG
         if UserDefaults.standard.bool(forKey: "dj.trivialMixer") { return TrivialMixer() }
         #endif
-        let analyses = directory.appendingPathComponent("analysis", isDirectory: true)
-        return DJMixer { try await DJAnalyzer.cached($0, in: analyses) }
+        return DJMixer { try await DJAnalyzer.cached($0, in: DJPreparation.analyses, limit: DJPreparation.storedLimit) }
     }
 
     /// A track skipped at once is not worth analysing: seconds before the plan.
@@ -99,7 +98,14 @@ final class DJTransition {
     private let box: EqualizerBox
     private let directory: URL
 
-    private var state = State.idle
+    private var state = State.idle {
+        didSet {
+            switch state {
+            case .planning, .rendering, .armed: DJPreparation.shared.preparer.playbackWorks = true
+            default: DJPreparation.shared.preparer.playbackWorks = false
+            }
+        }
+    }
     private var pair: Pair?
     private var pairSince: TimeInterval = 0
     /// Seconds left at which AutoMix takes over, set when the pair is first seen there.
@@ -243,9 +249,11 @@ final class DJTransition {
         return true
     }
 
+    static var isHot: Bool { ProcessInfo.processInfo.thermalState.rawValue >= ProcessInfo.ThermalState.serious.rawValue }
+
     /// Hot, the device analyses and renders nothing: another chance after a seek.
     private func refusesHeat() -> Bool {
-        guard ProcessInfo.processInfo.thermalState.rawValue >= ProcessInfo.ThermalState.serious.rawValue else { return false }
+        guard Self.isHot else { return false }
         refuse("the device is hot", late: true)
         return true
     }
