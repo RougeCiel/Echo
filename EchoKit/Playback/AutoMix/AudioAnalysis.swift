@@ -18,6 +18,8 @@ public struct AudioAnalysis: Equatable, Sendable {
     /// Per frame: energy below 130 Hz (kick and bassline), dB. An intro or a
     /// breakdown has little; a drop has it all.
     public var bass: [Float] = []
+    /// How much each note (C…B) stands out, for the key (`TrackKey`); read from a file only.
+    public var notes: [Double] = []
     /// The tempo, nil when no steady pulse was found.
     public var bpm: Double?
     /// 0…1: how clearly the pulse stands out.

@@ -54,8 +54,8 @@ public struct TrackSound: Codable, Equatable, Sendable {
     }
 }
 
-/// What is known of one track's tempo and energy: Deezer's figures and
-/// what a local analysis measured.
+/// What is known of one track's tempo, energy and key: Deezer's figures
+/// and what a local analysis measured.
 public struct TrackTempo: Codable, Equatable, Sendable {
     /// Deezer's tempo; its 0 (« unknown », frequent) is stored as nil.
     public var deezerBPM: Double?
@@ -68,6 +68,11 @@ public struct TrackTempo: Codable, Equatable, Sendable {
     public var sound: TrackSound?
     /// When Deezer's excerpt was asked for: it has none, or it was measured.
     public var excerptCheckedAt: Date?
+    /// Its key, doubtful ones too (`TrackKey.minTrust`). Files saved before
+    /// it was looked for have none.
+    public var key: TrackKey?
+    /// When the excerpt was asked for its key.
+    public var keyCheckedAt: Date?
 
     public init(deezerBPM: Double? = nil, deezerGain: Double? = nil, deezerCheckedAt: Date? = nil, sound: TrackSound? = nil) {
         self.deezerBPM = deezerBPM.flatMap { $0 > 0 && $0.isFinite ? $0 : nil }
@@ -111,6 +116,11 @@ public struct TrackTempo: Codable, Equatable, Sendable {
     /// The average level Deezer gives, in dB; its 0 is « unknown ».
     public var level: Double? { deezerGain.flatMap { $0 < 0 && $0.isFinite ? $0 : nil } }
 
+    /// The key and how far to trust it; nil when unknown or doubtful.
+    public var knownKey: (key: DJKey, trust: Double)? {
+        key.flatMap { $0.trust >= TrackKey.minTrust ? ($0.key, $0.trust) : nil }
+    }
+
     /// The measured energy, if a file was analysed.
     public var energy: Double? { sound?.energy }
 }
@@ -137,14 +147,39 @@ public struct TempoCache: Codable, Equatable, Sendable {
         Self.isDeezerId(id) && tracks[id]?.bpm == nil && tracks[id]?.sound == nil && tracks[id]?.excerptCheckedAt == nil
     }
 
+    /// A Deezer track whose key was never looked for, its excerpt there to be heard.
+    public func needsKey(_ id: String) -> Bool {
+        guard Self.isDeezerId(id) else { return false }
+        guard let t = tracks[id] else { return true }
+        return t.key == nil && t.keyCheckedAt == nil && (t.excerptCheckedAt == nil || t.sound != nil)
+    }
+
+    /// The excerpts worth hearing for a list of tracks, those whose tempo is
+    /// unknown too first. Together with those heard in the last 24 hours,
+    /// `daily` at most.
+    public func keysToLearn(_ ids: [String], limit: Int, daily: Int, now: Date) -> [String] {
+        var seen = Set<String>()
+        let wanted = ids.filter { needsKey($0) && seen.insert($0).inserted }
+        let today = tracks.values.count { $0.keyCheckedAt.map { now.timeIntervalSince($0) < 86400 } ?? false }
+        return Array((wanted.filter(needsExcerpt) + wanted.filter { !needsExcerpt($0) }).prefix(max(0, min(limit, daily - today))))
+    }
+
     /// What a track's excerpt measured (nil: it has none, or says nothing).
     /// A file measured since is a better source: kept.
-    public mutating func record(excerpt sound: TrackSound?, for id: String, at date: Date) {
+    public mutating func record(excerpt sound: TrackSound?, key: TrackKey? = nil, for id: String, at date: Date) {
         guard !id.isEmpty else { return }
         var t = tracks[id] ?? TrackTempo()
         if t.sound == nil { t.sound = sound }
         t.excerptCheckedAt = date
+        t.keyCheckedAt = date
         tracks[id] = t
+        if let key { record(key, for: id) }
+    }
+
+    /// A key heard on more of the track replaces one heard on less.
+    public mutating func record(_ key: TrackKey, for id: String) {
+        guard !id.isEmpty, key.seconds > tracks[id]?.key?.seconds ?? 0 else { return }
+        tracks[id, default: TrackTempo()].key = key
     }
 
     /// Other sources' ids hold a « : » (« yt:… »).

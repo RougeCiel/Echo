@@ -869,6 +869,9 @@ public enum MixEngine {
         /// The tempo, if known, and how far it is trusted (`TrackTempo.bpm`).
         var bpm: Double?
         var tempoTrust = 0.0
+        /// The key, if clear, and how far it is trusted (`TrackTempo.knownKey`).
+        var musicKey: DJKey?
+        var keyTrust = 0.0
 
         init(song: Song, track: Track, score: Double) {
             self.song = song
@@ -879,11 +882,13 @@ public enum MixEngine {
         var key: String { song.key }
         var artist: String { mainArtist(track) }
 
-        /// The best-trusted tempo of any of the song's copies.
+        /// The best-trusted tempo and key of any of the song's copies.
         mutating func setTempo(_ tempos: [String: TrackTempo], ids: [String]) {
             guard !tempos.isEmpty else { return }
             let best = ids.compactMap { tempos[$0]?.bpm }.max { $0.trust < $1.trust }
             (bpm, tempoTrust) = (best?.value, best?.trust ?? 0)
+            let clearest = ids.compactMap { tempos[$0]?.knownKey }.max { $0.trust < $1.trust }
+            (musicKey, keyTrust) = (clearest?.key, clearest?.trust ?? 0)
         }
     }
 
@@ -1000,7 +1005,8 @@ public enum MixEngine {
     /// at 0.9 for two thirds of the mix would otherwise spend the most
     /// intense tracks early and end on the calmest). The hook opens the mix
     /// outside the curve. A track far in tempo from the one before costs
-    /// more (`tempoCost`); with no tempo known, every step costs the same.
+    /// more (`tempoCost`), and one whose key clashes a little more; with
+    /// neither known, every step costs the same.
     static func arcOrder(_ picks: [Pick], curve: (Double) -> Double, hook: Pick?) -> [Pick] {
         let n = picks.count
         var remaining = byScore(picks).filter { $0.key != hook?.key }
@@ -1020,7 +1026,7 @@ public enum MixEngine {
             let recent = Set(out.suffix(2).map(\.artist))
             let previous = out.last
             func cost(_ p: Pick) -> Double {
-                abs((percentile[p.key] ?? 0.5) - target[k]) + (recent.contains(p.artist) ? 1 : 0) + tempoCost(previous, p)
+                abs((percentile[p.key] ?? 0.5) - target[k]) + (recent.contains(p.artist) ? 1 : 0) + tempoCost(previous, p) + keyCost(previous, p)
             }
             // `remaining` is best first: the first of equal cost wins.
             var best = 0
@@ -1039,6 +1045,12 @@ public enum MixEngine {
     }
 
     static let arcTempoWeight = 0.3
+
+    /// The same for the key, weighed against the tempo as in « Enchaîner ».
+    static func keyCost(_ a: Pick?, _ b: Pick) -> Double {
+        guard let a else { return 0 }
+        return arcTempoWeight / FlowOrder.tempoWeight * FlowOrder.keyWeight * FlowOrder.keyCost((a.musicKey, a.keyTrust), (b.musicKey, b.keyTrust))
+    }
 
     static func mix(_ picks: [Pick], kind: PersonalMix.Kind?, request: MixRequest?, title: String,
                     notes: [GeneratedMix.Note], inputKey: String, _ c: MixContext) -> GeneratedMix {
@@ -1076,6 +1088,8 @@ public enum MixEngine {
             q.releaseDate = p.releaseDate
             q.bpm = p.bpm
             q.tempoTrust = p.tempoTrust
+            q.musicKey = p.musicKey
+            q.keyTrust = p.keyTrust
             return q
         }
     }

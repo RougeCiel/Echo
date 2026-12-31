@@ -299,6 +299,9 @@ final class DJTransition {
                 guard !Task.isCancelled else { return }
                 self.task = nil
                 self.state = .planned(plan)
+                for (id, track) in [(pair.outgoingId, plan.outgoing), (pair.incomingId, plan.incoming)] {
+                    if let key = track.key { TempoStore.shared.record(TrackKey(whole: key, seconds: track.duration), for: id) }
+                }
                 log.info("DJ \(plan.recipe.rawValue, privacy: .public): exit \(plan.exit, privacy: .public) s, drop at \(plan.drop, privacy: .public) s of the next, \(plan.beats, privacy: .public)+\(plan.rampBeats, privacy: .public) beats")
             } catch {
                 guard !Task.isCancelled else { return }

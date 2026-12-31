@@ -638,7 +638,7 @@ struct FlowButton: View {
 
     static let title = "Enchaîner"
     static let symbol = "metronome"
-    static let hint = "Lit les titres dans un ordre qui suit le tempo et l'énergie."
+    static let hint = "Lit les titres dans un ordre qui suit le tempo, la tonalité et l'énergie."
 
     var body: some View {
         Button { if let action { action() } else { player.playFlowing(tracks) } } label: {

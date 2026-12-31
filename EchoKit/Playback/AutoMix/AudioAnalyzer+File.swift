@@ -24,7 +24,9 @@ public extension AudioAnalyzer {
         }
         guard !read.mono.isEmpty else { return nil }
         let duration = end ?? (read.reachedEnd ? start + read.seconds : announced)
-        return (analyze(read.mono, start: start), duration)
+        var analysis = analyze(read.mono, start: start)
+        analysis.notes = TrackKey.notes(read.mono)
+        return (analysis, duration)
     }
 
     /// Up to `seconds` of `file` from `start` (stopping at its real end),
