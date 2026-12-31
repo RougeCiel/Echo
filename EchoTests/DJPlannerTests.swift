@@ -153,6 +153,77 @@ final class DJPlannerTests: XCTestCase {
         XCTAssertEqual(DJMixer.others(left, after: other, refused: "\(DJPeak.lostBeat), melodies"), left)
     }
 
+    /// Good without being plainly a peak: two other passages are heard, and the strongest stays, alone.
+    func testAMeetingIsComparedUnlessItIsPlainlyAPeak() throws {
+        func plan(_ ours: Double, _ entry: Int = 32, fallen: Double = 0) -> DJPlan {
+            var match = DJMatch(entry: entry, ride: 16, loop: 0, fit: 1)
+            match.worth.fallen = fallen
+            return DJPlan(recipe: .meeting, drop: 30, target: ours, beats: 16, rampBeats: 16, exit: 0, outgoing: out, incoming: inc, seed: 1, match: match)
+        }
+        let swap = DJPlan(recipe: .bassSwap, drop: 30, target: 100, beats: 16, rampBeats: 32, exit: 0, outgoing: out, incoming: inc, seed: 1)
+        let others = [plan(100, 48), swap, plan(120, fallen: 0.5), plan(150), plan(200), plan(250)]
+        // How far each passage rises; none: refused.
+        func made(_ rises: [Double: Double]) throws -> (kept: Double, heard: [Double], thrown: [Double]) {
+            var heard: [Double] = [], thrown: [Double] = []
+            let kept = try DJMixer.best(plan(100), among: others) { plan in
+                heard.append(plan.recipe == .meeting ? plan.target : 0)
+                guard plan.recipe == .meeting else { return (0.0, nil) }
+                guard let risen = rises[plan.target] else { throw DJRefusal("meeting: refused") }
+                return (plan.target, DJPeak.Moment(louder: 0, hits: 0, fuller: 1, risen: risen))
+            } discard: { thrown.append($0) }
+            return (kept, heard, thrown)
+        }
+        let plain = try made([100: 0.9])
+        XCTAssertEqual(plain.kept, 100)
+        XCTAssertEqual(plain.heard, [100])
+        let better = try made([100: 0.6, 150: 0.65, 200: 0.75, 250: 2])
+        XCTAssertEqual(better.kept, 200)
+        XCTAssertEqual(better.heard, [100, 150, 200])
+        XCTAssertEqual(better.thrown, [100, 150])
+        let first = try made([100: 0.7, 150: 0.65])
+        XCTAssertEqual(first.kept, 100)
+        XCTAssertEqual(first.thrown, [150])
+        // None: another recipe, as before, and never more than six renders.
+        let none = try made([:])
+        XCTAssertEqual(none.kept, 0)
+        XCTAssertLessThanOrEqual(none.heard.count, DJMixer.most)
+        // A failure on the way leaves nothing behind.
+        var thrown = 0
+        XCTAssertThrowsError(try DJMixer.best(plan(100), among: others) { plan in
+            guard plan.target == 100 else { throw CancellationError() }
+            return (1, DJPeak.Moment(louder: 0, hits: 0, fuller: 1, risen: 0.6))
+        } discard: { _ in thrown += 1 })
+        XCTAssertEqual(thrown, 1)
+    }
+
+    /// Only a render tells the best passage, and what is behind cannot be tried any more: the soonest of the good ones first, never one after which the incoming falls back.
+    func testTheSoonestGoodPassageGoesFirst() throws {
+        var theirs = Self.played(Self.track(bpm: 156, kicks: [64..<560], drops: [(64, 64)]))
+        for n in 160..<192 { theirs.bands[n] = theirs.bands[n].map { $0 - 4 } }
+        // What it is known for is where it falls back soon after.
+        func places() throws -> [DJMeeting.Place] { try XCTUnwrap(DJMeeting(from: Self.played(out), to: theirs, tempo: DJTempo(from: out, to: theirs))).places(from: 0) }
+        theirs.hooks = Set(try places().filter { $0.match.worth.fallen > 0 }.map(\.theirs)).map { DJClip(start: theirs.time(ofBeat: Double($0)), beats: 8, score: 1) }
+        let found = try DJPlanner.plans(from: Self.played(out), to: theirs, request: request(seed: 1), only: .meeting).compactMap { plan in plan.match.map { (plan.target, $0) } }
+        let first = try XCTUnwrap(found.first), steady = found.filter { $0.1.worth.fallen == 0 }
+        let ranked = try places().map { $0.match.worth.fallen > 0 }
+        XCTAssertLessThan(try XCTUnwrap(ranked.firstIndex(of: true)), try XCTUnwrap(ranked.lastIndex(of: false)))
+        XCTAssertEqual(found.prefix(steady.count).filter { $0.1.worth.fallen > 0 }.count, 0)
+        XCTAssertEqual(first.1.worth.fallen, 0)
+        let best = try XCTUnwrap(steady.map(\.1.fit).max())
+        XCTAssertEqual(first.0, steady.filter { $0.1.fit >= best / 3 }.map(\.0).min())
+    }
+
+    /// A softer, duller bar of the outgoing counts for what one had in the ear before it.
+    func testAHollowIsNoMeasure() {
+        var ours = Self.played(out)
+        let whole = ours.short(200..<216)
+        XCTAssertEqual(whole.loud, 0, accuracy: 0.2)
+        for n in 200..<216 { ours.bands[n] = ours.bands[n].map { $0 - 6 } }
+        let hollow = ours.short(200..<216)
+        XCTAssertEqual(hollow.loud - whole.loud, 6, accuracy: 0.2)
+        XCTAssertEqual(hollow.high - whole.high, 6, accuracy: 0.2)
+    }
+
     /// When two tracks fit, that comes first most of the time, but not for ever.
     func testAMeetingComesFirst() throws {
         let ours = Self.played(out), theirs = Self.played(inc)

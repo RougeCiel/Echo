@@ -6,28 +6,37 @@ import Foundation
 enum DJPeak {
     /// How far it should stand over the louder of the two alone, in LU, and
     /// how much the outgoing may be turned up for it once it rides on the incoming, in dB.
-    static let wanted = 1.0, mostPush = 5.0
+    static let wanted = 1.5, mostPush = 5.0
 
     /// How far under the outgoing's usual level nobody hears it: a beat is measured to that, not better.
     static let unheard = 0.3
+    /// Over the outgoing by that much, nobody doubts it; under, other places may do better.
+    static let clear = 0.8
 
     static let lostBeat = "the beat lost in the meeting"
 
     struct Moment {
         /// LU, strikes per beat, dB above 600 Hz, each against the better of the two alone.
         var louder: Double, hits: Double, fuller: Double
+        /// LU over the outgoing alone: the rise one hears as it comes.
+        var risen: Double
 
-        /// At least as loud as the louder of the two, and more than both in one
-        /// way that is no mere loudness: one more strike every eight beats, or
+        /// At least as loud as the louder of the two, louder than what was playing by more than what
+        /// nobody hears, and more than both in one way that is no mere loudness: one more strike every eight beats, or
         /// half a decibel above 600 Hz. Less than that, nobody could tell. What
         /// it gains there it must not lose in the other: a wall of sound that
         /// hides the beat is no peak, nor a beat with nothing left around it.
         var fault: String? {
             if louder < 0 { return String(format: "the meeting %.1f LU under one track alone", -louder) }
+            // Once for what `risen` owes to a level measured to `unheard`, once for the rise itself.
+            if risen < 2 * unheard { return String(format: "the meeting hardly over the outgoing (%+.1f LU)", risen) }
             if hits < -0.5 { return String(format: "\(DJPeak.lostBeat) (%+.2f strikes a beat, %+.1f dB above)", hits, fuller) }
             if fuller < -1.5 { return String(format: "the meeting %.1f dB duller than one track alone", -fuller) }
             return hits >= 0.125 || fuller >= 0.5 ? nil : String(format: "the meeting adds nothing (%+.2f strikes a beat, %+.1f dB above)", hits, fuller)
         }
+
+        /// To choose between two that are both good: as many LU, four decibels above 600 Hz for one, and no beat lost.
+        var strength: Double { risen + min(4, fuller) / 4 + min(0, hits) / 2 }
     }
 
     /// Both channels summed one by one, or a track alone (one channel) as loud as in them.
@@ -70,14 +79,17 @@ enum DJPeak {
         return (first..<max(-match.entry, first + 6), 0..<match.ride, match.ride + 2..<last, rests)
     }
 
-    /// `incoming`: its part alone, one channel. `usual`: how loud the outgoing's beat was before anyone touched it, by the mean of its channels: what it plays just before may be a softer bar.
+    /// `incoming`: its part alone, one channel. `usual`: how loud the outgoing's beat was before anyone touched it, by the mean of its channels.
+    /// What it plays just before may be a softer, duller or barer bar: it counts for what one had in the ear, or anything after a hollow would be a peak.
     static func moment(_ mix: [DJSamples], incoming: DJSamples, usual: Double, plan: DJPlan, clock: DJClock, drop: Int) -> Moment? {
         guard let match = plan.match else { return nil }
         let (ours, peak, theirs, rests) = beats(plan, match, clock: clock, drop: drop)
         let all = Listener(mix, clock: clock, drop: drop, beats: ours.lowerBound..<theirs.upperBound)
         let own = rests ? Listener([incoming], clock: clock, drop: drop, beats: -1..<peak.upperBound + 1) : all, after = rests ? peak : theirs
-        return Moment(louder: all.loud(peak) - max(all.loud(ours), own.loud(after), usual + 3 - unheard), hits: all.hits(peak) - max(all.hits(ours), own.hits(after)),
-                      fuller: all.high(peak) - max(all.high(ours), own.high(after)))
+        let there = Int(plan.outgoing.beat(at: plan.target).rounded()), short = plan.outgoing.short(there + ours.lowerBound..<there + ours.upperBound)
+        let together = all.loud(peak), before = max(all.loud(ours), all.loud(ours) + short.loud - unheard, usual + 3 - unheard)
+        return Moment(louder: together - max(before, own.loud(after)), hits: all.hits(peak) - max(all.hits(ours) + short.hits, own.hits(after)),
+                      fuller: all.high(peak) - max(all.high(ours) + short.high, own.high(after)), risen: together - before)
     }
 
     /// Turns the outgoing up while it rides on the incoming, until the two stand over either alone, and makes it give way

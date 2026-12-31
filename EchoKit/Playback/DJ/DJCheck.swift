@@ -322,11 +322,11 @@ enum DJCheck {
         let beats = plan.recipe == .longBlend ? plan.entry : plan.beats, every = max(1, Int(clock.rate / 5500))
         // Once the incoming is well heard, without the outgoing's bass.
         let from = max(0, take.drop + Int(clock.sample(-Double(beats) * 0.8))), to = take.drop + Int(clock.sample(plan.match.map { Double($0.ride * 3 / 4) } ?? -4))
-        func heard(_ x: DJSamples, from: Int, held: Bool) -> [Double]? {
+        func heard(_ x: DJSamples, from: Int, to: Int, held: Bool) -> [Double]? {
             let low = DJEffects.low(x[from..<to], cutoff: 2000, rate: clock.rate)
             return DJCues.notes(DJSamples(stride(from: 0, to: low.count, by: every).map { low[$0] }), rate: clock.rate / Double(every), lowest: 160, step: 1024, held: held)
         }
-        guard let ours = heard(take.outgoing, from: from, held: plan.match != nil), let theirs = heard(take.incoming, from: from, held: plan.match != nil) else { return [] }
+        guard let ours = heard(take.outgoing, from: from, to: to, held: plan.match != nil), let theirs = heard(take.incoming, from: from, to: to, held: plan.match != nil) else { return [] }
         // The same key: 0.5 in the middle, one in three under 0.4; six steps apart: 0.1.
         // Where they meet, by ear alone too: in common, and more than with either track a semitone off.
         if plan.match != nil {
@@ -335,9 +335,15 @@ enum DJCheck {
             // A second opinion once both are at full level, on all that sounds and not only what is held: no more than four other keys would do better.
             // Seven seconds at least, or there is not enough to tell: from a little before, on a short ride.
             let both = max(from, min(take.drop, to - Int(7 * clock.rate)))
-            if let ours = heard(take.outgoing, from: both, held: false), let theirs = heard(take.incoming, from: both, held: false) {
+            if let ours = heard(take.outgoing, from: both, to: to, held: false), let theirs = heard(take.incoming, from: both, to: to, held: false) {
                 let turned = (0..<12).map { up in DJCues.correlation(ours, (0..<12).map { theirs[($0 + up) % 12] }) }, better = turned.count { $0 > turned[0] }
                 if better > 4 { return ["melodies that do not go together (\(better) other keys would do better)"] }
+            }
+            // What is held then must agree by itself: a good way in does not make up for it.
+            let end = take.drop + Int(clock.sample(Double(plan.match!.ride))), whole = max(from, min(take.drop, end - Int(7 * clock.rate)))
+            if let ours = heard(take.outgoing, from: whole, to: end, held: true), let theirs = heard(take.incoming, from: whole, to: end, held: true) {
+                let alike = DJCues.correlation(ours, theirs)
+                if alike < DJMeeting.agreeing { return [String(format: "melodies that do not go together (%.2f at full level)", alike)] }
             }
             return []
         }

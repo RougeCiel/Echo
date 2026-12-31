@@ -191,7 +191,7 @@ final class DJRendererTests: XCTestCase {
         let plan = try await mixer.plan(request), renders = directory.appendingPathComponent("renders")
         let bridge = try await mixer.render(plan, for: request, in: renders)
         // The beats of the plan that was kept, not of the one it may stand in for.
-        XCTAssertTrue(DJMixer.attempts(plan, for: request).contains { $0.recipe == bridge.recipe && $0.beats == bridge.beats })
+        XCTAssertTrue(DJMixer.attempts(plan, among: DJMixer.others(than: plan, for: request)).contains { $0.recipe == bridge.recipe && $0.beats == bridge.beats })
         // One file, nothing half written beside it.
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: renders.path), [bridge.file.lastPathComponent])
         do {
@@ -369,6 +369,13 @@ final class DJRendererTests: XCTestCase {
         XCTAssertGreaterThan(level(take.outgoing, 0, Double(match.ride) / 2), -50)
         XCTAssertLessThan(level(take.outgoing, Double(match.ride) + 1, 38), -80)
 
+        // Nothing sinks on the way there, though the incoming is softer.
+        for gain in [Float(1.2), 1.6] {
+            let louder = DJRequest(outgoing: request.outgoing, incoming: request.incoming, earliestExit: 0, outgoingGain: gain, incomingGain: 1, seed: 2)
+            XCTAssertGreaterThanOrEqual(try DJRenderer.mix(plan, request: louder, outgoing: DJReader(request.outgoing), incoming: DJReader(request.incoming)).0.ride, 0)
+        }
+        XCTAssertGreaterThan(level(take.mix[0], -16, 0), level(take.mix[0], -Double(match.entry) - 8, -Double(match.entry)) - 0.3)
+
         // Together they are more than either alone; without the outgoing on top, there is no meeting.
         let moment = try XCTUnwrap(DJPeak.moment(take.mix, incoming: take.incoming, usual: take.usual, plan: take.plan, clock: clock, drop: take.drop))
         XCTAssertGreaterThanOrEqual(moment.louder, 0)
@@ -388,9 +395,12 @@ final class DJRendererTests: XCTestCase {
             astray.incoming[i] = i < take.drop ? astray.outgoing[i] : chord([493.88, 587.33, 739.99, 783.99], i)
         }
         XCTAssertTrue(DJCheck.faults(astray).contains { $0.contains("other keys would do better") }, "\(DJCheck.faults(astray))")
-        // One bar of it 2 dB down: a hole, however full the rest.
+        // One note in common once at full level, and hardly a better key: refused, however well they agreed on the way in.
+        for i in take.drop..<take.seam { astray.incoming[i] = chord([415.3, 440, 466.16, 493.88], i) }
+        XCTAssertTrue(DJCheck.faults(astray).contains { $0.contains("at full level") }, "\(DJCheck.faults(astray))")
+        // One bar of it 3.5 dB down: a hole, however full the rest.
         var hole = take
-        for c in 0..<2 { for i in take.drop + Int(clock.sample(8))..<take.drop + Int(clock.sample(12)) { hole.mix[c][i] *= 0.79 } }
+        for c in 0..<2 { for i in take.drop + Int(clock.sample(8))..<take.drop + Int(clock.sample(12)) { hole.mix[c][i] *= 0.67 } }
         XCTAssertTrue(DJCheck.faults(hole).contains { $0.contains("under the beat at 8") }, "\(DJCheck.faults(hole))")
         // What was softer and duller before the bass changes hands: the moment shows.
         var plain = take
@@ -415,10 +425,12 @@ final class DJRendererTests: XCTestCase {
         XCTAssertTrue(DJCheck.faults(late).contains { $0.contains("ms apart") }, "\(DJCheck.faults(late))")
     }
 
-    /// As loud as the louder of the two at least, and more in one way without losing the other.
+    /// As loud as the louder of the two at least, plainly over what was playing, and more in one way without losing the other.
     func testAMeetingMustBeAPeak() {
-        func fault(_ louder: Double, _ hits: Double, _ fuller: Double) -> String? { DJPeak.Moment(louder: louder, hits: hits, fuller: fuller).fault }
+        func fault(_ louder: Double, _ hits: Double, _ fuller: Double, risen: Double = 0.7) -> String? { DJPeak.Moment(louder: louder, hits: hits, fuller: fuller, risen: risen).fault }
         XCTAssertNil(fault(0, 0.13, 0))
+        // Flat: no louder than the outgoing already was, but for what nobody hears.
+        XCTAssertTrue(try XCTUnwrap(fault(0.4, 0.2, 3, risen: 0.4)).contains("hardly over the outgoing"))
         XCTAssertNil(fault(0.8, -0.2, 0.5))
         XCTAssertTrue(try XCTUnwrap(fault(-0.1, 1, 3)).contains("under one track alone"))
         XCTAssertTrue(try XCTUnwrap(fault(2, 0.1, 0.4)).contains("adds nothing"))

@@ -297,7 +297,9 @@ enum DJPlanner {
         func meetings(from first: Double) -> [(plan: DJPlan, fit: Double)] {
             guard let meeting = DJMeeting(from: out, to: inc, tempo: tempo) else { return [] }
             var found: [(plan: DJPlan, fit: Double)] = []
-            for place in meeting.places(from: Int((out.beat(at: max(0, first)) - 0.01).rounded(.up))) where place.match.fit >= DJMeeting.least {
+            // Those after which the incoming does not fall back come first, whatever the others give.
+            let places = meeting.places(from: Int((out.beat(at: max(0, first)) - 0.01).rounded(.up))).filter { $0.match.fit >= DJMeeting.least }
+            for place in places.filter({ $0.match.worth.fallen == 0 }) + places.filter({ $0.match.worth.fallen > 0 }) {
                 let shape = place.shape
                 let drop = DJDrop(time: inc.time(ofBeat: Double(place.theirs)), breakBeats: 0, kickBeats: 32, level: 0), target = out.time(ofBeat: Double(place.ours))
                 // Its render may be refused for either track's passage: another of both, or at least another way in.
@@ -310,9 +312,11 @@ enum DJPlanner {
                                      seed: request.seed, match: place.match), max(0.1, place.match.fit)))
                 if found.count == 24 { break }
             }
-            // What stands in for a plan never leaves sooner than it (`DJMixer.attempts`): of the best ones, the soonest goes first.
-            if let best = found.first?.fit, let first = found.indices.filter({ found[$0].fit >= best - 0.1 }).min(by: { found[$0].plan.target < found[$1].plan.target }) {
-                found.insert(found.remove(at: first), at: 0)
+            func holds(_ x: (plan: DJPlan, fit: Double)) -> Bool { x.plan.match?.worth.fallen == 0 }
+            // What stands in for a plan never leaves sooner than it (`DJMixer.attempts`), and only a render tells which place is the best:
+            // the soonest of those worth trying goes first, the others are still ahead.
+            if let best = found.first, let first = found.indices.filter({ holds(found[$0]) == holds(best) && found[$0].fit >= best.fit / 3 }).min(by: { found[$0].plan.target < found[$1].plan.target }) {
+                found.insert((found.remove(at: first).plan, best.fit), at: 0)
             }
             return found
         }
@@ -637,6 +641,19 @@ extension DJTrack {
     var usualLoudness: Double {
         let found = usualPhrases.map { pow(10, loudness($0..<$0 + 16) / 10) }
         return found.isEmpty ? Double(groove) : 10 * log10(found.reduce(0, +) / Double(found.count))
+    }
+
+    /// How far those beats are under what one has in the ear by then: its usual phrases, or its beat over the last 64 before them when that was more.
+    /// LU, strikes a beat, dB above 600 Hz; 0 when they are not.
+    func short(_ beats: Range<Int>) -> (loud: Double, hits: Double, high: Double) {
+        let usual = usualPhrases.flatMap { Array($0..<$0 + 16) }.filter(bands.indices.contains), there = beats.filter(bands.indices.contains)
+        guard !usual.isEmpty, !there.isEmpty, rhythm.count == 4 * bands.count, kick.count == bands.count else { return (0, 0, 0) }
+        let last = (beats.lowerBound - 64..<beats.lowerBound).filter { bands.indices.contains($0) && kick[$0] }
+        func most(_ what: ([Int]) -> Double) -> Double { max(0, max(what(usual), last.count < 32 ? -.infinity : what(last)) - what(there)) }
+        func loud(_ x: [Int]) -> Double { 10 * log10(x.reduce(0) { $0 + pow(10, loudness($1..<$1 + 1) / 10) } / Double(x.count) + 1e-9) }
+        func high(_ x: [Int]) -> Double { 10 * log10(x.reduce(0) { $0 + bands[$1].dropFirst(2).reduce(0) { $0 + pow(10, Double($1) / 10) } } / Double(x.count) + 1e-9) }
+        func hits(_ x: [Int]) -> Double { Double(x.reduce(0) { sum, n in sum + (0..<4).count { rhythm[rhythm.startIndex + 4 * n + $0] > DJMeeting.strike } }) / Double(x.count) }
+        return (most(loud), most(hits), most(high))
     }
 
     /// First beats of the three phrases of 16 closest to its usual level.

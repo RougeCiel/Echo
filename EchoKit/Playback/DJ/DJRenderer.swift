@@ -150,7 +150,8 @@ enum DJRenderer {
         // Where it opens up as the outgoing leaves, what comes in is less than its beat: hardly lower than the outgoing, for the rest to stand over it.
         let trimDB = trim(ours: ourLevel, theirs: theirLevel, under: plan.pays ? 0.5 : 1, from: plan.outgoing, to: plan.incoming, request: request)
         let trim = DJEffects.gain(trimDB), ride = min(highestRide, max(-5, theirLevel + lift + trimDB - ourLevel - 0.5))
-        let settled = abs(ride) < 0.1 ? 0 : ride
+        // Not before a meeting: the two together play at the outgoing's own level, and a beat that sinks on the way there gives it away.
+        let settled = abs(ride) < 0.1 || plan.match != nil && ride < 0 ? 0 : ride
         guard ride >= DJPlanner.deepestRide - 0.05 else { throw DJRefusal(String(format: "drop too quiet, %.1f dB to come down", ride)) }
 
         // The outgoing up to its last beat heard.
@@ -296,15 +297,15 @@ enum DJRenderer {
         }
         let ceiling = min(1.98, max(plan.outgoing.peak * base, plan.incoming.peak * trim))
         let together = plan.match?.entry ?? plan.beats, after = plan.recipe == .doubleDrop || plan.match != nil
-        let busy = ceiling * (plan.match == nil ? 0.79 : 0.92), meet = Int(clock.sample(-Double(together))) - start, quietUntil = rampStart - start
+        let busy = ceiling * (plan.match == nil ? 0.79 : 1), meet = Int(clock.sample(-Double(together))) - start, quietUntil = rampStart - start
         settle(&mix, &stems, under: busy, before: -start, beats: together, clock: clock)
         // Where the two meet nothing gets smaller: nobody should tell when.
         if plan.match == nil { tighten(&mix, &stems, before: -start, clock: clock) }
-        if riding.count == 2 { DJPeak.balance(&mix, &stems, &riding, usual: ourLevel, under: ceiling * 0.96, plan: plan, clock: clock, drop: -start) }
+        if riding.count == 2 { DJPeak.balance(&mix, &stems, &riding, usual: ourLevel, under: ceiling, plan: plan, clock: clock, drop: -start) }
         let limiter = DJEffects.limit(&mix, rate: rate, top: ceiling) { at in
             // Untouched at both ends: each file's own peaks pass.
             if at < quietUntil || at >= -512 - start && !after || at >= Int(32 * clock.beat) - start { return ceiling }
-            return at < meet ? ceiling * 0.92 : at >= -512 - start ? ceiling * (plan.match == nil ? 0.85 : 0.96) : busy
+            return plan.match != nil ? ceiling : at < meet ? ceiling * 0.92 : at >= -512 - start ? ceiling * 0.85 : busy
         }
         for c in 0..<2 { for i in 0..<min(hand, count) { mix[c][i] *= (Float(i) + 0.5) / Float(hand) } }
 
