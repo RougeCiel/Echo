@@ -546,7 +546,7 @@ struct DJGridFinder {
     func grid() throws -> DJGrid? {
         var best: (period: Double, first: Double, score: Double, returns: [Double])?
         for tempo in tempos() {
-            try Task.checkCancellation()
+            try DJPace.check()
             if let f = fit(tempo), f.score > best?.score ?? 0 { best = f }
         }
         guard let best else { return nil }

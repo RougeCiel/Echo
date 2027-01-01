@@ -6,6 +6,7 @@ import SwiftUI
 /// pane, see `settingsPage`).
 struct SettingsView: View {
     @State private var cache = StreamCache.shared
+    @State private var downloads = DownloadManager.shared
     @State private var confirmClear = false
     @State private var analyses = DJPreparation.shared
     @State private var confirmForget = false
@@ -85,6 +86,19 @@ struct SettingsView: View {
                     SettingsFooter(Self.cacheFooter)
                 }
                 .settingsHelp(Self.cacheFooter)
+                Section {
+                    LabeledContent("Utilisé") {
+                        Text(downloadsUsage)
+                            .monospacedDigit()
+                            .settingsValue()
+                    }
+                    .monoRow()
+                } header: {
+                    sectionTitle("Téléchargements")
+                } footer: {
+                    SettingsFooter(Self.downloadsFooter)
+                }
+                .settingsHelp(Self.downloadsFooter)
                 Section {
                     LabeledContent("Utilisé") {
                         Text("\(Format.bytes(analyses.usage.bytes)) · \(Format.titles(analyses.usage.count))")
@@ -345,11 +359,12 @@ struct SettingsView: View {
     private static let intro = ""
     #endif
 
+    private static let downloadsFooter = "Les albums et titres gardés se suppriment dans Bibliothèque › Téléchargés."
     private static let cacheFooter = "Les albums écoutés restent sur l'appareil et redémarrent sans réseau. Les titres lus depuis YouTube y sont gardés aussi (au plus un dixième de la taille maximale) : réécoutés, ils repartent sans nouveau téléchargement. Au-delà, les moins récemment écoutés sont supprimés. Rien n'est partagé en dehors de la lecture."
     #if os(tvOS)
-    private static let analysesFooter = "Au-delà de ce nombre, les moins utilisées sont effacées ; l'Apple TV peut aussi les effacer si elle manque de place."
+    private static let analysesFooter = "Au-delà de ce nombre, les moins utilisées sont effacées ; l'Apple TV peut aussi les effacer si elle manque de place. Celles de vos autres appareils arrivent par la synchronisation Wi-Fi."
     #else
-    private static let analysesFooter = "Au-delà de ce nombre, les moins utilisées sont effacées."
+    private static let analysesFooter = "Au-delà de ce nombre, les moins utilisées sont effacées. Celles de vos autres appareils arrivent par la synchronisation Wi-Fi."
     #endif
     private static let playbackFooter = "Avec la lecture automatique, des titres proches de ceux écoutés suivent quand la file se termine. AutoMix enchaîne les titres comme un DJ : tempo calé, entrée sur un temps fort, échange des basses ; entre deux titres sans rythme commun, un fondu saute les silences. AutoMix DJ ajoute boucles, filtres et drops, pour la techno. Sans AutoMix ni fondu, les titres s'enchaînent sans blanc. Le titre suivant démarre depuis l'appareil une fois téléchargé en entier, ce qui arrive presque toujours pendant le titre en cours."
     private static let outputFooter = "La normalisation lit les valeurs ReplayGain des fichiers (FLAC, MP3, M4A ; pour un titre lu depuis YouTube, d'après le volume mesuré par YouTube) pour lisser le volume d'un titre à l'autre, sans jamais saturer ; un fichier sans ces valeurs est lu tel quel. Le crossfeed mélange un peu chaque canal dans l'autre oreille pour une écoute au casque moins fatigante."
@@ -377,6 +392,12 @@ struct SettingsView: View {
     #else
     private static let libraryFooter = "Retrouvez votre bibliothèque, vos playlists et votre historique sur tous vos appareils, sans compte. L'import reprend vos playlists, albums et titres aimés de Spotify, Apple Music, YouTube Music ou Deezer."
     #endif
+
+    /// "1,2 Go · 123 titres": what the downloads hold.
+    private var downloadsUsage: String {
+        let library = downloads.library
+        return "\(Format.bytes(library.totalBytes)) · \(Format.titles(library.releases.reduce(0) { $0 + $1.tracks.count }))"
+    }
 
     /// "1,2 Go · 5 torrents · 3 titres YouTube": what the cache holds.
     private var cacheUsage: String {

@@ -18,11 +18,11 @@ public enum DJAnalyzer {
         guard let e = try DJEnvelopes.read(url), e.duration > 45 else { throw DJRefusal("too short") }
         let finder = DJGridFinder(e)
         guard let grid = try finder.grid() else { throw DJRefusal("no steady beat") }
-        try Task.checkCancellation()
+        try DJPace.check()
         var cues = DJCues(finder, grid)
         let heard = voice ? try DJVocals.windows(url) : []
         cues.hear(heard ?? [])
-        try Task.checkCancellation()
+        try DJPace.check()
         let drops = cues.drops()
         let floor = cues.groove * 1e-4, audible = stride(from: 0, to: e.count, by: 50).filter {
             vDSP.mean(e.full[$0..<min(e.count, $0 + 50)]) > floor
@@ -45,13 +45,14 @@ public enum DJAnalyzer {
         var found = Data(repeating: 255, count: 4 * count)
         // 64 beats at a time, for the memory.
         for first in stride(from: 0, to: count, by: 64) where track.kick[first..<min(count, first + 64)].contains(true) {
-            try Task.checkCancellation()
+            try DJPace.check()
             let last = min(count, first + 64), from = Int(track.time(ofBeat: Double(first) - 2) * rate)
             let whole = try reader.read(from, Int(track.time(ofBeat: Double(last) + 2) * rate) - from).mono
             var thin = whole
             vDSP.subtract(whole, DJEffects.low(whole, cutoff: 150, rate: rate), result: &thin)
+            let bands = [DJAttacks.Bands(whole, rate: rate), DJAttacks.Bands(thin, rate: rate)]
             for kind in 0..<4 {
-                let heard = DJAttacks(kind < 2 ? whole : thin, rate: rate, click: kind % 2 == 1)
+                let heard = DJAttacks(bands[kind / 2], click: kind % 2 == 1)
                 for n in first..<last where track.kick[n] {
                     let at = track.time(ofBeat: Double(n)) * rate - Double(from)
                     if let near = heard.near(at, within: 0.02 * rate) { found[4 * n + kind] = UInt8(max(0, min(254, (((near - at) / rate * 1000 + 25) * 5).rounded()))) }

@@ -1,6 +1,9 @@
 import AVFoundation
 import EchoKit
 import os
+#if !os(macOS)
+import UIKit
+#endif
 
 private let log = Logger(subsystem: "com.monochrome", category: "dj")
 
@@ -133,6 +136,12 @@ final class DJTransition {
         self.mixer = mixer
         self.box = box
         self.directory = directory
+        #if !os(macOS)
+        for (name, hidden) in [(UIApplication.didEnterBackgroundNotification, true), (UIApplication.willEnterForegroundNotification, false),
+                               (UIApplication.didBecomeActiveNotification, false)] {
+            NotificationCenter.default.addObserver(forName: name, object: nil, queue: nil) { _ in DJPace.isInBackground = hidden }
+        }
+        #endif
     }
 
     /// The transition is heard, its drop still to come.
@@ -258,6 +267,13 @@ final class DJTransition {
         return true
     }
 
+    /// Started by Siri or CarPlay, the app may never have been in front, nor left it.
+    private func notePlace() {
+        #if !os(macOS)
+        DJPace.isInBackground = UIApplication.shared.applicationState == .background
+        #endif
+    }
+
     /// Stops the work under way and forgets the transition not heard yet.
     private func drop(readyFile: Bool) {
         task?.cancel()
@@ -276,6 +292,7 @@ final class DJTransition {
         guard let mixer else { refuse("no mixer", late: false); return }
         // The analysis costs more than the render.
         guard !refusesHeat() else { return }
+        notePlace()
         state = .planning
         let (recent, recentBeats) = (recent, recentBeats)
         task = Task(priority: .utility) { [weak self] in
@@ -323,6 +340,7 @@ final class DJTransition {
     private func render(_ plan: DJPlan, now: Double, remaining: Double, answerBy: Double) -> Bool {
         guard let mixer, var request else { return false }
         guard !refusesHeat() else { return false }
+        notePlace()
         let free = (try? directory.resourceValues(forKeys: [.volumeAvailableCapacityKey]))?.volumeAvailableCapacity
         if let free, Int64(free) < DJSchedule.bytes(incomingDuration: plan.incoming.duration, bridge: plan.longestBridge, sampleRate: plan.incoming.sampleRate) + DJSchedule.spareBytes {
             refuse("not enough space", late: false)

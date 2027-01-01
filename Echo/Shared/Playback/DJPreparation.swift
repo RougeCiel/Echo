@@ -177,8 +177,13 @@ final class DJPreparation {
         }
     }
 
+    private nonisolated static let erasedKey = "dj.analysesErasedAt"
+    /// The other devices do not send back what was erased before.
+    nonisolated static var erasedAt: Date { UserDefaults.standard.object(forKey: erasedKey) as? Date ?? .distantPast }
+
     func removeAll() {
         stop()
+        UserDefaults.standard.set(Date(), forKey: Self.erasedKey)
         Task {
             await Task.detached(priority: .utility) { Self.analyses.removeAll() }.value
             refresh()

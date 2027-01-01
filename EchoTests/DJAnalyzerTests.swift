@@ -298,7 +298,7 @@ final class DJAnalyzerTests: XCTestCase {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
         try Data(count: 10).write(to: url)
-        // Found by its name, without reading the audio (there is none).
+        // No audio in it: found by its path.
         let kept = DJTrack(sampleRate: 44_100, duration: 10, musicStart: 0, musicEnd: 10, bpm: 150, firstBeat: 0.1)
         let file = directory.appendingPathComponent(DJAnalyzer.name(of: url))
         try JSONEncoder().encode(kept).write(to: file)

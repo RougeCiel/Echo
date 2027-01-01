@@ -112,6 +112,25 @@ struct DJTake {
 /// Makes a plan heard: the lanes of `DJScore`, mixed in one file.
 enum DJRenderer {
     static func render(_ plan: DJPlan, request: DJRequest, into directory: URL, inspect: ((DJTake) -> Void)? = nil) throws -> DJBridge {
+        try made(plan, request: request, inspect: inspect).written(into: directory)
+    }
+
+    /// A transition let through, not on disk yet: its file holds the whole
+    /// incoming track, written only for the one that plays.
+    struct Made {
+        fileprivate let take: DJTake
+        fileprivate let incoming: DJReader
+        var bridge: DJBridge
+
+        func written(into directory: URL) throws -> DJBridge {
+            var bridge = bridge
+            bridge.file = directory.appendingPathComponent("dj-\(UUID().uuidString.lowercased()).caf")
+            try write(take, incoming: incoming, to: bridge.file)
+            return bridge
+        }
+    }
+
+    static func made(_ plan: DJPlan, request: DJRequest, inspect: ((DJTake) -> Void)? = nil) throws -> Made {
         let incoming = try DJReader(request.incoming), outgoing = try DJReader(request.outgoing)
         var (take, bridge) = try mix(plan, request: request, outgoing: outgoing, incoming: incoming)
         inspect?(take)
@@ -121,9 +140,7 @@ enum DJRenderer {
         take.incoming = []
         take.voice = []
         take.effects = []
-        bridge.file = directory.appendingPathComponent("dj-\(UUID().uuidString.lowercased()).caf")
-        try write(take, incoming: incoming, to: bridge.file)
-        return bridge
+        return Made(take: take, incoming: incoming, bridge: bridge)
     }
 
     static func mix(_ plan: DJPlan, request: DJRequest, outgoing: DJReader, incoming: DJReader) throws -> (DJTake, DJBridge) {

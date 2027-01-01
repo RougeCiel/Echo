@@ -36,7 +36,7 @@
   - **Chaque transition est contrôlée avant d'être jouée :** kicks calés, une seule basse, une seule voix, notes qui s'accordent quand les deux mélodies se superposent, niveau du drop, trous, clics, boucles à côté du temps. Un défaut, et une autre est essayée, puis AutoMix. Celle qui remplace peut partir plus tôt que la première, si on a encore le temps. Une rencontre déjà prête est gardée quand le temps manque pour en comparer d'autres.
   - **Préparer pour le DJ**, dans le menu « … » d'une playlist et dans le menu de sa vignette : Echo analyse ses titres à l'avance, un par un. L'avancement s'affiche sous le nom de la playlist, avec « Arrêter » (dans le menu sur Apple TV).
     - Seuls les titres dont le fichier complet est sur l'appareil sont analysés : téléchargés, complets dans le cache d'écoute, ou lus depuis YouTube ou SoundCloud et gardés. Rien n'est téléchargé. Les titres absents sont passés et comptés.
-    - Un titre dont la vidéo YouTube n'est plus connue d'Echo compte comme absent, même si son fichier est encore dans le cache. Un titre déjà analysé dans le cache d'écoute, puis téléchargé, est analysé une nouvelle fois.
+    - Un titre dont la vidéo YouTube n'est plus connue d'Echo compte comme absent, même si son fichier est encore dans le cache. Un titre analysé dans le cache d'écoute, puis téléchargé, n'est pas refait si le son est le même.
     - Ce qui est déjà analysé n'est pas refait. Un titre sans rythme régulier est essayé à chaque préparation.
     - La lecture passe avant : l'analyse en cours s'arrête quand le DJ prépare une transition, puis reprend. Elle attend aussi quand l'appareil est chaud ou que l'app est en arrière-plan. L'écran reste allumé pendant la préparation.
     - Si une analyse ne peut pas être enregistrée (disque plein), la préparation s'arrête et le dit. Elle s'arrête aussi si la playlist est supprimée.
@@ -48,6 +48,10 @@
   - Si le système refuse d'isoler la voix, seule une phrase déjà sans musique est annoncée.
   - Quand aucune transition n'est possible et que les titres se suivent simplement, le blanc entre eux n'est plus allongé de 55 ms par ce mode.
   - Ce que le DJ coupe au début ou à la fin d'un titre ne compte pas comme un abandon dans les mix.
+  - **Les analyses passent d'un appareil à l'autre.** Avec la synchronisation « Sur le même Wi-Fi », chaque appareil prend aux autres les analyses qui lui manquent, dans la limite du « Nombre gardé » : au-delà, les plus récemment utilisées restent. « Effacer les analyses » ne les fait pas revenir. Une playlist préparée sur le Mac est donc prête sur l'iPhone.
+    - Une analyse est reconnue au son du fichier, et non plus à son emplacement : elle sert dès que les deux appareils ont le même fichier (même vidéo YouTube, même torrent, même MP3 Bandcamp). Un FLAC sur le Mac ne sert pas au titre venu de YouTube sur l'iPhone.
+    - Les analyses déjà faites gardent leur valeur : elles changent de nom la première fois qu'elles servent, et ne peuvent être envoyées qu'ensuite. « Préparer pour le DJ » suffit.
+    - Elles passent par le Wi-Fi seulement, chiffrées, pas par le dossier partagé.
 - **Bouton « Enchaîner ».** Il est dans le menu « … » des playlists et des playlists Deezer, dans le menu des téléchargements, et à côté d'« Aléatoire » sur Titres aimés et Historique. Les titres sont rangés par tempo (le double et la moitié comptent comme proches) et par énergie, en vague, sans saut brusque. Le tempo vient de Deezer quand il le donne, sinon des analyses de l'AutoMix. Il est gardé dans `track-tempo.json`.
 - **Tempo mesuré par Echo.** Deezer ne donne presque jamais le BPM de la techno (3 titres sur 257 vérifiés). Echo mesure donc lui-même le tempo et l'énergie sur l'extrait de 30 s de Deezer, une seule fois par titre, en Wi-Fi seulement (environ 500 Ko). Un tempo lu aux deux tiers est corrigé (103 devient 155), et un tempo lu à la moitié compte comme le vrai.
   - Une nouveauté nettement plus lente que les titres écoutés en entier est écartée des mix, dans les mêmes cas que les titres trop doux.
@@ -61,6 +65,14 @@
   - Les titres déjà mesurés l'apprennent peu à peu, à l'ouverture d'une page qui a « Enchaîner », en Wi-Fi seulement : 40 extraits par page (environ 20 Mo) et 120 par jour (environ 60 Mo) au plus.
 
 ### Changements
+- **Téléchargements plus rapides.** Trois albums se téléchargent en même temps, au lieu d'un.
+  - Quand YouTube peut prendre le relais, un torrent a 12 s pour répondre, puis il est quitté s'il lui reste plus de 2 minutes à sa vitesse du moment. Après 25 s perdues, aucun autre torrent n'est essayé. Un torrent rapide est toujours préféré, pour sa qualité.
+  - Les titres déjà reçus d'un torrent quitté sont gardés. Ceux que ni Bandcamp ni YouTube n'ont sont redemandés aux torrents, sans limite de vitesse.
+  - Un album dont le torrent était trop lent reste proposé au téléchargement : le demander à nouveau laisse au torrent tout son temps.
+- **Taille des téléchargements.** Réglages › Téléchargements montre la place prise et le nombre de titres. Un téléchargement en cours montre sa taille, quand la source la donne.
+- **Analyses du DJ bien plus légères.** À résultat identique, une analyse demande 4 à 5 fois moins de calcul que dans l'app lancée depuis Xcode : EchoKit est maintenant toujours compilé optimisé (`project.yml`), et chaque passage n'est filtré qu'une fois.
+  - En arrière-plan, ou dès que l'appareil tiédit, le calcul du DJ se limite à la moitié d'un cœur.
+  - Seule la transition choisie est écrite sur le disque, et non plus chaque essai.
 - **« Faits pour vous » change vraiment chaque jour.**
   - Echo garde les 3 derniers tirages de chaque mix (`personal-mixes-3.json`) et fait passer d'autres titres devant. En boucle reprend 8 titres de la veille au plus, Favoris 15, Énergie et Détente 6, Découvertes 3, sauf s'il n'y a pas assez de titres.
   - Quand peu de titres tournent, En boucle ajoute ceux écoutés une fois récemment et ceux gardés des artistes du moment.
@@ -81,6 +93,7 @@
 - **AutoMix.** Le premier drop du titre suivant et la fin du dernier pic du titre en cours tombent sur le changement de basses, calés sur les mesures. Fini le silence après la transition et le titre suivant qui repart mou.
 
 ### Corrections
+- **Fermetures en arrière-plan.** iOS fermait Echo quand une analyse ou une transition du DJ calculait près de 50 s sans pause, écran verrouillé.
 - Un appel reçu juste avant une transition AutoMix ne laisse plus le titre suivant démarrer pendant l'appel. Reçu pendant un fondu ou un mélange, il le termine, comme Pause : la lecture reprend sur le nouveau titre seul.
 - Le volume réglé dans Echo s'applique aussi pendant les secondes qui précèdent une transition.
 - La durée affichée d'un titre ralenti par AutoMix est celle de son fichier.

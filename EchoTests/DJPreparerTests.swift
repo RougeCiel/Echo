@@ -1,3 +1,4 @@
+import AVFoundation
 import XCTest
 @testable import EchoKit
 
@@ -127,6 +128,99 @@ final class DJPreparerTests: XCTestCase {
         XCTAssertEqual(name, DJAnalyzer.name(of: URL(fileURLWithPath: folder.path + "/youtube-1/../youtube-1/Été.m4a")))
         try Data(count: 6).write(to: file)
         XCTAssertNotEqual(name, DJAnalyzer.name(of: file))
+    }
+
+    /// The same sound in two places, one of them tagged otherwise.
+    private func sound(_ name: String, _ hertz: Double, title: String? = nil) throws -> URL {
+        let url = folder.appendingPathComponent(name)
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 44_100, channels: 1))
+        let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 44_100))
+        buffer.frameLength = 44_100
+        for i in 0..<44_100 { buffer.floatChannelData![0][i] = Float(sin(Double(i) * hertz / 7000)) / 2 }
+        try autoreleasepool { try AVAudioFile(forWriting: url, settings: [AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: 44_100, AVNumberOfChannelsKey: 1, AVLinearPCMBitDepthKey: 16]).write(from: buffer) }
+        if let title {
+            // A chunk of text after the sound, as a tag would be.
+            var data = try Data(contentsOf: url), text = Data(title.utf8)
+            if text.count % 2 == 1 { text.append(0) }
+            data.append(Data("note".utf8) + withUnsafeBytes(of: UInt32(text.count).littleEndian) { Data($0) } + text)
+            let size = UInt32(data.count - 8).littleEndian
+            data.replaceSubrange(4..<8, with: withUnsafeBytes(of: size) { Data($0) })
+            try data.write(to: url)
+        }
+        return url
+    }
+
+    /// Made on one device, found on the other for the same sound.
+    func testAnalysesGoToAnotherDevice() throws {
+        let mac = DJAnalyses(directory: folder.appendingPathComponent("mac")), phone = DJAnalyses(directory: folder.appendingPathComponent("phone"))
+        let here = try sound("a/One.wav", 440), there = try sound("b/01 One.wav", 440, title: "One"), other = try sound("b/Two.wav", 550)
+        XCTAssertNotEqual(try Data(contentsOf: here), try Data(contentsOf: there))
+        XCTAssertEqual(DJSound.name(of: here), DJSound.name(of: there))
+        XCTAssertNotEqual(DJSound.name(of: here), DJSound.name(of: other))
+        try mac.keep(Self.track(), for: here)
+        XCTAssertNil(phone.track(for: there, hears: { true }))
+
+        let asked = try XCTUnwrap(DJAnalysesExchange.request(for: phone, limit: 0))
+        let reply = try XCTUnwrap(DJAnalysesExchange.reply(to: asked, from: mac))
+        XCTAssertEqual(DJAnalysesExchange.take(reply, in: phone, limit: 0), false)
+        XCTAssertEqual(phone.track(for: there, hears: { true }), Self.track())
+        XCTAssertNil(phone.track(for: other, hears: { true }))
+        // Nothing new the next time.
+        let again = try XCTUnwrap(DJAnalysesExchange.reply(to: XCTUnwrap(DJAnalysesExchange.request(for: phone, limit: 0)), from: mac))
+        XCTAssertNil(DJAnalysesExchange.take(again, in: phone, limit: 0))
+        // A snapshot is not a request, a path is not a name.
+        XCTAssertNil(DJAnalysesExchange.reply(to: Data("{\"format\":1}".utf8), from: mac))
+        XCTAssertEqual(try phone.take(["track-s/../../evil.json": .init(data: JSONEncoder().encode(Self.track()), used: Date())]), 0)
+    }
+
+    /// Full, a device takes only what was used more recently than its own, and never what was erased.
+    func testTheMostRecentlyUsedStay() throws {
+        let mac = DJAnalyses(directory: folder.appendingPathComponent("mac")), phone = DJAnalyses(directory: folder.appendingPathComponent("phone"))
+        func add(_ id: Int, used: Double, to analyses: DJAnalyses) throws {
+            let place = analyses.directory.appendingPathComponent(DJAnalyses.soundPrefix + String(format: "%024x", id) + ".json")
+            try JSONEncoder().encode(Self.track()).write(to: place)
+            try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: used)], ofItemAtPath: place.path)
+        }
+        for id in 1...3 { try add(id, used: Double(id) * 100, to: phone) }
+        for id in 4...6 { try add(id, used: Double(id) * 100 - 250, to: mac) } // 150, 250, 350
+        func pass(limit: Int, since: Date = .distantPast) throws -> Bool? {
+            let asked = try XCTUnwrap(DJAnalysesExchange.request(for: phone, limit: limit, since: since))
+            return DJAnalysesExchange.take(try XCTUnwrap(DJAnalysesExchange.reply(to: asked, from: mac)), in: phone, limit: limit)
+        }
+        XCTAssertNil(try pass(limit: 3, since: Date(timeIntervalSince1970: 400)))
+        XCTAssertEqual(try pass(limit: 3), false)
+        XCTAssertEqual(phone.used().values.map(\.timeIntervalSince1970).sorted(), [250, 300, 350])
+        XCTAssertNil(try pass(limit: 3), "nothing goes round")
+        XCTAssertEqual(try pass(limit: 0), false)
+        XCTAssertEqual(phone.used().count, 4)
+    }
+
+    /// One made without the voice gives way to a whole one from elsewhere.
+    func testAWholeOneReplacesOneWithoutItsVoice() throws {
+        let mac = DJAnalyses(directory: folder.appendingPathComponent("mac")), phone = DJAnalyses(directory: folder.appendingPathComponent("phone"))
+        let file = try sound("One.wav", 440)
+        var poor = Self.track()
+        poor.voiceless = true
+        try phone.keep(poor, for: file)
+        XCTAssertEqual(phone.track(for: file, hears: { false }), poor)
+        XCTAssertNil(phone.track(for: file, hears: { true }))
+        // It is not sent.
+        XCTAssertNil(DJAnalysesExchange.take(try XCTUnwrap(DJAnalysesExchange.reply(to: XCTUnwrap(DJAnalysesExchange.request(for: mac, limit: 0)), from: phone)), in: mac, limit: 0))
+        try mac.keep(Self.track(), for: file)
+        XCTAssertEqual(DJAnalysesExchange.take(try XCTUnwrap(DJAnalysesExchange.reply(to: XCTUnwrap(DJAnalysesExchange.request(for: phone, limit: 0)), from: mac)), in: phone, limit: 0), false)
+        XCTAssertEqual(phone.track(for: file, hears: { true }), Self.track())
+        XCTAssertEqual(phone.usage().count, 1)
+    }
+
+    /// Those named by their path before keep serving.
+    func testAnOldNameBecomesTheSoundsName() throws {
+        let analyses = DJAnalyses(directory: folder.appendingPathComponent("analyses")), file = try sound("One.wav", 440)
+        let old = analyses.directory.appendingPathComponent(DJAnalyzer.name(of: file))
+        try JSONEncoder().encode(Self.track()).write(to: old)
+        XCTAssertEqual(analyses.track(for: file, hears: { true }), Self.track())
+        XCTAssertFalse(FileManager.default.fileExists(atPath: old.path))
+        XCTAssertEqual(analyses.used().keys.filter(DJAnalyses.isShareable).count, 1)
     }
 
     // MARK: The list

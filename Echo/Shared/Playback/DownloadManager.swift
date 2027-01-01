@@ -9,8 +9,8 @@ import UIKit
 
 /// Releases kept on the device for offline listening.
 ///
-/// One release downloads at a time, through a `PTTorrentStreamer` like
-/// playback: its first track's file is "streamed", every other file of the
+/// Three releases download at once at most, each through a `PTTorrentStreamer`
+/// like playback: its first track's file is "streamed", every other file of the
 /// release is prefetched (`DownloadPlan`), into the stream cache's folder of
 /// the torrent (so what was already played is reused). Each file, once
 /// complete, is hard-linked into Downloads/<info-hash>/: it stays when the
@@ -21,7 +21,8 @@ import UIKit
 ///
 /// Tracks no torrent has come from Bandcamp, then (the YouTube fallback on)
 /// from YouTube, track by track: the .m4a `YouTubeAudioFiles` builds, linked
-/// into Downloads/youtube-<release id>/. A release may mix the three.
+/// into Downloads/youtube-<release id>/. A release may mix the three. A torrent
+/// that is slow to come gives way to them (`TorrentPatience`).
 @MainActor
 @Observable
 final class DownloadManager {
@@ -43,7 +44,7 @@ final class DownloadManager {
     struct Job: Identifiable, Equatable {
         enum State: Equatable {
             case queued
-            /// The player holds this torrent.
+            /// The player, or another download, holds this torrent.
             case waitingForPlayback
             case searching
             case connecting(peers: Int)
@@ -58,6 +59,9 @@ final class DownloadManager {
         /// 0…1, by bytes.
         var progress: Double = 0
         var speed = 0
+        /// On the device so far, and in all when the source says it.
+        var bytes: Int64 = 0
+        var totalBytes: Int64?
         var torrentName: String?
 
         var id: String { release.id }
@@ -96,10 +100,13 @@ final class DownloadManager {
         let only: Set<String>?
     }
 
-    @ObservationIgnored private var active: ActiveDownload?
-    @ObservationIgnored private var runTask: Task<Void, Never>?
-    /// The release `runTask` downloads, whatever its step (torrent, Bandcamp, YouTube).
-    @ObservationIgnored private var runningId: String?
+    /// Releases downloaded at once. Those waiting for playback do not count.
+    private static let most = 3
+    /// By release: the torrent it comes from, and its download whatever the step (torrent, Bandcamp, YouTube).
+    @ObservationIgnored private var active: [String: ActiveDownload] = [:] {
+        didSet { StreamCache.shared.downloading = busyHashes }
+    }
+    @ObservationIgnored private var runs: [String: Task<Void, Never>] = [:]
     @ObservationIgnored private let resolver: SourceResolver
     @ObservationIgnored private let catalog: any MusicCatalog
 
@@ -165,7 +172,7 @@ final class DownloadManager {
     func isDownloaded(_ trackId: String) -> Bool { library.track(id: trackId) != nil }
 
     /// Torrents a download holds: the stream cache keeps them.
-    var busyHashes: Set<String> { active.map { [$0.infoHash] } ?? [] }
+    var busyHashes: Set<String> { Set(active.values.map(\.infoHash)) }
 
     // MARK: Actions
 
@@ -181,7 +188,7 @@ final class DownloadManager {
             let failed: Bool
             if case .failed = jobs[i].state { failed = true } else { failed = false }
             // A running download keeps the files it was started with.
-            if active?.releaseId == release.id && !failed { return }
+            if active[release.id] != nil && !failed { return }
             jobs[i].only = jobs[i].only.flatMap { current in wanted.map { current.union($0) } }
             if failed { jobs[i].state = .queued; jobs[i].progress = 0 }
         } else {
@@ -217,14 +224,8 @@ final class DownloadManager {
     }
 
     func cancel(_ releaseId: String) {
-        if runningId == releaseId {
-            active?.stop()
-            active = nil
-            runTask?.cancel()
-            runTask = nil
-            runningId = nil
-            StreamCache.shared.downloading = []
-        }
+        active.removeValue(forKey: releaseId)?.stop()
+        runs.removeValue(forKey: releaseId)?.cancel()
         jobs.removeAll { $0.id == releaseId }
         pump()
     }
@@ -258,21 +259,22 @@ final class DownloadManager {
 
     // MARK: Running
 
-    /// Starts the first queued job when none runs.
+    /// Starts the next queued jobs, `most` at once.
     private func pump() {
         #if os(iOS)
         if UIApplication.shared.applicationState == .active { BackgroundDownloads.downloadsQueued() }
         #endif
-        guard runTask == nil, let job = jobs.first(where: { $0.state == .queued || $0.state == .waitingForPlayback }) else { return }
-        let id = job.id
-        runningId = id
-        runTask = Task { [weak self] in
-            await self?.run(id)
-            // Cancelled: `cancel` already moved on to the next job.
-            guard let self, !Task.isCancelled else { return }
-            self.runTask = nil
-            self.runningId = nil
-            self.pump()
+        while runs.keys.filter({ id in jobs.first { $0.id == id }?.state != .waitingForPlayback }).count < Self.most,
+              let id = jobs.first(where: { $0.state == .queued && runs[$0.id] == nil })?.id {
+            runs[id] = Task { [weak self] in
+                await self?.run(id)
+                // Cancelled: `cancel` already moved on to the next job.
+                guard let self, !Task.isCancelled else { return }
+                self.runs[id] = nil
+                self.pump()
+            }
+            // Not `queued` any more: the task starts later.
+            update(id) { $0.state = .searching }
         }
     }
 
@@ -292,70 +294,46 @@ final class DownloadManager {
             // Tracks this run kept, from any source.
             var got = Set<String>()
             let candidates = await resolver.candidates(for: release).map(\.candidate)
-            var lastError: Error = SourceError.noTorrent(release.title)
-            // A torrent that has the release but did not come (no peers, stalled): it may later.
-            var torrentMayComeLater = false
-            for candidate in candidates.prefix(4) {
-                try Task.checkCancellation()
-                // The player holds this torrent: wait for it to move on.
-                while StreamCache.shared.inUse.contains(candidate.infoHash) {
-                    update(id) { $0.state = .waitingForPlayback }
-                    try await Task.sleep(nanoseconds: 5_000_000_000)
-                }
-                update(id) { $0.state = .connecting(peers: 0); $0.torrentName = candidate.name; $0.progress = 0 }
-                let download = ActiveDownload(release: release, only: only, candidate: candidate) { [weak self] state, progress, speed in
-                    self?.update(id) { $0.state = state; $0.progress = progress; $0.speed = speed }
-                }
-                active = download
-                StreamCache.shared.downloading = [candidate.infoHash]
-                do {
-                    let offline = try await withTaskCancellationHandler {
-                        try await download.run()
-                    } onCancel: {
-                        Task { @MainActor in download.stop() }
-                    }
-                    active = nil
-                    StreamCache.shared.downloading = []
-                    store(offline)
-                    torrentMayComeLater = false
-                    got.formUnion(offline.tracks.map(\.track.id))
-                    log.info("Downloaded \(release.title, privacy: .public): \(offline.tracks.count) tracks")
-                    break
-                } catch is CancellationError {
-                    active = nil
-                    StreamCache.shared.downloading = []
-                    return
-                } catch {
-                    active = nil
-                    StreamCache.shared.downloading = []
-                    lastError = error
-                    if case ActiveDownload.Failure.notInTorrent = error {} else { torrentMayComeLater = true }
-                    log.error("Download of \(release.title, privacy: .public) from \(candidate.name, privacy: .public) failed: \(error.localizedDescription, privacy: .public)")
-                }
-            }
+            // Another source may have the tracks: a torrent that does not come quickly gives way to it.
+            let hurried = SourceSettings.shared.youtubeFallback && wanted.contains { !isDownloaded($0.id) && Self.youtubeMayStandIn(for: $0) }
+            let torrents = try await downloadFromTorrents(release, only: only, among: Array(candidates.prefix(4)), hurried: hurried, job: id)
+            var lastError = torrents.error ?? SourceError.noTorrent(release.title)
+            // A torrent that has the release but did not come (no peers, slow, stalled): it may later.
+            let torrentMayComeLater = !torrents.late.isEmpty
+            got.formUnion(torrents.kept)
+            var fromTorrents = torrents.kept, unfinished = hurried ? nil : torrents.unfinished
             // Tracks no torrent has: from Bandcamp, if it has them.
-            let missing = wanted.filter { !got.contains($0.id) }
+            let missing = wanted.filter { !got.contains($0.id) && !isDownloaded($0.id) }
             if !missing.isEmpty, var extra = try await downloadFromBandcamp(release, tracks: missing, job: id) {
-                if !got.isEmpty { extra.isPartial = true } // adds to the torrent's tracks
+                if library.release(id: release.id) != nil { extra.isPartial = true } // adds to the tracks kept
                 store(extra)
                 got.formUnion(extra.tracks.map(\.track.id))
                 log.info("Downloaded \(release.title, privacy: .public) from Bandcamp: \(extra.tracks.count) tracks")
             }
             // The rest, last: from YouTube, track by track (each one kept as soon as it is on disk).
             var youtubeError: Error?
-            var fromYouTube = Set<String>()
             let left = wanted.filter { !got.contains($0.id) && !isDownloaded($0.id) && Self.youtubeMayStandIn(for: $0) }
             if !left.isEmpty, SourceSettings.shared.youtubeFallback {
                 let result = try await downloadFromYouTube(release, tracks: left, job: id)
-                fromYouTube = result.kept
                 got.formUnion(result.kept)
                 youtubeError = result.error
                 log.info("Downloaded \(release.title, privacy: .public) from YouTube: \(result.kept.count)/\(left.count) tracks")
             }
+            // What they lack, from the torrents left for being slow, without hurry this time.
+            let wanting = Set(wanted.map(\.id).filter { !got.contains($0) && !isDownloaded($0) })
+            if hurried, !wanting.isEmpty, !torrents.late.isEmpty {
+                let again = try await downloadFromTorrents(release, only: wanting, among: torrents.late, hurried: false, job: id)
+                got.formUnion(again.kept)
+                fromTorrents.formUnion(again.kept)
+                unfinished = again.unfinished
+                if let error = again.error { lastError = error }
+            }
             try Task.checkCancellation()
             // Whole once every track is kept; not when YouTube stood in for a torrent that may come
             // later: its album page offers the download again, the torrent's files then replace YouTube's.
-            if torrentMayComeLater && !fromYouTube.isEmpty {
+            let folder = OfflineFileNames.youtubeFolder(releaseId: release.id) + "/"
+            let standIns = wanted.contains { !fromTorrents.contains($0.id) && library.track(id: $0.id)?.path.hasPrefix(folder) == true }
+            if torrentMayComeLater && standIns {
                 log.info("\(release.title, privacy: .public): kept from YouTube while its torrent failed, left partial")
             } else if library.markWholeIfComplete(id: release.id) {
                 save()
@@ -365,6 +343,11 @@ final class DownloadManager {
             if let youtubeError, !stillMissing.isEmpty {
                 update(id) { $0.only = stillMissing }
                 throw youtubeError
+            }
+            // A torrent left on the way still has some.
+            if let unfinished, !stillMissing.isEmpty {
+                update(id) { $0.only = stillMissing }
+                throw unfinished
             }
             // Done when a source gave tracks (the others are not found anywhere), or every one asked for was kept before.
             guard !got.isEmpty || (!wanted.isEmpty && stillMissing.isEmpty) else {
@@ -381,6 +364,72 @@ final class DownloadManager {
             guard !Task.isCancelled else { return }
             update(id) { $0.state = .failed(error.localizedDescription) }
         }
+    }
+
+    /// From the first of `torrents` that gives them all. `late`: those that
+    /// have the release but did not come, or not whole; `unfinished`: why one
+    /// stopped on the way; `hurried`: see `TorrentPatience`.
+    private func downloadFromTorrents(_ release: Release, only: Set<String>?, among torrents: [TorrentCandidate], hurried: Bool, job id: String) async throws
+        -> (kept: Set<String>, late: [TorrentCandidate], unfinished: Error?, error: Error?) {
+        var late: [TorrentCandidate] = [], lastError: Error?, unfinished: Error?, lost: TimeInterval = 0
+        var kept = Set<String>(), only = only
+        for candidate in torrents {
+            try Task.checkCancellation()
+            // The others of a hurried download: after Bandcamp and YouTube.
+            if hurried, lost >= TorrentPatience.lost {
+                late.append(candidate)
+                continue
+            }
+            // The player holds this torrent, or another download: wait for it to move on.
+            while StreamCache.shared.inUse.contains(candidate.infoHash) || busyHashes.contains(candidate.infoHash) {
+                if jobs.first(where: { $0.id == id })?.state != .waitingForPlayback {
+                    update(id) { $0.state = .waitingForPlayback }
+                    pump()
+                }
+                try await Task.sleep(nanoseconds: 5_000_000_000)
+            }
+            update(id) { $0.state = .connecting(peers: 0); $0.torrentName = candidate.name; $0.progress = 0; $0.bytes = 0; $0.totalBytes = nil }
+            let download = ActiveDownload(release: release, only: only, candidate: candidate, hurried: hurried) { [weak self] state, progress, speed, total in
+                self?.update(id) {
+                    $0.state = state
+                    $0.progress = progress
+                    $0.speed = speed
+                    $0.totalBytes = total
+                    $0.bytes = Int64(Double(total ?? 0) * progress)
+                }
+            }
+            active[id] = download
+            let start = ProcessInfo.processInfo.systemUptime
+            // Cancelled then asked for again: the new download's stays.
+            defer { if active[id] === download { active[id] = nil } }
+            do {
+                let offline = try await withTaskCancellationHandler {
+                    try await download.run()
+                } onCancel: {
+                    Task { @MainActor in download.stop() }
+                }
+                try Task.checkCancellation()
+                store(offline)
+                log.info("Downloaded \(release.title, privacy: .public): \(offline.tracks.count) tracks")
+                kept.formUnion(offline.tracks.map(\.track.id))
+                guard let why = download.gaveUp else { return (kept, late, nil, nil) }
+                // Left on the way: what it gave is kept, the others are asked for the rest.
+                lost += ProcessInfo.processInfo.systemUptime - start
+                late.append(candidate)
+                let rest = (only ?? Set(release.tracks.map(\.id))).subtracting(kept)
+                if rest.isEmpty { return (kept, [], nil, nil) }
+                unfinished = why
+                only = rest
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                lastError = error
+                lost += ProcessInfo.processInfo.systemUptime - start
+                if case ActiveDownload.Failure.notInTorrent = error {} else { late.append(candidate) }
+                log.error("Download of \(release.title, privacy: .public) from \(candidate.name, privacy: .public) failed: \(error.localizedDescription, privacy: .public)")
+            }
+        }
+        return (kept, late, unfinished, lastError)
     }
 
     enum DownloadFailure: Error, LocalizedError {
@@ -416,7 +465,7 @@ final class DownloadManager {
     /// release's `bandcamp-<id>` folder. nil when none streams any.
     private func downloadFromBandcamp(_ release: Release, tracks: [Track], job id: String) async throws -> OfflineRelease? {
         guard !tracks.isEmpty else { return nil }
-        update(id) { $0.state = .searching; $0.torrentName = "Bandcamp"; $0.progress = 0; $0.speed = 0 }
+        update(id) { $0.state = .searching; $0.torrentName = "Bandcamp"; $0.progress = 0; $0.speed = 0; $0.bytes = 0; $0.totalBytes = nil }
         let folder = OfflineFileNames.bandcampFolder(releaseId: release.id)
         var kept: [OfflineTrack] = []
         var bytes: Int64 = 0
@@ -442,6 +491,7 @@ final class DownloadManager {
             }
             bytes += (try? fm.attributesOfItem(atPath: destination.path)[.size] as? Int64) ?? 0
             kept.append(OfflineTrack(track: track, path: path))
+            update(id) { $0.bytes = bytes }
         }
         guard !kept.isEmpty else { return nil }
         update(id) { $0.progress = 1 }
@@ -462,7 +512,7 @@ final class DownloadManager {
     /// it. Throws only when cancelled; `error`: the last failure of a track (not "no video").
     private func downloadFromYouTube(_ release: Release, tracks: [Track], job id: String) async throws
         -> (kept: Set<String>, error: Error?) {
-        update(id) { $0.state = .searching; $0.torrentName = YouTubeSource.sourceName; $0.progress = 0; $0.speed = 0 }
+        update(id) { $0.state = .searching; $0.torrentName = YouTubeSource.sourceName; $0.progress = 0; $0.speed = 0; $0.bytes = 0; $0.totalBytes = nil }
         let folder = OfflineFileNames.youtubeFolder(releaseId: release.id)
         var kept = Set<String>()
         var lastError: Error?
@@ -485,7 +535,7 @@ final class DownloadManager {
                 store(OfflineRelease(release: release, infoHash: folder, torrentName: source,
                                      tracks: [OfflineTrack(track: track, path: path)], bytes: bytes, isPartial: true))
                 kept.insert(track.id)
-                update(id) { $0.state = .downloading; $0.progress = Double(n + 1) / Double(tracks.count) }
+                update(id) { $0.state = .downloading; $0.progress = Double(n + 1) / Double(tracks.count); $0.bytes += bytes }
             } catch is CancellationError {
                 throw CancellationError()
             } catch {
@@ -571,11 +621,12 @@ private let log = Logger(subsystem: "com.monochrome", category: "downloads")
 @MainActor
 private final class ActiveDownload {
     enum Failure: Error, LocalizedError {
-        case noPeers, notInTorrent, stalled, engine(String), disk(String)
+        case noPeers, notInTorrent, slow, stalled, engine(String), disk(String)
         var errorDescription: String? {
             switch self {
             case .noPeers: return "Aucun pair ne répond pour ce torrent."
             case .notInTorrent: return "Le torrent ne contient pas cet album."
+            case .slow: return "Le torrent est trop lent."
             case .stalled: return "Le téléchargement n'avance plus."
             case .engine(let message): return message
             case .disk(let message): return "Écriture impossible : \(message)"
@@ -591,7 +642,11 @@ private final class ActiveDownload {
 
     private var streamer = PTTorrentStreamer()
     private let sizes = OSAllocatedUnfairLock<[Int64]>(initialState: [])
-    private let report: (DownloadManager.Job.State, Double, Int) -> Void
+    /// State, progress, speed, size in all once known.
+    private let report: (DownloadManager.Job.State, Double, Int, Int64?) -> Void
+    /// Another source waits behind this torrent.
+    private let hurried: Bool
+    private var patience = TorrentPatience()
     private var plan: DownloadPlan?
     private var linked: [Int: String] = [:] // file index → path under Downloads
     private var timer: Timer?
@@ -600,6 +655,11 @@ private final class ActiveDownload {
     private var lastProgress = ProcessInfo.processInfo.systemUptime
     private var lastBytes: Int64 = 0
     private var restarts = 0
+    /// Received from the peers, by the speed seen at each tick: the engine only counts the streamed file.
+    private var received = 0.0
+    private var lastTick: TimeInterval?
+    /// Left before the end, for being slow or stalled: only the tracks complete by then.
+    private(set) var gaveUp: Failure?
 
     /// Metadata within this, else the next torrent.
     static let metadataTimeout: TimeInterval = 60
@@ -608,7 +668,9 @@ private final class ActiveDownload {
     /// Streamed file complete and nothing new for this long: the torrent finished early.
     static let finishedTimeout: TimeInterval = 20
 
-    init(release: Release, only: Set<String>?, candidate: TorrentCandidate, report: @escaping (DownloadManager.Job.State, Double, Int) -> Void) {
+    init(release: Release, only: Set<String>?, candidate: TorrentCandidate, hurried: Bool,
+         report: @escaping (DownloadManager.Job.State, Double, Int, Int64?) -> Void) {
+        self.hurried = hurried
         self.release = release
         self.only = only
         self.candidate = candidate
@@ -674,8 +736,8 @@ private final class ActiveDownload {
         let now = ProcessInfo.processInfo.systemUptime
         let status = streamer.torrentStatus
         guard streamer.hasMetadata else {
-            report(.connecting(peers: Int(status.peers)), 0, Int(status.downloadSpeed))
-            if now - started > Self.metadataTimeout { fail(.noPeers) }
+            report(.connecting(peers: Int(status.peers)), 0, Int(status.downloadSpeed), nil)
+            if now - started > (hurried ? TorrentPatience.metadata : Self.metadataTimeout) { fail(.noPeers) }
             return
         }
         let names = streamer.torrentFileNames
@@ -706,26 +768,34 @@ private final class ActiveDownload {
 
         let done = plan.fileIndices.reduce(Int64(0)) { $0 + (linked[$1] != nil && fileSizes.indices.contains($1) ? fileSizes[$1] : 0) }
         let downloaded = max(done, min(streamer.totalDownloaded.longLongValue, plan.totalBytes))
-        if downloaded > lastBytes { lastBytes = downloaded; lastProgress = now }
+        let speed = Double(status.downloadSpeed)
+        received += speed * (now - (lastTick ?? now))
+        lastTick = now
+        if downloaded > lastBytes || speed > 10_000 { lastBytes = max(lastBytes, downloaded); lastProgress = now }
         let progress = plan.totalBytes > 0 ? Double(downloaded) / Double(plan.totalBytes) : 0
-        report(.downloading, min(progress, 0.999), Int(status.downloadSpeed))
+        report(.downloading, min(progress, 0.999), Int(status.downloadSpeed), plan.totalBytes)
 
         if linked.count == plan.fileIndices.count {
             complete(plan: plan, names: names, sizes: fileSizes)
         } else if let next = plan.fileIndices.first(where: { linked[$0] == nil }),
                   streamer.streamedFileIndex >= 0, linked[Int(streamer.streamedFileIndex)] != nil,
-                  now - lastProgress > Self.finishedTimeout, restarts < 3 {
+                  // Hurried, before its patience is over.
+                  now - lastProgress > (hurried ? TorrentPatience.window * 0.7 : Self.finishedTimeout), restarts < (hurried ? 1 : 3) {
             // The streamed file is complete and nothing else comes: the torrent finished
             // (paused for good) before the other files were asked for, which the engine does not
             // undo. Started again on a missing file, from its resume data.
             restart(selecting: next)
         } else if now - lastProgress > Self.stallTimeout {
             fail(.stalled)
+        } else if hurried, patience.isOver(at: now, received: Int64(received), left: plan.totalBytes - downloaded) {
+            fail(.slow)
         }
     }
 
     private func restart(selecting index: Int?) {
         restarts += 1
+        patience = TorrentPatience()
+        lastTick = nil
         log.info("Download of \(self.release.title, privacy: .public): restarting on file \(index ?? -1)")
         timer?.invalidate()
         timer = nil
@@ -774,7 +844,7 @@ private final class ActiveDownload {
                 guard let path = linked[i] else { continue }
                 tracks.append(OfflineTrack(track: track, path: path))
             case .image(let audio, let cue):
-                guard let path = linked[audio] else { continue }
+                guard let path = linked[audio], gaveUp == nil || linked[cue] != nil else { continue }
                 if sheets[cue] == nil, let cuePath = linked[cue],
                    let data = try? Data(contentsOf: DownloadManager.directory.appendingPathComponent(cuePath)) {
                     sheets[cue] = CueSheet.decode(data)
@@ -783,13 +853,23 @@ private final class ActiveDownload {
                 tracks.append(OfflineTrack(track: track, path: path, start: range.start, end: range.end))
             }
         }
-        report(.downloading, 1, 0)
+        let bytes = linked.keys.reduce(Int64(0)) { $0 + (sizes.indices.contains($1) ? sizes[$1] : 0) }
+        report(.downloading, 1, 0, plan.totalBytes)
         streamer.cancelStreamingAndDeleteData(false)
         finish(.success(OfflineRelease(release: release, infoHash: infoHash, torrentName: candidate.name,
-                                       tracks: tracks, bytes: plan.totalBytes, isPartial: only != nil)))
+                                       tracks: tracks, bytes: gaveUp != nil ? bytes : plan.totalBytes, isPartial: gaveUp != nil || only != nil)))
     }
 
     private func fail(_ failure: Failure) {
+        switch failure {
+        case .slow, .stalled:
+            // The tracks already there stay.
+            if let plan, plan.entries.contains(where: { $0.location.fileIndices.allSatisfy { linked[$0] != nil } }) {
+                gaveUp = failure
+                return complete(plan: plan, names: streamer.torrentFileNames, sizes: sizes.withLock { $0 })
+            }
+        default: break
+        }
         timer?.invalidate()
         timer = nil
         streamer.cancelStreamingAndDeleteData(false)

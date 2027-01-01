@@ -357,33 +357,47 @@ struct DJAttacks {
     /// 1: as sharp as the sharpest attacks of the excerpt.
     let rise: [Float]
 
-    /// `click`: only the top of the kick, where distorted ones attack apart from their thump.
-    init(_ mono: DJSamples, rate: Double, click: Bool = false) {
-        let hop = max(1, Int(rate / 2000)), n = mono.count / hop
-        self.hop = hop
-        var total = [Float](repeating: 0, count: n)
+    /// The power of each band at each step: the filters cost the most, and serve with `click` and without.
+    struct Bands {
         // Below 150 Hz, 150-600, 600-2000, 2000-6000: weight, and half a window in steps.
-        let bands = [(150.0, Float(0.6), 16), (600, 0.8, 10), (2000, 1, 8), (6000, 0.8, 8)]
-        var energies = [[Float]](repeating: [Float](repeating: 0, count: n), count: bands.count)
-        // Some seconds at a time: whole copies of a minute would weigh too much on a phone.
-        let block = 4096, margin = 8192
-        for first in stride(from: 0, to: n, by: block) {
-            let from = max(0, first * hop - margin), to = min(mono.count, (first + block) * hop + margin)
-            let x = DJSamples(mono[from..<to])
-            var under = DJSamples(zeros: x.count)
-            for (b, band) in bands.enumerated() {
-                let upTo = DJEffects.low(x, cutoff: band.0, rate: rate)
-                var own = under
-                vDSP.subtract(upTo, under, result: &own)
-                under = upTo
-                for k in first..<min(n, first + block) { energies[b][k] = DJEffects.energy(own, k * hop - from, (k + 1) * hop - from) }
+        fileprivate static let all = [(150.0, Float(0.6), 16), (600, 0.8, 10), (2000, 1, 8), (6000, 0.8, 8)]
+        fileprivate let hop: Int
+        fileprivate let energies: [[Float]]
+
+        init(_ mono: DJSamples, rate: Double) {
+            let hop = max(1, Int(rate / 2000)), n = mono.count / hop, bands = Self.all
+            var energies = [[Float]](repeating: [Float](repeating: 0, count: n), count: bands.count)
+            // Some seconds at a time: whole copies of a minute would weigh too much on a phone.
+            let block = 4096, margin = 8192
+            for first in stride(from: 0, to: n, by: block) {
+                let from = max(0, first * hop - margin), to = min(mono.count, (first + block) * hop + margin)
+                let x = DJSamples(mono[from..<to])
+                var under = DJSamples(zeros: x.count)
+                for (b, band) in bands.enumerated() {
+                    let upTo = DJEffects.low(x, cutoff: band.0, rate: rate)
+                    var own = under
+                    vDSP.subtract(upTo, under, result: &own)
+                    under = upTo
+                    for k in first..<min(n, first + block) { energies[b][k] = DJEffects.energy(own, k * hop - from, (k + 1) * hop - from) }
+                }
             }
+            self.hop = hop
+            self.energies = energies
         }
-        for ((cutoff, weight, w), energy) in zip(bands, energies) {
+    }
+
+    init(_ mono: DJSamples, rate: Double, click: Bool = false) { self.init(Bands(mono, rate: rate), click: click) }
+
+    /// `click`: only the top of the kick, where distorted ones attack apart from their thump.
+    init(_ heard: Bands, click: Bool) {
+        let n = heard.energies[0].count
+        hop = heard.hop
+        var total = [Float](repeating: 0, count: n)
+        for ((cutoff, weight, w), energy) in zip(Bands.all, heard.energies) {
             if click, cutoff <= 600 { continue }
             var sum = [Float](repeating: 0, count: n + 1)
             for k in 0..<n { sum[k + 1] = sum[k] + energy[k] }
-            let loud = n == 0 ? 0 : energy.sorted()[(n - 1) * 95 / 100]
+            let loud = n == 0 ? 0 : Self.sorted(energy)[(n - 1) * 95 / 100]
             // A band that is hardly there says nothing.
             let floor = max(loud * 0.01, 1e-6) * Float(w)
             guard n > 2 * w else { continue }
@@ -392,8 +406,14 @@ struct DJAttacks {
                 total[k] += weight * max(0, log((after + floor) / (before + floor)))
             }
         }
-        let sharp = n == 0 ? 1 : max(1, total.sorted()[(n - 1) * 995 / 1000])
+        let sharp = n == 0 ? 1 : max(1, Self.sorted(total)[(n - 1) * 995 / 1000])
         rise = vDSP.divide(total, sharp)
+    }
+
+    private static func sorted(_ x: [Float]) -> [Float] {
+        var x = x
+        vDSP.sort(&x, sortOrder: .ascending)
+        return x
     }
 
     /// The attack nearest to a kick expected at `sample`, nil when none is clear.

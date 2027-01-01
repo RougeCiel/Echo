@@ -63,7 +63,7 @@ struct DJEnvelopes {
         var held = DJSamples(zeros: size + DJAudioSource.chunk), have = margin, total = 0, ended = false
         var under = filters.map { _ in DJSamples(zeros: size) }, scratch = DJSamples(zeros: size), steps = DJSamples(zeros: body / clickHop)
         while true {
-            try Task.checkCancellation()
+            try DJPace.check()
             while !ended, have < size {
                 let more = autoreleasepool { held.withUnsafeMutableBufferPointer { source.next(into: $0.baseAddress! + have) } }
                 if more == 0 { ended = true }

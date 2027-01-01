@@ -50,6 +50,13 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: $(ECHO_BUNDLE_PREFIX).kit.${platform}
         GENERATE_INFOPLIST_FILE: YES
         PRODUCT_NAME: EchoKit
+      configs:
+        # Run from Xcode too: without it, the DJ computes over four times as long
+        # and the device heats up. EchoKit's variables are then hard to read in
+        # the debugger: set it back to -Onone for that.
+        Debug:
+          SWIFT_OPTIMIZATION_LEVEL: "-O"
+          SWIFT_COMPILATION_MODE: wholemodule
 
   EchoiOS:
     type: application

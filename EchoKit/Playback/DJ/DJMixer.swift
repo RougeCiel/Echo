@@ -41,17 +41,18 @@ public struct DJMixer: DJMixing {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         return try await Task.detached(priority: .utility) { [plan] in
             let deadline = request.deadline
-            return try Self.best(plan, among: Self.others(than: plan, for: request), until: deadline?.end ?? .infinity, clock: { deadline?.time ?? Self.noHurry }) { candidate in
-                try Task.checkCancellation()
+            let made = try Self.best(plan, among: Self.others(than: plan, for: request), until: deadline?.end ?? .infinity, clock: { deadline?.time ?? Self.noHurry }) { candidate in
+                try DJPace.check()
                 var moment: DJPeak.Moment?
-                var bridge = try autoreleasepool {
-                    try DJRenderer.render(candidate, request: request, into: directory) { take in
+                var made = try autoreleasepool {
+                    try DJRenderer.made(candidate, request: request) { take in
                         if take.plan.match != nil { moment = DJPeak.moment(take.mix, incoming: take.incoming, usual: take.usual, plan: take.plan, clock: take.clock, drop: take.drop) }
                     }
                 }
-                bridge.beats = candidate.length
-                return (bridge, moment)
-            } discard: { try? FileManager.default.removeItem(at: $0.file) }
+                made.bridge.beats = candidate.length
+                return (made, moment)
+            } discard: { _ in }
+            do { return try autoreleasepool { try DJPace.$isUrgent.withValue(true) { try made.written(into: directory) } } } catch let error as DJUnreadable { throw DJRefusal(error.description) }
         }.cancellable()
     }
 
@@ -109,8 +110,9 @@ public struct DJMixer: DJMixing {
     /// Renders for one transition, at most.
     static let most = 6
 
-    /// Seconds between the last moment for a render and the one it is given up at: the player looks once a second.
-    private static let margin = 2.0
+    /// Seconds between the last moment for a render and the one it is given up at: the player looks once a second, and
+    /// the one that plays is still to be written.
+    private static let margin = 3.0
     /// The clock of a render nobody waits for.
     static let noHurry = -Double.greatestFiniteMagnitude
 
@@ -163,7 +165,9 @@ public struct DJMixer: DJMixing {
 enum DJStop {
     /// Its time is over, and another is ready.
     @TaskLocal static var isLate: @Sendable () -> Bool = { false }
-    static func check() throws { if Task.isCancelled || isLate() { throw CancellationError() } }
+    static func check() throws {
+        try DJPace.check(isLate: isLate)
+    }
 }
 
 private extension Task where Failure == Error {

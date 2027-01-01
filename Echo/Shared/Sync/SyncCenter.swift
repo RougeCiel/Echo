@@ -87,6 +87,7 @@ final class SyncCenter {
     @ObservationIgnored private var pushTask: Task<Void, Never>?
     @ObservationIgnored private var pollTask: Task<Void, Never>?
     @ObservationIgnored private var again = false
+    @ObservationIgnored private var fetching = false
     @ObservationIgnored private var started = false
 
     private struct PeerState: Codable {
@@ -133,7 +134,9 @@ final class SyncCenter {
             if let fresh = resolved.refreshed { defaults.set(fresh, forKey: Keys.folder) }
         }
         nearby.payload = { [weak self] in self?.sealedSnapshot() }
+        nearby.answer = { [weak self] data in await self?.analyses(askedBy: data) }
         nearby.onReceive = { [weak self] data in self?.receive(sealed: data) }
+        nearby.onMeeting = { [weak self] in Task { await self?.fetchAnalyses() } }
         nearby.onPeersChanged = { [weak self] in
             guard let self else { return }
             self.nearbyNow = self.nearby.peers.mapValues(\.name)
@@ -241,6 +244,8 @@ final class SyncCenter {
         }
         if nearbyEnabled, !nearby.peers.isEmpty {
             await nearby.exchangeWithAll()
+            // Apart: many may come, the library does not wait for them.
+            Task { await fetchAnalyses() }
         }
         status = problem.map { .failed($0) } ?? .idle
         if problem == nil { lastSync = Date() }
@@ -294,6 +299,43 @@ final class SyncCenter {
         guard let data = SyncCode.open(sealed, with: key), let snapshot = SyncSnapshot.decode(data) else { return }
         apply([snapshot])
         lastSync = Date()
+    }
+
+    // MARK: The DJ's analyses
+
+    /// What a device near asks for; nil when it sent something else.
+    private func analyses(askedBy sealed: Data) async -> Data? {
+        let key = key
+        return await Task.detached(priority: .utility) {
+            guard let asked = SyncCode.open(sealed, with: key),
+                  let reply = DJAnalysesExchange.reply(to: asked, from: DJPreparation.analyses) else { return nil }
+            return try? SyncCode.seal(reply, with: key)
+        }.value
+    }
+
+    /// Takes from the devices near the analyses this one lacks.
+    private func fetchAnalyses() async {
+        guard !fetching else { return }
+        fetching = true
+        defer { fetching = false }
+        let key = key
+        var found = false
+        for peer in Array(nearby.peers.values) {
+            var more = true
+            while more, nearbyEnabled, key == self.key {
+                let limit = DJPreparation.storedLimit, since = DJPreparation.erasedAt
+                let asked = await Task.detached(priority: .utility) {
+                    DJAnalysesExchange.request(for: DJPreparation.analyses, limit: limit, since: since).flatMap { try? SyncCode.seal($0, with: key) }
+                }.value
+                guard let asked, let reply = await nearby.ask(peer, asked) else { break }
+                let taken = await Task.detached(priority: .utility) {
+                    SyncCode.open(reply, with: key).flatMap { DJAnalysesExchange.take($0, in: DJPreparation.analyses, limit: limit) }
+                }.value
+                if taken != nil { found = true }
+                more = taken ?? false
+            }
+        }
+        if found { DJPreparation.shared.refresh() }
     }
 
     /// Merges what other devices sent into this one.

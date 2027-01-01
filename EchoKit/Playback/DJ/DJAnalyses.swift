@@ -1,6 +1,6 @@
 import Foundation
 
-/// AutoMix DJ's analyses on disk: a file per track (`DJAnalyzer.name`), about
+/// AutoMix DJ's analyses on disk: a file per track, named by its sound (`DJSound`), about
 /// 60 KB each, the least recently used out first beyond the limit.
 public struct DJAnalyses: Sendable {
     public let directory: URL
@@ -9,6 +9,12 @@ public struct DJAnalyses: Sendable {
     /// playlist holds: some 60 MB.
     public static let choices = [100, 500, 1000, 3000, 0]
     public static let defaultLimit = 1000
+
+    /// Told apart from those named by their file's path: « s » is no hexadecimal digit.
+    static let soundPrefix = "track-s"
+
+    /// Made without the voice detector: named apart, never sent, until a whole one takes its place.
+    static let voicelessPrefix = "track-v"
 
     /// `old`: where they were kept before; what it holds is moved here.
     public init(directory: URL, movingFrom old: URL? = nil) {
@@ -38,11 +44,31 @@ public struct DJAnalyses: Sendable {
     public func track(for url: URL) -> DJTrack? { track(for: url, hears: DJVocals.works) }
 
     func track(for url: URL, hears: () -> Bool) -> DJTrack? {
-        let file = directory.appendingPathComponent(DJAnalyzer.name(of: url))
+        let place = place(for: url), file = FileManager.default.fileExists(atPath: place.path) ? place : Self.voiceless(place)
         guard let data = try? Data(contentsOf: file), let track = try? JSONDecoder().decode(DJTrack.self, from: data),
               track.version == DJTrack.version, !track.voiceless || !hears() else { return nil }
         try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: file.path)
         return track
+    }
+
+    /// Where the analysis of a file is, or goes. By its path when its sound cannot be read, as all were before:
+    /// one of those found then takes its new name.
+    func place(for url: URL) -> URL {
+        let old = directory.appendingPathComponent(DJAnalyzer.name(of: url))
+        guard let name = DJSound.name(of: url) else { return old }
+        let place = directory.appendingPathComponent(name), fm = FileManager.default
+        if fm.fileExists(atPath: old.path), !fm.fileExists(atPath: place.path), let data = try? Data(contentsOf: old) {
+            let hasNoVoice = (try? JSONDecoder().decode(DJTrack.self, from: data))?.voiceless == true
+            try? fm.moveItem(at: old, to: hasNoVoice ? Self.voiceless(place) : place)
+        }
+        return place
+    }
+
+    /// The name of one without its voice; the same for those named by their path.
+    static func voiceless(_ place: URL) -> URL {
+        let name = place.lastPathComponent
+        guard name.hasPrefix(soundPrefix) else { return place }
+        return place.deletingLastPathComponent().appendingPathComponent(voicelessPrefix + name.dropFirst(soundPrefix.count))
     }
 
     /// The disk takes no analysis: full, most likely.
@@ -53,7 +79,9 @@ public struct DJAnalyses: Sendable {
         let data = try JSONEncoder().encode(track)
         do {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-            try data.write(to: directory.appendingPathComponent(DJAnalyzer.name(of: url)), options: .atomic)
+            let place = place(for: url)
+            try data.write(to: track.voiceless ? Self.voiceless(place) : place, options: .atomic)
+            if !track.voiceless, Self.voiceless(place) != place { try? FileManager.default.removeItem(at: Self.voiceless(place)) }
         } catch { throw NotKept() }
     }
 

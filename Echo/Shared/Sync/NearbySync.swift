@@ -17,8 +17,12 @@ final class NearbySync {
 
     private(set) var peers: [String: Peer] = [:]
     var onPeersChanged: (() -> Void)?
+    /// A device showed up, and the snapshots were swapped.
+    var onMeeting: (() -> Void)?
     /// This device's sealed snapshot, to send.
     var payload: (() -> Data?)?
+    /// The answer to what a peer sent when it is no snapshot, nil when it is one.
+    var answer: ((Data) async -> Data?)?
     /// A peer's sealed snapshot.
     var onReceive: ((Data) -> Void)?
 
@@ -90,7 +94,12 @@ final class NearbySync {
         peers = next
         onPeersChanged?()
         // A device just showed up: swap at once.
-        if appeared { Task { await exchangeWithAll() } }
+        if appeared {
+            Task {
+                await exchangeWithAll()
+                onMeeting?()
+            }
+        }
     }
 
     // MARK: Exchanges
@@ -104,7 +113,13 @@ final class NearbySync {
     }
 
     func exchange(with peer: Peer) async -> Bool {
-        guard let data = payload?() else { return false }
+        guard let data = payload?(), let received = await ask(peer, data) else { return false }
+        onReceive?(received)
+        return true
+    }
+
+    /// Sends `data` to a peer and returns what it sends back.
+    func ask(_ peer: Peer, _ data: Data) async -> Data? {
         let connection = NWConnection(to: peer.endpoint, using: .tcp)
         let received: Data? = await withCheckedContinuation { continuation in
             let once = Once(continuation)
@@ -125,19 +140,21 @@ final class NearbySync {
             queue.asyncAfter(deadline: .now() + 20) { once.resume(nil) }
         }
         connection.cancel()
-        guard let received else { return false }
-        onReceive?(received)
-        return true
+        return received
     }
 
-    /// A peer's connection: its snapshot in, this device's out.
+    /// A peer's connection: its snapshot in, this device's out; or what it asks for.
     private func serve(_ connection: NWConnection) {
         connection.start(queue: queue)
         queue.asyncAfter(deadline: .now() + 20) { connection.cancel() }
         Self.receive(on: connection) { [weak self] data in
             guard let data else { return connection.cancel() }
             Task { @MainActor in
-                guard let self, let reply = self.payload?() else { return connection.cancel() }
+                guard let self else { return connection.cancel() }
+                if let reply = await self.answer?(data) {
+                    return Self.send(reply, on: connection) { _ in connection.cancel() }
+                }
+                guard let reply = self.payload?() else { return connection.cancel() }
                 Self.send(reply, on: connection) { _ in connection.cancel() }
                 self.onReceive?(data)
             }

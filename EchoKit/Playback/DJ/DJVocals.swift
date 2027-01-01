@@ -52,7 +52,7 @@ enum DJVocals {
         let analyzer = SNAudioStreamAnalyzer(format: format), observer = Observer()
         guard (try? analyzer.add(request, withObserver: observer)) != nil else { return nil }
         while !observer.failed {
-            try Task.checkCancellation()
+            try DJPace.check()
             if !autoreleasepool(invoking: { feed(analyzer) }) { break }
         }
         analyzer.completeAnalysis()
