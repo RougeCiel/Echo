@@ -5,8 +5,8 @@ import Observation
 import UIKit
 #endif
 
-/// « Préparer pour le DJ »: analyses in advance the tracks of a playlist
-/// whose complete file is on the device. Also where AutoMix DJ's analyses
+/// « Préparer pour le DJ »: analyses in advance the tracks of a playlist or
+/// of a mix whose complete file is on the device. Also where AutoMix DJ's analyses
 /// are, how many are kept, and the room they take.
 @MainActor
 @Observable
@@ -39,8 +39,16 @@ final class DJPreparation {
 
     /// On disk, as of the last `refresh()`.
     private(set) var usage: (count: Int, bytes: Int64) = (0, 0)
-    /// The playlist prepared last.
-    private(set) var playlist: UUID?
+    /// What can be prepared: a playlist, or a mix made by Echo.
+    enum Source: Hashable {
+        case playlist(UUID)
+        /// `GeneratedMix.id`.
+        case mix(String)
+    }
+
+    /// What was prepared last, and its tracks then.
+    private(set) var source: Source?
+    private var prepared: Set<String> = []
     let preparer: DJPreparer
     @ObservationIgnored private var search: Task<Void, Never>?
 
@@ -57,18 +65,24 @@ final class DJPreparation {
             })
     }
 
-    // MARK: A playlist
+    // MARK: A playlist or a mix
 
-    /// How the playlist's preparation goes, or went.
-    func progress(of id: UUID) -> DJPreparer.Progress? { playlist == id ? preparer.progress : nil }
+    /// How its preparation goes, or went. Once over, it says nothing of a mix
+    /// renewed since.
+    func progress(of source: Source, tracks: [Track]) -> DJPreparer.Progress? {
+        guard self.source == source, let progress = preparer.progress else { return nil }
+        if case .mix = source, progress.isOver, prepared != Set(tracks.map(\.id)) { return nil }
+        return progress
+    }
 
-    func isPreparing(_ id: UUID) -> Bool { playlist == id && (search != nil || preparer.isRunning) }
+    func isPreparing(_ source: Source) -> Bool { self.source == source && (search != nil || preparer.isRunning) }
 
-    func prepare(_ list: Playlist) {
+    func prepare(_ source: Source, tracks: [Track]) {
         stop()
-        playlist = list.id
+        self.source = source
+        prepared = Set(tracks.map(\.id))
         search = Task {
-            let found = await files(of: list.tracks)
+            let found = await files(of: tracks)
             guard !Task.isCancelled else { return }
             search = nil
             keepAwake(true)
@@ -81,7 +95,9 @@ final class DJPreparation {
                     ToastCenter.shared.show("Analyses impossibles à enregistrer", symbol: "exclamationmark.circle")
                     return
                 }
-                ToastCenter.shared.show(progress.ready > 0 ? "Playlist prête pour le DJ" : "Aucun titre à préparer",
+                var done = "Playlist prête pour le DJ"
+                if case .mix = source { done = "Mix prêt pour le DJ" }
+                ToastCenter.shared.show(progress.ready > 0 ? done : "Aucun titre à préparer",
                                         symbol: progress.ready > 0 ? "checkmark" : "exclamationmark.circle")
             }
         }
@@ -91,7 +107,7 @@ final class DJPreparation {
         search?.cancel()
         search = nil
         preparer.stop()
-        playlist = nil
+        source = nil
         keepAwake(false)
         refresh()
     }
@@ -99,7 +115,7 @@ final class DJPreparation {
     /// The library changed, here or by the sync: a playlist deleted meanwhile
     /// has no page left to stop its preparation from.
     func follow(_ library: UserLibrary) {
-        guard let playlist, isPreparing(playlist), !library.playlists.contains(where: { $0.id == playlist }) else { return }
+        guard let source, case .playlist(let playlist) = source, isPreparing(source), !library.playlists.contains(where: { $0.id == playlist }) else { return }
         stop()
     }
 

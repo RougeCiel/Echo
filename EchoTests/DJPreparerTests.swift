@@ -287,8 +287,9 @@ final class DJPreparerTests: XCTestCase {
     @MainActor
     func testPlaybackGoesFirst() async throws {
         let analyses = DJAnalyses(directory: folder.appendingPathComponent("analyses")), log = Log()
+        // The first time, as long as it takes to be stopped.
         let preparer = preparer(analyses, log, analyse: { _ in
-            try await Task.sleep(for: .milliseconds(100))
+            if await log.asked.count == 1 { try await Task.sleep(for: .seconds(60)) }
             return Self.track()
         })
         preparer.start(try songs(1))

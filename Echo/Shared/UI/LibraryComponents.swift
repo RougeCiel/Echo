@@ -674,30 +674,32 @@ struct FlowMenuItem: View {
     }
 }
 
-/// « Préparer pour le DJ » in a playlist's menu, or what stops it.
+/// « Préparer pour le DJ » in the menu of a playlist or a mix, or what stops it.
 struct DJPrepareMenuItem: View {
-    let playlist: Playlist
+    let source: DJPreparation.Source
+    let tracks: [Track]
     @State private var preparation = DJPreparation.shared
 
     var body: some View {
-        if preparation.isPreparing(playlist.id) {
+        if preparation.isPreparing(source) {
             Button { preparation.stop() } label: { Label("Arrêter la préparation", systemImage: "stop.circle") }
         } else {
-            Button { preparation.prepare(playlist) } label: {
+            Button { preparation.prepare(source, tracks: tracks) } label: {
                 Label("Préparer pour le DJ", systemImage: "waveform.badge.magnifyingglass")
             }
-            .disabled(playlist.tracks.isEmpty)
+            .disabled(tracks.isEmpty)
         }
     }
 }
 
-/// How « Préparer pour le DJ » goes, under the playlist's name.
+/// How « Préparer pour le DJ » goes, under the name of the playlist or the mix.
 struct DJPrepareStatus: View {
-    let playlist: UUID
+    let source: DJPreparation.Source
+    let tracks: [Track]
     @State private var preparation = DJPreparation.shared
 
     var body: some View {
-        if let progress = preparation.progress(of: playlist) {
+        if let progress = preparation.progress(of: source, tracks: tracks) {
             HStack(spacing: 8 * Metrics.scale) {
                 if !progress.isOver, !progress.isHot { ProgressView().controlSize(.small) }
                 Text(Self.text(progress))
@@ -752,7 +754,7 @@ struct PlaylistActions: View {
             .disabled(playlist.tracks.count < 2)
         FlowMenuItem(tracks: playlist.tracks)
         QueueMenuItems(tracks: playlist.tracks)
-        DJPrepareMenuItem(playlist: playlist)
+        DJPrepareMenuItem(source: .playlist(playlist.id), tracks: playlist.tracks)
         Divider()
         Button { store.update { $0.togglePin(playlist.id) } } label: {
             Label(pinned ? "Désépingler" : "Épingler", systemImage: pinned ? "pin.slash" : "pin")

@@ -180,6 +180,7 @@ private struct PersonalMixCard: View {
             Button { naming = .mix(mix) } label: {
                 Label("Enregistrer comme playlist", systemImage: "music.note.list")
             }
+            DJPrepareMenuItem(source: .mix(mix.id), tracks: mix.tracks)
             Button { MixActions.renew(kind) } label: {
                 Label("Renouveler le mix", systemImage: "arrow.triangle.2.circlepath")
             }
@@ -487,6 +488,7 @@ struct MixView: View {
                     .foregroundStyle(Mono.mutedForeground)
             }
             #endif
+            DJPrepareStatus(source: .mix(mix.id), tracks: mix.tracks)
             if let kind {
                 personalActions(mix, kind: kind)
             } else {
@@ -572,6 +574,7 @@ struct MixView: View {
                 Divider()
             }
             QueueMenuItems(tracks: mix.tracks)
+            DJPrepareMenuItem(source: .mix(mix.id), tracks: mix.tracks)
             Button { library.addToPlaylist(mix.tracks, name: PlaylistNaming.name(of: mix)) } label: {
                 Label("Ajouter à une playlist", systemImage: "text.badge.plus")
             }
