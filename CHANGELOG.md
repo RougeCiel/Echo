@@ -52,6 +52,7 @@
     - Une analyse est reconnue au son du fichier, et non plus à son emplacement : elle sert dès que les deux appareils ont le même fichier (même vidéo YouTube, même torrent, même MP3 Bandcamp). Un FLAC sur le Mac ne sert pas au titre venu de YouTube sur l'iPhone.
     - Les analyses déjà faites gardent leur valeur : elles changent de nom la première fois qu'elles servent, et ne peuvent être envoyées qu'ensuite. « Préparer pour le DJ » suffit.
     - Elles passent par le Wi-Fi seulement, chiffrées, pas par le dossier partagé.
+    - Les analyses gardées en double, sous leur ancien nom et sous le nouveau, sont effacées une fois au lancement.
 - **Bouton « Enchaîner ».** Il est dans le menu « … » des playlists et des playlists Deezer, dans le menu des téléchargements, et à côté d'« Aléatoire » sur Titres aimés et Historique. Les titres sont rangés par tempo (le double et la moitié comptent comme proches) et par énergie, en vague, sans saut brusque. Le tempo vient de Deezer quand il le donne, sinon des analyses de l'AutoMix. Il est gardé dans `track-tempo.json`.
 - **Tempo mesuré par Echo.** Deezer ne donne presque jamais le BPM de la techno (3 titres sur 257 vérifiés). Echo mesure donc lui-même le tempo et l'énergie sur l'extrait de 30 s de Deezer, une seule fois par titre, en Wi-Fi seulement (environ 500 Ko). Un tempo lu aux deux tiers est corrigé (103 devient 155), et un tempo lu à la moitié compte comme le vrai.
   - Une nouveauté nettement plus lente que les titres écoutés en entier est écartée des mix, dans les mêmes cas que les titres trop doux.
@@ -65,6 +66,14 @@
   - Les titres déjà mesurés l'apprennent peu à peu, à l'ouverture d'une page qui a « Enchaîner », en Wi-Fi seulement : 40 extraits par page (environ 20 Mo) et 120 par jour (environ 60 Mo) au plus.
 
 ### Changements
+- **Recevoir les téléchargements d'un autre appareil.** Réglages › Synchronisation › Wi-Fi a un nouvel interrupteur, « Recevoir les téléchargements », désactivé au départ. Activé sur l'iPhone, il y copie les musiques téléchargées sur le Mac. Il marche entre iPhone, iPad, Mac et Apple TV, dans les deux sens.
+  - Le fichier reçu est le même : les analyses du DJ faites sur l'autre appareil servent tout de suite.
+  - Echo doit rester ouvert sur les deux appareils. Un album interrompu reprend à la rencontre suivante, fichier par fichier.
+  - Un titre supprimé ou annulé ici ne revient pas de lui-même. Désactiver puis réactiver l'interrupteur le fait revenir.
+  - Echo laisse 1 Go libre, et prévient quand tout ne tient pas.
+  - Un téléchargement demandé à la main regarde d'abord si un appareil proche a les titres, même sans cet interrupteur, puis cherche les autres sources. Il passe avant ce qui arrive tout seul.
+  - Les fichiers sont chiffrés avec le code de jumelage, et passent par le Wi-Fi seulement.
+  - Supprimer un album n'efface plus un fichier qu'un autre album utilise.
 - **Téléchargements plus rapides.** Trois albums se téléchargent en même temps, au lieu d'un.
   - Quand YouTube peut prendre le relais, un torrent a 12 s pour répondre, puis il est quitté s'il lui reste plus de 2 minutes à sa vitesse du moment. Après 25 s perdues, aucun autre torrent n'est essayé. Un torrent rapide est toujours préféré, pour sa qualité.
   - Les titres déjà reçus d'un torrent quitté sont gardés. Ceux que ni Bandcamp ni YouTube n'ont sont redemandés aux torrents, sans limite de vitesse.

@@ -134,6 +134,14 @@ public struct OfflineLibrary: Codable, Equatable, Sendable {
         return true
     }
 
+    /// A release another device keeps whole, every track it has of it now here. True when it changed.
+    @discardableResult
+    public mutating func markWhole(id: String) -> Bool {
+        guard let i = releases.firstIndex(where: { $0.id == id }), releases[i].isPartial else { return false }
+        releases[i].isPartial = false
+        return true
+    }
+
     /// Whether a release uses this file (hard links share paths across releases).
     public func usesFile(_ path: String) -> Bool {
         releases.contains { $0.tracks.contains { $0.path == path } }

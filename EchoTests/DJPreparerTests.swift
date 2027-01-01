@@ -223,6 +223,25 @@ final class DJPreparerTests: XCTestCase {
         XCTAssertEqual(analyses.used().keys.filter(DJAnalyses.isShareable).count, 1)
     }
 
+    /// Another device's analysis came under the sound's name before the old one was renamed.
+    func testTidyRenamesTheOldNamesAndDropsTheDoubles() throws {
+        let analyses = DJAnalyses(directory: folder.appendingPathComponent("analyses")), fm = FileManager.default
+        let both = try sound("Both.wav", 440), alone = try sound("Alone.wav", 880)
+        func put(_ track: DJTrack, _ name: String) throws { try JSONEncoder().encode(track).write(to: analyses.directory.appendingPathComponent(name)) }
+        var other = Self.track()
+        other.peak += 0.1
+        try put(Self.track(), try XCTUnwrap(DJSound.name(of: both)))
+        try put(Self.track(), DJAnalyzer.name(of: both))
+        try put(other, DJAnalyzer.name(of: alone))
+        try put(Self.track(), "track-0123456789abcdef01234567.json") // its file is gone, its sound is there
+        var unknown = Self.track()
+        unknown.bpm += 5
+        try put(unknown, "track-aaaaaaaaaaaaaaaaaaaaaaaa.json")
+        analyses.tidy(files: [both, alone])
+        let left = Set(try fm.contentsOfDirectory(atPath: analyses.directory.path))
+        XCTAssertEqual(left, [try XCTUnwrap(DJSound.name(of: both)), try XCTUnwrap(DJSound.name(of: alone)), "track-aaaaaaaaaaaaaaaaaaaaaaaa.json"])
+    }
+
     // MARK: The list
 
     @MainActor

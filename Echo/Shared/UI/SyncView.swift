@@ -112,7 +112,7 @@ struct SyncView: View {
     private static let intro = overviewFooter
     #endif
 
-    private static let overviewFooter = "Titres aimés, albums, artistes suivis, playlists et dossiers, historique d'écoute, récap et goûts. Sans serveur ni compte : vos appareils s'échangent directement leurs données. Les téléchargements et les réglages restent propres à chaque appareil."
+    private static let overviewFooter = "Titres aimés, albums, artistes suivis, playlists et dossiers, historique d'écoute, récap et goûts. Sans serveur ni compte : vos appareils s'échangent directement leurs données. Les réglages restent propres à chaque appareil."
 
     @ViewBuilder
     private var statusLine: some View {
@@ -231,6 +231,14 @@ struct SyncView: View {
                 #endif
                 .monoRow()
             if center.nearbyEnabled {
+                Toggle("Recevoir les téléchargements", isOn: $center.receivesDownloads)
+                    .monoRow()
+                if center.receivesDownloads, center.lacksSpace {
+                    Label("Pas assez de place pour tout recevoir", systemImage: "exclamationmark.circle")
+                        .font(MonoFont.secondary)
+                        .foregroundStyle(Mono.warning)
+                        .monoRow()
+                }
                 VStack(alignment: .leading, spacing: 6) {
                     Text("Code de jumelage").font(MonoFont.secondary).foregroundStyle(Mono.mutedForeground)
                     Text(center.code)
@@ -299,9 +307,9 @@ struct SyncView: View {
     }
 
     #if os(tvOS)
-    private static let nearbyFooter = "Activez-le aussi sur votre iPhone, votre iPad ou votre Mac, et saisissez-y le code de cette Apple TV (c'est plus simple qu'à la télécommande). Dès que les appareils sont ouverts sur le même réseau, ils se synchronisent. Ce qu'ils s'envoient est chiffré avec ce code."
+    private static let nearbyFooter = "Activez-le aussi sur votre iPhone, votre iPad ou votre Mac, et saisissez-y le code de cette Apple TV (c'est plus simple qu'à la télécommande). Dès que les appareils sont ouverts sur le même réseau, ils se synchronisent. Ce qu'ils s'envoient est chiffré avec ce code. « Recevoir les téléchargements » copie ici les musiques téléchargées sur vos autres appareils."
     #else
-    private static let nearbyFooter = "Activez-le sur chacun de vos appareils, puis saisissez partout le même code : celui de l'un d'eux. Dès que les appareils sont ouverts sur le même réseau, ils se synchronisent, Apple TV comprise. Ce qu'ils s'envoient est chiffré avec ce code."
+    private static let nearbyFooter = "Activez-le sur chacun de vos appareils, puis saisissez partout le même code : celui de l'un d'eux. Dès que les appareils sont ouverts sur le même réseau, ils se synchronisent, Apple TV comprise. Ce qu'ils s'envoient est chiffré avec ce code. « Recevoir les téléchargements » copie ici les musiques téléchargées sur vos autres appareils."
     #endif
 
     // MARK: Devices

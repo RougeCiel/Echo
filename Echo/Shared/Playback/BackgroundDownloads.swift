@@ -81,7 +81,7 @@ enum BackgroundDownloads {
     }
 
     private static func summary() -> String {
-        let jobs = DownloadManager.shared.jobs.filter { if case .failed = $0.state { return false } else { return true } }
+        let jobs = DownloadManager.shared.askedFor
         guard let first = jobs.first else { return "Terminé" }
         return jobs.count == 1 ? first.release.title : "\(first.release.title) et \(jobs.count - 1) autre(s)"
     }

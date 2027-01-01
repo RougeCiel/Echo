@@ -23,6 +23,9 @@ import UIKit
 /// from YouTube, track by track: the .m4a `YouTubeAudioFiles` builds, linked
 /// into Downloads/youtube-<release id>/. A release may mix the three. A torrent
 /// that is slow to come gives way to them (`TorrentPatience`).
+///
+/// Before all of them, a device near that keeps the tracks gives its files
+/// (`DownloadsExchange`): at once, and the DJ's analyses made there serve here.
 @MainActor
 @Observable
 final class DownloadManager {
@@ -63,7 +66,12 @@ final class DownloadManager {
         var bytes: Int64 = 0
         var totalBytes: Int64?
         var torrentName: String?
+        /// The device near it comes from.
+        var device: String?
+        /// Not asked for here: a device near has it. Nowhere else to look if it leaves.
+        var nearbyOnly = false
 
+        var isPending: Bool { if case .failed = state { return false } else { return true } }
         var id: String { release.id }
         var isActive: Bool {
             switch state {
@@ -84,7 +92,8 @@ final class DownloadManager {
         didSet {
             // Saved when the queue changes, not at every progress tick.
             func pending(_ list: [Job]) -> [SavedJob] {
-                list.filter { if case .failed = $0.state { return false } else { return true } }
+                // Those from a device near are found again when it is met.
+                list.filter { $0.isPending && !$0.nearbyOnly }
                     .map { SavedJob(release: $0.release, only: $0.only) }
             }
             let now = pending(jobs)
@@ -93,6 +102,11 @@ final class DownloadManager {
         }
     }
     private static let queueKey = "downloads.queue"
+    /// The tracks deleted or refused here: they do not come back from another device by themselves.
+    @ObservationIgnored private var declined = Set(UserDefaults.standard.stringArray(forKey: DownloadManager.declinedKey) ?? []) {
+        didSet { if declined != oldValue { UserDefaults.standard.set(Array(declined), forKey: Self.declinedKey) } }
+    }
+    private static let declinedKey = "downloads.declined"
 
     /// A queued job as saved between launches.
     private struct SavedJob: Codable, Equatable {
@@ -124,20 +138,25 @@ final class DownloadManager {
         jobs = saved.filter { lib.release(id: $0.release.id)?.isPartial ?? true }.map { Job(release: $0.release, only: $0.only) }
     }
 
-    /// Jobs queued or running (not failed).
-    var hasPendingWork: Bool {
-        jobs.contains { if case .failed = $0.state { return false } else { return true } }
-    }
+    /// Jobs asked for here, queued or running (not failed): what goes on in
+    /// the background. Not what comes from a device near by itself.
+    var askedFor: [Job] { jobs.filter { $0.isPending && !$0.nearbyOnly } }
+    var hasPendingWork: Bool { !askedFor.isEmpty }
 
     /// The pending jobs' mean progress, 0…1.
     var overallProgress: Double {
-        let pending = jobs.filter { if case .failed = $0.state { return false } else { return true } }
+        let pending = askedFor
         guard !pending.isEmpty else { return 1 }
         return pending.reduce(0) { $0 + $1.progress } / Double(pending.count)
     }
 
     /// At launch: starts the saved queue.
-    func resume() { pump() }
+    func resume() {
+        // Files a device near was sending.
+        let incoming = Self.incoming
+        if jobs.allSatisfy({ runs[$0.id] == nil }) { try? FileManager.default.removeItem(at: incoming) }
+        pump()
+    }
 
     // MARK: Queries
 
@@ -155,7 +174,8 @@ final class DownloadManager {
         var kept = 0, pending = 0, failed = false
         for track in tracks {
             if isDownloaded(track.id) { kept += 1; continue }
-            guard let job = jobs.first(where: { $0.id == track.releaseId }), job.only?.contains(track.id) ?? true else { continue }
+            // Coming by itself: may be asked for all the same.
+            guard let job = jobs.first(where: { $0.id == track.releaseId && !$0.nearbyOnly }), job.only?.contains(track.id) ?? true else { continue }
             if case .failed = job.state { failed = true } else { pending += 1 }
         }
         return (kept, pending, failed)
@@ -180,6 +200,8 @@ final class DownloadManager {
     /// of its tracks (`only`, a playlist's). Tracks asked for again join the
     /// release's queued download.
     func download(_ release: Release, only: Set<String>? = nil) {
+        declined.subtract(only ?? Set(release.tracks.map(\.id)))
+        declined.remove(DownloadsExchange.declining(release: release.id))
         let kept = Set(library.release(id: release.id)?.tracks.map(\.track.id) ?? [])
         if let only, only.subtracting(kept).isEmpty { return }
         if only == nil, status(of: release.id) == .done { return }
@@ -187,6 +209,7 @@ final class DownloadManager {
         if let i = jobs.firstIndex(where: { $0.id == release.id }) {
             let failed: Bool
             if case .failed = jobs[i].state { failed = true } else { failed = false }
+            jobs[i].nearbyOnly = false
             // A running download keeps the files it was started with.
             if active[release.id] != nil && !failed { return }
             jobs[i].only = jobs[i].only.flatMap { current in wanted.map { current.union($0) } }
@@ -220,10 +243,16 @@ final class DownloadManager {
     /// started for tracks only.
     func cancel(tracks: [Track]) {
         let ids = Set(tracks.compactMap(\.releaseId))
-        for job in jobs where ids.contains(job.id) && job.only != nil { cancel(job.id) }
+        for job in jobs where ids.contains(job.id) && !job.nearbyOnly {
+            if let only = job.only { cancel(job.id, declining: only.intersection(tracks.map(\.id))) }
+        }
     }
 
-    func cancel(_ releaseId: String) {
+    /// `declining`: the tracks that are not to come by themselves either, else all of the job's.
+    func cancel(_ releaseId: String, declining: Set<String>? = nil) {
+        if let job = jobs.first(where: { $0.id == releaseId }) {
+            declined.formUnion(declining ?? job.only ?? [DownloadsExchange.declining(release: releaseId)])
+        }
         active.removeValue(forKey: releaseId)?.stop()
         runs.removeValue(forKey: releaseId)?.cancel()
         jobs.removeAll { $0.id == releaseId }
@@ -236,10 +265,11 @@ final class DownloadManager {
         // Its download stops first: it would store its tracks again.
         if jobs.contains(where: { $0.id == releaseId }) { cancel(releaseId) }
         guard let removed = library.remove(id: releaseId) else { return }
+        declined.formUnion(removed.tracks.map(\.track.id))
         save()
         // Per torrent folder: its files only when another release uses it too.
         let folders = removed.folders.map { folder in
-            (folder, library.isFolderShared(folder, except: releaseId), removed.tracks.map(\.path).filter { $0.hasPrefix(folder + "/") })
+            (folder, library.isFolderShared(folder, except: releaseId), removed.tracks.map(\.path).filter { $0.hasPrefix(folder + "/") && !library.usesFile($0) })
         }
         DispatchQueue.global(qos: .utility).async {
             let fm = FileManager.default
@@ -259,13 +289,15 @@ final class DownloadManager {
 
     // MARK: Running
 
-    /// Starts the next queued jobs, `most` at once.
+    /// Starts the next queued jobs, `most` at once: those asked for here first.
     private func pump() {
         #if os(iOS)
-        if UIApplication.shared.applicationState == .active { BackgroundDownloads.downloadsQueued() }
+        // The system shows what was asked for, not what comes by itself.
+        if UIApplication.shared.applicationState == .active, hasPendingWork { BackgroundDownloads.downloadsQueued() }
         #endif
         while runs.keys.filter({ id in jobs.first { $0.id == id }?.state != .waitingForPlayback }).count < Self.most,
-              let id = jobs.first(where: { $0.state == .queued && runs[$0.id] == nil })?.id {
+              let id = (jobs.first { $0.state == .queued && runs[$0.id] == nil && !$0.nearbyOnly }
+                        ?? jobs.first { $0.state == .queued && runs[$0.id] == nil })?.id {
             runs[id] = Task { [weak self] in
                 await self?.run(id)
                 // Cancelled: `cancel` already moved on to the next job.
@@ -286,13 +318,29 @@ final class DownloadManager {
     private func run(_ id: String) async {
         guard let job = jobs.first(where: { $0.id == id }) else { return }
         var release = job.release
-        let only = job.only
-        update(id) { $0.state = .searching }
+        update(id) { $0.state = .searching; $0.torrentName = nil; $0.device = nil }
         do {
-            if release.tracks.isEmpty { release = try await catalog.release(id: release.id) }
-            let wanted = release.tracks.filter { only?.contains($0.id) ?? true }
             // Tracks this run kept, from any source.
-            var got = Set<String>()
+            var got = try await takeFromNearby(release.id, only: job.only, job: id)
+            // Asked for here meanwhile, or not; what was asked for may have grown.
+            guard let now = jobs.first(where: { $0.id == id }) else { return }
+            var only = now.only
+            if now.nearbyOnly || (!got.isEmpty && only?.allSatisfy(isDownloaded) ?? false) {
+                jobs.removeAll { $0.id == id }
+                return
+            }
+            update(id) { $0.state = .searching; $0.device = nil; $0.progress = 0; $0.bytes = 0; $0.totalBytes = nil; $0.speed = 0 }
+            if release.tracks.isEmpty { release = try await catalog.release(id: release.id) }
+            // The device gave some: only the others.
+            if !got.isEmpty {
+                let missing = Set(release.tracks.map(\.id)).filter { !isDownloaded($0) }
+                only = only?.intersection(missing) ?? missing
+                if missing.isEmpty || only?.isEmpty == true {
+                    jobs.removeAll { $0.id == id }
+                    return
+                }
+            }
+            let wanted = release.tracks.filter { only?.contains($0.id) ?? true }
             let candidates = await resolver.candidates(for: release).map(\.candidate)
             // Another source may have the tracks: a torrent that does not come quickly gives way to it.
             let hurried = SourceSettings.shared.youtubeFallback && wanted.contains { !isDownloaded($0.id) && Self.youtubeMayStandIn(for: $0) }
@@ -364,6 +412,128 @@ final class DownloadManager {
             guard !Task.isCancelled else { return }
             update(id) { $0.state = .failed(error.localizedDescription) }
         }
+    }
+
+    // MARK: From a device near
+
+    /// On the volume of the downloads: moved in place once whole.
+    private nonisolated static var incoming: URL { directory.appendingPathComponent(".incoming", isDirectory: true) }
+
+    /// Left free on the device by what comes by itself.
+    private nonisolated static let spared: Int64 = 1 << 30
+
+    private nonisolated static var freeSpace: Int64 {
+        // A new URL: one remembers what it read.
+        let folder = URL(fileURLWithPath: directory.path)
+        return (try? folder.resourceValues(forKeys: [.volumeAvailableCapacityKey]))?.volumeAvailableCapacity.map(Int64.init) ?? .max
+    }
+
+    /// Queues what the devices near have and this one lacks, as far as there
+    /// is room. False when some did not fit.
+    func receive(_ near: [DownloadsExchange.Listing]) -> Bool {
+        var room = Self.freeSpace - Self.spared, fits = true
+        // Two devices may keep the same.
+        var counted = Set<String>()
+        for listing in near {
+            let kept = Set(library.releases.flatMap { $0.tracks.map(\.track.id) })
+            for (offline, tracks) in DownloadsExchange.wanted(of: listing.releases, kept: kept, declined: declined) {
+                let files = Set(offline.tracks.filter { tracks.contains($0.track.id) }.map(\.path))
+                let bytes = files.reduce(Int64(0)) { $0 + (listing.sizes[$1] ?? 0) }
+                let job = jobs.firstIndex { $0.id == offline.id }
+                if let job, jobs[job].isPending {
+                    if counted.insert(offline.id).inserted { room -= bytes }
+                    continue
+                }
+                // One that failed here, and this device has what it lacked.
+                if let job, jobs[job].only?.isDisjoint(with: tracks) == true { continue }
+                guard bytes <= room else { fits = false; continue }
+                room -= bytes
+                counted.insert(offline.id)
+                if let job { jobs.remove(at: job) }
+                jobs.append(Job(release: offline.release, only: tracks, nearbyOnly: true))
+            }
+        }
+        pump()
+        return fits
+    }
+
+    /// « Recevoir les téléchargements » switched on: those deleted before come too.
+    func forgetDeclined() { declined = [] }
+
+    /// Switched off: what was coming by itself stops, and may come another time.
+    func stopReceiving() {
+        let refused = declined
+        for job in jobs where job.nearbyOnly { cancel(job.id) }
+        declined = refused
+    }
+
+    /// The tracks (`only`, else all) of a release the devices near keep and
+    /// this one lacks, each kept as soon as its file is here. Throws only when cancelled.
+    private func takeFromNearby(_ releaseId: String, only: Set<String>?, job id: String) async throws -> Set<String> {
+        var kept = Set<String>()
+        for device in await SyncCenter.shared.downloadsNearby() {
+            try Task.checkCancellation()
+            guard let offline = device.listing.releases.first(where: { $0.id == releaseId }) else { continue }
+            let lacking = offline.tracks.filter { only?.contains($0.track.id) ?? true && !isDownloaded($0.track.id) }
+            var paths: [String] = []
+            for track in lacking where !paths.contains(track.path) { paths.append(track.path) }
+            let total = paths.reduce(Int64(0)) { $0 + (device.listing.sizes[$1] ?? 0) }
+            guard total > 0 else { continue }
+            var done: Int64 = 0
+            let start = ProcessInfo.processInfo.systemUptime
+            update(id) { $0.state = .downloading; $0.device = device.name; $0.progress = 0; $0.bytes = 0; $0.totalBytes = total }
+            for path in paths {
+                let size = device.listing.sizes[path] ?? 0, tracks = lacking.filter { $0.path == path }
+                guard size > 0, let first = tracks.first else { continue }
+                let place = DownloadsExchange.place(for: path, size: size, track: first.track.id, library: library, directory: Self.directory)
+                do {
+                    if !place.isHere {
+                        guard Self.freeSpace > size else { throw CocoaError(.fileWriteOutOfSpace) }
+                        let temporary = Self.incoming.appendingPathComponent(UUID().uuidString)
+                        let before = done
+                        try await DownloadsExchange.fetch(path, to: temporary) { bytes in
+                            await self.update(id) {
+                                $0.bytes = before + bytes
+                                $0.progress = min(Double(before + bytes) / Double(total), 0.999)
+                                $0.speed = Int(Double(before + bytes) / max(ProcessInfo.processInfo.systemUptime - start, 0.1))
+                            }
+                        } ask: { await SyncCenter.shared.ask(device.id, $0) }
+                        let destination = Self.directory.appendingPathComponent(place.path)
+                        // Deleted or refused meanwhile: not kept.
+                        if Task.isCancelled {
+                            try? FileManager.default.removeItem(at: temporary)
+                            throw CancellationError()
+                        }
+                        let fm = FileManager.default
+                        try fm.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
+                        try? fm.removeItem(at: destination) // a leftover no release uses
+                        try fm.moveItem(at: temporary, to: destination)
+                    }
+                    store(OfflineRelease(release: offline.release, infoHash: offline.infoHash, torrentName: offline.torrentName,
+                                         tracks: tracks.map { OfflineTrack(track: $0.track, path: place.path, start: $0.start, end: $0.end) },
+                                         bytes: place.isHere ? 0 : size, isPartial: true))
+                    kept.formUnion(tracks.map(\.track.id))
+                } catch is CancellationError {
+                    throw CancellationError()
+                } catch {
+                    try Task.checkCancellation()
+                    log.error("\(offline.release.title, privacy: .public) from a device near failed: \(error.localizedDescription, privacy: .public)")
+                    // Gone: its other files would each wait for it.
+                    if case DownloadsExchange.Failure.lost = error {
+                        SyncCenter.shared.forgetListings()
+                        break
+                    }
+                }
+                done += size
+            }
+            // Whole as it is there: a track no source has does not count, and YouTube's
+            // files standing in for a torrent leave it partial (see `run`).
+            let all = Set(offline.release.tracks.map(\.id)), isStandIn = offline.isPartial && !all.isEmpty && all.isSubset(of: offline.tracks.map(\.track.id))
+            if !kept.isEmpty, !isStandIn,
+               !offline.isPartial && offline.tracks.allSatisfy({ isDownloaded($0.track.id) })
+                ? library.markWhole(id: releaseId) : library.markWholeIfComplete(id: releaseId) { save() }
+        }
+        return kept
     }
 
     /// From the first of `torrents` that gives them all. `late`: those that

@@ -137,6 +137,8 @@ final class NearbySync {
                 }
             }
             connection.start(queue: queue)
+            // Still announced, but gone: a device on the same network answers at once.
+            queue.asyncAfter(deadline: .now() + 5) { if connection.state != .ready { once.resume(nil) } }
             queue.asyncAfter(deadline: .now() + 20) { once.resume(nil) }
         }
         connection.cancel()

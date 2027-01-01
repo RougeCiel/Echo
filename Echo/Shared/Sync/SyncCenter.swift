@@ -60,6 +60,22 @@ final class SyncCenter {
             if nearbyEnabled { startNearby(); syncNow() } else { nearby.stop() }
         }
     }
+    /// « Recevoir les téléchargements »: copies here those of the devices near.
+    var receivesDownloads: Bool {
+        didSet {
+            guard receivesDownloads != oldValue else { return }
+            defaults.set(receivesDownloads, forKey: Keys.downloads)
+            lacksSpace = false
+            if receivesDownloads {
+                DownloadManager.shared.forgetDeclined()
+                Task { await fetchDownloads() }
+            } else {
+                DownloadManager.shared.stopReceiving()
+            }
+        }
+    }
+    /// Some of their downloads do not fit on this device.
+    private(set) var lacksSpace = false
     /// The pairing code shown, "ABCD-EFGH-JKLM".
     private(set) var code: String
 
@@ -88,6 +104,8 @@ final class SyncCenter {
     @ObservationIgnored private var pollTask: Task<Void, Never>?
     @ObservationIgnored private var again = false
     @ObservationIgnored private var fetching = false
+    /// What the devices near keep, asked for once a minute at most.
+    @ObservationIgnored private var listings: (at: Date, peers: Set<String>, task: Task<[NearbyDownloads], Never>)?
     @ObservationIgnored private var started = false
 
     private struct PeerState: Codable {
@@ -97,6 +115,7 @@ final class SyncCenter {
 
     private enum Keys {
         static let id = "sync.deviceId", name = "sync.deviceName", nearby = "sync.nearby"
+        static let downloads = "sync.downloads"
         static let code = "sync.code", folder = "sync.folderBookmark"
     }
 
@@ -110,6 +129,7 @@ final class SyncCenter {
         }
         deviceName = defaults.string(forKey: Keys.name) ?? Self.defaultName
         nearbyEnabled = defaults.bool(forKey: Keys.nearby)
+        receivesDownloads = defaults.bool(forKey: Keys.downloads)
         let pairing: String
         if let saved = defaults.string(forKey: Keys.code), let valid = SyncCode.normalized(saved) {
             pairing = valid
@@ -134,9 +154,9 @@ final class SyncCenter {
             if let fresh = resolved.refreshed { defaults.set(fresh, forKey: Keys.folder) }
         }
         nearby.payload = { [weak self] in self?.sealedSnapshot() }
-        nearby.answer = { [weak self] data in await self?.analyses(askedBy: data) }
+        nearby.answer = { [weak self] data in await self?.answer(to: data) }
         nearby.onReceive = { [weak self] data in self?.receive(sealed: data) }
-        nearby.onMeeting = { [weak self] in Task { await self?.fetchAnalyses() } }
+        nearby.onMeeting = { [weak self] in Task { await self?.fetchFromNearby() } }
         nearby.onPeersChanged = { [weak self] in
             guard let self else { return }
             self.nearbyNow = self.nearby.peers.mapValues(\.name)
@@ -245,7 +265,7 @@ final class SyncCenter {
         if nearbyEnabled, !nearby.peers.isEmpty {
             await nearby.exchangeWithAll()
             // Apart: many may come, the library does not wait for them.
-            Task { await fetchAnalyses() }
+            Task { await fetchFromNearby() }
         }
         status = problem.map { .failed($0) } ?? .idle
         if problem == nil { lastSync = Date() }
@@ -301,14 +321,20 @@ final class SyncCenter {
         lastSync = Date()
     }
 
-    // MARK: The DJ's analyses
+    // MARK: The DJ's analyses and the downloads
+
+    private func fetchFromNearby() async {
+        await fetchAnalyses()
+        await fetchDownloads()
+    }
 
     /// What a device near asks for; nil when it sent something else.
-    private func analyses(askedBy sealed: Data) async -> Data? {
-        let key = key
+    private func answer(to sealed: Data) async -> Data? {
+        let key = key, library = DownloadManager.shared.library
         return await Task.detached(priority: .utility) {
             guard let asked = SyncCode.open(sealed, with: key),
-                  let reply = DJAnalysesExchange.reply(to: asked, from: DJPreparation.analyses) else { return nil }
+                  let reply = DJAnalysesExchange.reply(to: asked, from: DJPreparation.analyses)
+                    ?? DownloadsExchange.reply(to: asked, library: library, directory: DownloadManager.directory) else { return nil }
             return try? SyncCode.seal(reply, with: key)
         }.value
     }
@@ -336,6 +362,55 @@ final class SyncCenter {
             }
         }
         if found { DJPreparation.shared.refresh() }
+    }
+
+    struct NearbyDownloads: Sendable {
+        /// The device's.
+        let id: String
+        let name: String
+        let listing: DownloadsExchange.Listing
+    }
+
+    /// The downloads of each device near; at once when there is none.
+    func downloadsNearby() async -> [NearbyDownloads] {
+        guard nearbyEnabled, !nearby.peers.isEmpty else { return [] }
+        let peers = Set(nearby.peers.keys)
+        if let listings, listings.peers == peers, Date().timeIntervalSince(listings.at) < 50 { return await listings.task.value }
+        let task = Task {
+            guard let request = DownloadsExchange.listRequest else { return [NearbyDownloads]() }
+            // All at once: one that left makes nobody wait.
+            let asked = nearby.peers.values.map { peer in
+                Task { () -> NearbyDownloads? in
+                    guard let data = await ask(peer.id, request),
+                          let listing = await Task.detached(priority: .utility, operation: { DownloadsExchange.listing(from: data) }).value else { return nil }
+                    return NearbyDownloads(id: peer.id, name: peer.name, listing: listing)
+                }
+            }
+            var found: [NearbyDownloads] = []
+            for one in asked { if let one = await one.value { found.append(one) } }
+            return found
+        }
+        listings = (Date(), peers, task)
+        return await task.value
+    }
+
+    /// A device left: the next download does not count on it.
+    func forgetListings() { listings = nil }
+
+    /// Sends a request to a device near, and returns its answer.
+    func ask(_ peerId: String, _ request: Data) async -> Data? {
+        let key = key
+        guard nearbyEnabled, let peer = nearby.peers[peerId],
+              let sealed = await Task.detached(priority: .utility, operation: { try? SyncCode.seal(request, with: key) }).value,
+              let reply = await nearby.ask(peer, sealed) else { return nil }
+        return await Task.detached(priority: .utility) { SyncCode.open(reply, with: key) }.value
+    }
+
+    private func fetchDownloads() async {
+        guard receivesDownloads else { return }
+        let found = await downloadsNearby()
+        guard receivesDownloads, !found.isEmpty else { return }
+        lacksSpace = !DownloadManager.shared.receive(found.map(\.listing))
     }
 
     /// Merges what other devices sent into this one.

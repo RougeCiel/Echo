@@ -334,7 +334,7 @@ struct DownloadButton: View {
             return (["\(Int(job.progress * 100)) %"] + (job.bytes > 0 ? [Format.bytes(job.bytes)] : []) + [YouTubeSource.sourceName]).joined(separator: " · ")
         case .downloading:
             let size = job.totalBytes.map { " de \(Format.bytes($0))" } ?? (job.bytes > 0 ? " · \(Format.bytes(job.bytes))" : "")
-            return "\(Int(job.progress * 100)) %\(size)" + (job.speed > 0 ? " · \(Format.speed(job.speed))" : "")
+            return "\(Int(job.progress * 100)) %\(size)" + (job.speed > 0 ? " · \(Format.speed(job.speed))" : "") + (job.device.map { " · \($0)" } ?? "")
         case .failed(let message): return message
         }
     }

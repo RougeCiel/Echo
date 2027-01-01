@@ -213,4 +213,16 @@ final class DJPreparation {
         analyses.removeOutdated()
         UserDefaults.standard.set(DJTrack.version, forKey: key)
     }
+
+    /// At launch, once: the analyses still named by their file's path.
+    nonisolated static func tidy() {
+        let key = "dj.analysesTidied"
+        guard !UserDefaults.standard.bool(forKey: key) else { return }
+        let files = [DownloadManager.directory, StreamCache.directory, YouTubeAudioFiles.directory].flatMap { folder in
+            (FileManager.default.enumerator(at: folder, includingPropertiesForKeys: nil)?.compactMap { $0 as? URL } ?? [])
+                .filter { !$0.pathExtension.isEmpty && !$0.hasDirectoryPath }
+        }
+        analyses.tidy(files: files)
+        UserDefaults.standard.set(true, forKey: key)
+    }
 }

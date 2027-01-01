@@ -57,11 +57,36 @@ public struct DJAnalyses: Sendable {
         let old = directory.appendingPathComponent(DJAnalyzer.name(of: url))
         guard let name = DJSound.name(of: url) else { return old }
         let place = directory.appendingPathComponent(name), fm = FileManager.default
-        if fm.fileExists(atPath: old.path), !fm.fileExists(atPath: place.path), let data = try? Data(contentsOf: old) {
+        guard fm.fileExists(atPath: old.path) else { return place }
+        // Another device's came first, under its sound: the same analysis twice.
+        if fm.fileExists(atPath: place.path) {
+            try? fm.removeItem(at: old)
+        } else if let data = try? Data(contentsOf: old) {
             let hasNoVoice = (try? JSONDecoder().decode(DJTrack.self, from: data))?.voiceless == true
             try? fm.moveItem(at: old, to: hasNoVoice ? Self.voiceless(place) : place)
         }
         return place
+    }
+
+    /// Once: the analyses named by a path take the name of their sound when
+    /// their file is one of `files`; those of a sound that is there twice go.
+    public func tidy(files: [URL]) {
+        func old() -> [URL] { Self.files(in: directory).filter { !$0.lastPathComponent.hasPrefix(Self.soundPrefix) && !$0.lastPathComponent.hasPrefix(Self.voicelessPrefix) } }
+        let named = Set(old().map(\.lastPathComponent))
+        guard !named.isEmpty else { return }
+        for file in files where named.contains(DJAnalyzer.name(of: file)) { _ = place(for: file) }
+        let left = old()
+        guard !left.isEmpty else { return }
+        func track(_ url: URL) -> DJTrack? { (try? Data(contentsOf: url)).flatMap { try? JSONDecoder().decode(DJTrack.self, from: $0) } }
+        // The file moved or went since: told by its sound, whose length is exact.
+        let kept = Dictionary(grouping: Self.files(in: directory).filter { $0.lastPathComponent.hasPrefix(Self.soundPrefix) }.compactMap(track)) { Int(($0.duration * $0.sampleRate).rounded()) }
+        for url in left {
+            guard let one = track(url), let same = kept[Int((one.duration * one.sampleRate).rounded())] else { continue }
+            if same.contains(where: { $0.version == one.version && $0.sampleRate == one.sampleRate && abs($0.peak - one.peak) < 0.0005
+                && abs($0.bpm - one.bpm) < 0.01 && abs($0.musicEnd - one.musicEnd) < 0.005 }) {
+                try? FileManager.default.removeItem(at: url)
+            }
+        }
     }
 
     /// The name of one without its voice; the same for those named by their path.
